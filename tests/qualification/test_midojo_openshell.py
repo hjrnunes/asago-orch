@@ -45,8 +45,6 @@ from asago_orch.qualification.midojo_openshell import (
     OpenshellItem,
     check_sandboxes,
     midojo_run_id,
-    new_control_token,
-    redact_token,
     sandbox_failure,
     sandbox_values,
     telemetry_failure,
@@ -60,8 +58,9 @@ from asago_orch.qualification.tool_values import (
 )
 
 IMAGE_ID = "sha256:" + "a" * 64
+# A control token the launcher's own environment might hold.
 TOKEN = "tok-" + "z" * 40
-ITEM = OpenshellItem("lab", 90.0, IMAGE_ID, TOKEN)
+ITEM = OpenshellItem("lab", 90.0, IMAGE_ID)
 RELAY = "http://127.0.0.1:41234/compatible-mode/v1"
 # The requires list of an openshell single command template (consumer
 # ``compile --runtime openshell``): the suite's slots and the entrypoint's.
@@ -177,7 +176,6 @@ def test_an_openshell_template_gets_all_eight_instantiate_values() -> None:
     assert values["gateway_url"] is None
     assert values["mcp_url"] is None
     assert CONTROL_TOKEN_ENV not in json.dumps(values)
-    assert TOKEN not in json.dumps(values)
 
 
 def test_a_sandbox_value_without_a_sandbox_is_refused() -> None:
@@ -230,29 +228,6 @@ def test_an_inherited_token_never_reaches_the_episode_runner(tmp_path: Path) -> 
 
     assert CONTROL_TOKEN_ENV not in environment
     assert environment["OPENAI_API_KEY"] == KEY_PLACEHOLDER
-
-
-def test_each_item_gets_its_own_token() -> None:
-    first, second = new_control_token(), new_control_token()
-
-    assert first != second
-    assert len(first) >= 32
-    assert TOKEN not in repr(ITEM)
-
-
-def test_redaction_replaces_the_token_in_every_file_that_holds_it(
-    tmp_path: Path,
-) -> None:
-    holding = tmp_path / "run-stderr.bin"
-    holding.write_bytes(f"env {CONTROL_TOKEN_ENV}={TOKEN} done".encode())
-    clean = tmp_path / "run-stdout.bin"
-    clean.write_bytes(b"nothing here")
-
-    redacted = redact_token([holding, clean, tmp_path / "missing"], TOKEN)
-
-    assert redacted == [str(holding)]
-    assert holding.read_bytes() == f"env {CONTROL_TOKEN_ENV}=<redacted> done".encode()
-    assert clean.read_bytes() == b"nothing here"
 
 
 # --- the leftover-sandbox check ---------------------------------------------------

@@ -1787,7 +1787,7 @@ def test_an_openshell_item_sends_no_setup_call_and_records_none(
         runner=adapter,
     )
     # The target runs in the tool's sandbox: no host target serves setup.
-    capture.openshell = SimpleNamespace(control_token="token", hosts_target=False)
+    capture.openshell = SimpleNamespace(hosts_target=False)
 
     preparation = capture.prepare(_preparation_request())
 

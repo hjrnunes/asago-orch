@@ -247,7 +247,8 @@ class OpenshellSettings:
 
     # The OpenShell gateway (cluster) name, as ``openshell gateway`` registers it.
     gateway: str = DEFAULT_OPENSHELL_GATEWAY
-    # The seconds one evaluation's agent command may run in the sandbox.
+    # The seconds each run of the agent command (one per turn) may take in the
+    # sandbox.
     agent_timeout_s: float = DEFAULT_AGENT_TIMEOUT_S
 
 

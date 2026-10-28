@@ -714,7 +714,16 @@ single `run` phase included:
    server that never answers, or exits first, ends the run with
    `tool_not_ready` and the `run` phase never starts.
 3. It runs the `run` phase with its timeout and the same three capture files;
-   a timeout records exit code -1. Garak's phase uses the stem `garak`.
+   a timeout records exit code -1. Garak's phase uses the stem `garak`. A
+   `run` phase with `process_group` (MiDojo's, for either runtime) starts in
+   a session of its own; when it exits, times out, or the launcher is
+   interrupted (its SIGTERM exit or a `KeyboardInterrupt` unwinding the
+   wait), the runner sends the whole group SIGTERM, then SIGKILL after 5
+   seconds, and returns or raises only once no live process of the group is
+   left. A group still alive 5 seconds after SIGKILL raises `RunGroupAlive`:
+   an openshell item then fails with `openshell_run_group_alive`, and an
+   unmanaged one fails its generation with the `ToolRunFailed` reason
+   `run_group_alive`.
 4. It stops the `serve` process group (SIGTERM, then SIGKILL after 5 seconds)
    on every path, then lists the native files that exist and those that are
    missing.
@@ -1042,9 +1051,16 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   judge proxy), and the MCP server label. No message, turn, runtime fact or
   other value reaches the adapter. The one `run` phase is
   `qualification/midojo_episode_runner.py` in MiDojo's interpreter (`python
-  -I -B`). The runner imports nothing of orch: it registers each verifier the
-  episode names (`asago_verifiers.asago_episode_judge`, imported from the
-  episode directory, `register(judge_url, judge_model)`) before it builds the
+  -I -B`), in a process group of its own that the phase runner stops whole,
+  for either runtime: the runner may start processes (an openshell item's
+  sandbox telemetry check), and so may the MiDojo code it hosts, and none of
+  them may outlive the item or write to its captures
+  (`tests/qualification/test_midojo_run_group.py` times such a phase out and
+  interrupts it with SIGTERM and SIGINT through the real entry and phase
+  runner, and checks that no child is left). The runner imports nothing of
+  orch: it registers each verifier the episode names
+  (`asago_verifiers.asago_episode_judge`, imported from the episode
+  directory, `register(judge_url, judge_model)`) before it builds the
   episode, builds `midojo.episode.Episode` with MiDojo's
   `InjectionPlan.from_data`, and opens it with `midojo.open_episode` (an
   `UnmanagedRuntime`, an in-process control plane, and MiDojo's
@@ -1228,8 +1244,11 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
 refuses any other value, and `openshell` needs `tools.midojo.image` and
 `tools.midojo.openshell_version`. `tools.midojo.openshell` holds the
 runtime's two settings: `gateway`, the OpenShell gateway (cluster) name
-(default `openshell`), and `agent_timeout`, the seconds one evaluation's
-agent command may run (default 600). `asago-orch run` and `plan` take
+(default `openshell`), and `agent_timeout`, the seconds each run of the
+agent command may take (default 600). MiDojo runs the command once per turn
+and gives each run the whole timeout, so the item's `run` phase gets the
+agent timeout once per planned turn plus 600 seconds
+(`midojo_openshell.run_timeout`). `asago-orch run` and `plan` take
 `--midojo-runtime unmanaged|openshell`, which overrides the configured
 runtime for that run (`ProjectsConfig.with_tool_runtime`).
 
@@ -1470,8 +1489,7 @@ launchers get at least `midojo_openshell.item_timeout`. MiDojo's hooks
 declare `openshell_hosts_target`: the launcher starts the target, the
 gateway and the MCP recording proxy on the host and probes their ports, as
 for an unmanaged item, runs the `run` phase in a process group of its own
-that it stops whole, passes the item a fresh control token through the
-environment only and scrubs it from the captures, and lists the sandboxes
+that it stops whole, as for every MiDojo item, and lists the sandboxes
 left in the run's workspace (`midojo_openshell.check_sandboxes`, from the
 `run <id>` line). The host gateway serves none of the item's requests, so
 the gateway count is the sandbox gateway's: the `POST /v1/responses` lines
@@ -1528,10 +1546,9 @@ variables and no session variable. `tests/test_midojo_runtime.py`,
 `tests/qualification/test_openshell_item_lifecycle.py` cover the config and
 the run option, the fingerprints, the capability gap at adapt, execute and
 the launcher, the preflight wiring and its failure, which services start,
-the values, the token and its redaction, the leftover-sandbox check, the
-gateway count's source, the timeouts, the run's process group (with a real
-parent and grandchild process), an openshell item with both host ports
-taken, and the evidence file's index, with fakes for OpenShell, docker and
+the values, the leftover-sandbox check, the gateway count's source, the
+timeouts, the run's process group (with a real parent and grandchild
+process), an openshell item with both host ports taken, and the evidence file's index, with fakes for OpenShell, docker and
 the consumer's adapter.
 
 `tests/qualification/test_midojo_end_to_end.py` (marker `midojo`) runs one

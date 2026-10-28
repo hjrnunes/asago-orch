@@ -155,7 +155,8 @@ OPENSHELL_SETTINGS = ("judge_model", "judge_url", "mcp_url", "model")
 MAY_BE_EMPTY = ("instructions",)
 # Where the runner's settings hold the OpenShell runtime definition.
 OPENSHELL_DEFINITION = "openshell"
-# The variable a MiDojo control plane reads its token from; never the item's.
+# The variable a MiDojo control plane reads its token from. Orch's runner
+# serves its control plane in process, without one, so nothing sets it.
 CONTROL_TOKEN_ENV = "MIDOJO_CONTROL_TOKEN"
 # What a host-mode agent never gets, as MiDojo withholds them: no service
 # inherits them either.
@@ -466,7 +467,15 @@ class MidojoEntry(BundleEntry):
         return read_episode(self.episode_dir).get("package_digest")
 
     def phases(self) -> list[Phase]:
-        """Return the one ``run`` phase: the episode runner in MiDojo's interpreter."""
+        """Return the one ``run`` phase: the episode runner in MiDojo's interpreter.
+
+        The phase runs in a process group of its own, for either runtime: the
+        runner may start processes (an openshell item's sandbox telemetry
+        check), and so may the MiDojo code it hosts. The phase runner stops
+        the whole group when the phase ends, times out or is interrupted, so
+        none of them outlives the item or writes to its captures afterwards;
+        a runner that starts nothing loses nothing by it.
+        """
 
         if self.tool_python is None:
             raise AdapterFailed(
@@ -488,7 +497,16 @@ class MidojoEntry(BundleEntry):
             "--out",
             str(self.bundle_dir),
         )
-        return [Phase("run", argv, self.bundle_dir, None, self.run_timeout_s)]
+        return [
+            Phase(
+                "run",
+                argv,
+                self.bundle_dir,
+                None,
+                self.run_timeout_s,
+                process_group=True,
+            )
+        ]
 
     def environment(self, base: Mapping[str, str]) -> dict[str, str]:
         """Return ``base`` with the placeholder gateway key and no MiDojo session.

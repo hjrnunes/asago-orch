@@ -284,7 +284,7 @@ see `docs/qualification.md`) and only warns when a check fails.
 the target still on the host behind MiDojo's interceptor).
 `--midojo-runtime unmanaged|openshell` on `run` or `plan` overrides it for one
 run; `tools.midojo.openshell` sets the OpenShell gateway name (`gateway`,
-default `openshell`) and the agent's time per evaluation (`agent_timeout`,
+default `openshell`) and the agent command's time per turn (`agent_timeout`,
 default 600 seconds). The episode runner builds MiDojo's OpenShell runtime
 from the target's `runtime.openshell` block in its `target.yaml` (agent
 command, environment, sandbox policy); a target without a usable block makes

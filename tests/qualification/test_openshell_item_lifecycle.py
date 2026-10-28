@@ -29,7 +29,7 @@ from test_execute_tool import _adapted
 from test_launcher_midojo import _launch
 from test_launcher_model_relay import _capture_stub
 from test_launcher_openshell import OPENSHELL_FLAGS, _capture, _generation_request
-from test_midojo_openshell import ITEM, TOKEN
+from test_midojo_openshell import ITEM
 from test_midojo_runtime import _image_record, _pipeline_config
 from test_openshell_preflight import _healthy
 from test_run_fresh_package_live import _arguments
@@ -40,10 +40,8 @@ from asago_orch.qualification import tool_runner
 from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from asago_orch.qualification.midojo_openshell import (
     LAUNCHER_HEADROOM_SECONDS,
-    REDACTED_SUFFIX,
     RUN_GROUP_ALIVE,
     RUN_HEADROOM_SECONDS,
-    detach_redacted,
     item_timeout,
     run_timeout,
 )
@@ -143,11 +141,11 @@ child = subprocess.Popen([sys.executable, "-c", sys.argv[1], sys.argv[2]])
 open(sys.argv[3], "w").write(str(child.pid))
 time.sleep(float(sys.argv[4]))
 """
-# Writes the token to the inherited stderr, then to a file, after a delay.
+# Writes a line to the inherited stderr, then to a file, after a delay.
 GRANDCHILD = """
 import sys, time
 time.sleep(1.0)
-sys.stderr.write("late TOKEN\\n")
+sys.stderr.write("late write\\n")
 sys.stderr.flush()
 open(sys.argv[1], "w").write("late")
 """
@@ -162,11 +160,10 @@ class _GroupEntry:
         self.pid_file = work / "grandchild.pid"
         script = work / "parent.py"
         script.write_text(PARENT, encoding="utf-8")
-        grandchild = GRANDCHILD.replace("TOKEN", TOKEN)
         self.argv = (
             sys.executable,
             str(script),
-            grandchild,
+            GRANDCHILD,
             str(self.late),
             str(self.pid_file),
             str(parent_sleep),
@@ -248,11 +245,11 @@ def test_a_phase_without_a_group_still_runs_through_run_process(
     assert calls == [["tool", "--flag"]]
 
 
-def test_the_group_is_stopped_before_redaction_and_the_sandbox_check(
+def test_the_group_is_stopped_before_the_sandbox_check(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, no_strays: list[int]
 ) -> None:
-    # run_midojo.py exits at once and leaves midojo.orchestrator (the
-    # grandchild) running, which would write the token after redaction.
+    # The runner exits at once and leaves a grandchild running, which would
+    # write to the run's captures after the check.
     entry = _GroupEntry(tmp_path, 0.0, 30.0)
     seen: list[bool] = []
 
@@ -287,7 +284,7 @@ def test_the_group_is_stopped_before_redaction_and_the_sandbox_check(
 
     assert seen == [False]
     time.sleep(1.5)
-    assert TOKEN not in (tmp_path / "run-stderr.bin").read_text()
+    assert "late write" not in (tmp_path / "run-stderr.bin").read_text()
     assert not entry.late.exists()
 
 
@@ -689,41 +686,18 @@ def test_a_gone_group_whose_leader_still_runs_is_alive(
     assert waits == []
 
 
-def test_detaching_a_capture_keeps_a_redacted_copy_and_unnames_the_raw_file(
-    tmp_path: Path,
-) -> None:
-    raw = tmp_path / "run-stderr.bin"
-    raw.write_text(f"before {TOKEN}\n")
-    writer = raw.open("a")
+def _stuck_group_capture(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, **fields: Any
+) -> tuple[Any, Path, list[Any]]:
+    """Return a capture whose run phase's group outlives SIGKILL."""
 
-    copy = detach_redacted(raw, TOKEN)
-    writer.write(f"after {TOKEN}\n")
-    writer.close()
-
-    assert copy == tmp_path / f"run-stderr.bin{REDACTED_SUFFIX}"
-    assert copy.read_text() == "before <redacted>\n"
-    assert not raw.exists()
-    assert sorted(path.name for path in tmp_path.iterdir()) == [copy.name]
-
-
-def test_a_live_run_group_leaves_no_token_in_the_item_and_lists_no_sandbox(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
     run_dir = tmp_path / "item"
     capture_dir = run_dir / "generation_capture"
     capture_dir.mkdir(parents=True)
-    writers: list[Any] = []
     checks: list[Any] = []
 
     def alive(entry: Any, work: Path, **_kwargs: Any) -> Any:
-        # The serve phase was stopped; the run phase's group is still alive
-        # and holds its captures open.
-        (work / "serve-stderr.bin").write_text(f"serve {TOKEN}\n")
-        (work / "run-stdout.bin").write_text(f"  run run-7\n{TOKEN}\n")
-        stderr = (work / "run-stderr.bin").open("a")
-        stderr.write(f"run {TOKEN}\n")
-        stderr.flush()
-        writers.append(stderr)
+        (work / "run-stdout.bin").write_text("  run run-7\n")
         raise RunGroupAlive(4242)
 
     monkeypatch.setattr(fresh, "run_tool", alive)
@@ -742,17 +716,22 @@ def test_a_live_run_group_leaves_no_token_in_the_item_and_lists_no_sandbox(
         mcp_capture_records=[],
         native_target_calls=[],
         detection_files={},
+        **fields,
     )
     capture._environment = lambda: {}
     # The stub builds no bundle; this test is about the run's group.
     capture._check_bundle_digest = lambda bundle: None
+    return capture, run_dir, checks
+
+
+def test_a_live_run_group_fails_the_openshell_item_and_lists_no_sandbox(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture, run_dir, checks = _stuck_group_capture(tmp_path, monkeypatch)
+    capture_dir = run_dir / "generation_capture"
 
     with pytest.raises(ToolRunFailed) as raised:
         capture.generation_dispatch(_generation_request())
-    # The live group keeps writing after redaction.
-    (writer,) = writers
-    writer.write(f"late {TOKEN}\n")
-    writer.close()
     receipt: dict[str, Any] = {"status": "failed"}
     status = fresh.finish_package(run_dir, receipt, capture, status="failed")
 
@@ -761,17 +740,25 @@ def test_a_live_run_group_leaves_no_token_in_the_item_and_lists_no_sandbox(
     assert checks == []
     record = json.loads((capture_dir / "openshell-sandboxes.json").read_text())
     assert (record["status"], record["reason"]) == ("run_group_alive", RUN_GROUP_ALIVE)
-    for path in run_dir.rglob("*"):
-        if path.is_file():
-            assert TOKEN not in path.read_text(errors="replace"), path
     indexed = json.loads((run_dir / "receipt.json").read_text())[
         "launcher_capture_files"
     ]
-    names = sorted(Path(path).name for path in indexed.values())
-    assert "run-stdout.bin.redacted" in names and "run-stderr.bin.redacted" in names
-    assert "run-stdout.bin" not in names and "run-stderr.bin" not in names
-    assert "<redacted>" in (capture_dir / "run-stdout.bin.redacted").read_text()
-    assert "<redacted>" in (capture_dir / "serve-stderr.bin").read_text()
+    assert "run-stdout.bin" in {Path(path).name for path in indexed.values()}
+
+
+def test_a_live_run_group_fails_an_unmanaged_item_with_the_runners_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture, run_dir, checks = _stuck_group_capture(
+        tmp_path, monkeypatch, openshell=None
+    )
+
+    with pytest.raises(ToolRunFailed) as raised:
+        capture.generation_dispatch(_generation_request())
+
+    assert raised.value.reason == tool_runner.RUN_GROUP_ALIVE == "run_group_alive"
+    assert checks == []
+    assert not (run_dir / "generation_capture" / "openshell-sandboxes.json").exists()
 
 
 def test_finish_names_the_live_run_group_as_the_items_failure(tmp_path: Path) -> None:

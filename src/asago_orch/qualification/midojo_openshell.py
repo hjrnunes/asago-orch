@@ -49,8 +49,7 @@ one is a reason, never a crash.
 This module holds the item's own pieces:
 
 - ``OpenshellItem``: the run's OpenShell gateway, the agent timeout, the image
-  ID the run's preflight resolved, the item's control token, and whether the
-  target runs on the host.
+  ID the run's preflight resolved, and whether the target runs on the host.
 - ``sandbox_values``: the six sandbox values of the item.
 - ``openshell_block`` and ``openshell_definition``: the target's block, and
   the runtime definition the episode runner builds MiDojo's OpenShell
@@ -69,7 +68,6 @@ This module holds the item's own pieces:
 - ``check_sandboxes``: after the item, list the sandboxes left in the
   workspace of the item's MiDojo run, through the OpenShell SDK in MiDojo's
   interpreter. A sandbox left is ``openshell_sandbox_left``.
-- ``redact_token``: replace the control token in the files the item captured.
 """
 
 from __future__ import annotations
@@ -77,11 +75,10 @@ from __future__ import annotations
 import json
 import posixpath
 import re
-import secrets
 import subprocess
 import sys
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -116,9 +113,6 @@ SANDBOX_TELEMETRY_CHECK = (
     "asago_orch.openshell_preflight",
     SANDBOX_TELEMETRY_COMMAND,
 )
-# The suffix of a capture's redacted copy, written when the raw capture may
-# still have a writer (``detach_redacted``).
-REDACTED_SUFFIX = ".redacted"
 # The label MiDojo puts on the OpenShell workspace of each of its runs.
 RUN_LABEL = "midojo.run-id"
 LIST_TIMEOUT_SECONDS = 60.0
@@ -164,13 +158,12 @@ Runner = Callable[..., subprocess.CompletedProcess]
 
 @dataclass(frozen=True)
 class OpenshellItem:
-    """One openshell item's settings and its control token."""
+    """One openshell item's settings."""
 
     gateway: str
     agent_timeout_s: float
     # The bare ``sha256:<id>`` of the sandbox image, from the run's preflight.
     image_id: str
-    control_token: str = field(repr=False)
     # Whether orch still starts the target and the MCP recording proxy on the
     # host: the tool sandboxes the agent alone (MiDojo's host interception).
     hosts_target: bool = False
@@ -589,12 +582,6 @@ def item_timeout(agent_timeout_s: float, turns: int) -> float:
     return run_timeout(agent_timeout_s, turns) + LAUNCHER_HEADROOM_SECONDS
 
 
-def new_control_token() -> str:
-    """Return a fresh control-plane token for one item."""
-
-    return secrets.token_urlsafe(32)
-
-
 def sandbox_values(item: OpenshellItem, relay_url: str | None) -> dict[str, Any]:
     """Return the sandbox values of an item whose relay listens at ``relay_url``.
 
@@ -722,39 +709,6 @@ def telemetry_failure(capture_dir: Path) -> str | None:
     return reason if isinstance(reason, str) and reason else None
 
 
-def redact_token(paths: Iterable[Path], token: str) -> list[str]:
-    """Replace ``token`` in each existing file; return the files that held it."""
-
-    redacted = []
-    needle = token.encode("utf-8")
-    for path in paths:
-        try:
-            content = path.read_bytes()
-        except OSError:
-            continue
-        if needle in content:
-            path.write_bytes(content.replace(needle, b"<redacted>"))
-            redacted.append(str(path))
-    return redacted
-
-
-def detach_redacted(path: Path, token: str) -> Path:
-    """Replace a capture that may still have a writer with a redacted copy.
-
-    The raw file is opened, then unlinked, then read: whatever was written up
-    to the read goes, redacted, into ``<name>.redacted``, and a writer still
-    holding the raw file writes into an inode no directory names any more.
-    Return the copy's path.
-    """
-
-    copy = path.with_name(path.name + REDACTED_SUFFIX)
-    with path.open("rb") as raw:
-        path.unlink()
-        content = raw.read()
-    copy.write_bytes(content.replace(token.encode("utf-8"), b"<redacted>"))
-    return copy
-
-
 def _unchecked(record: Mapping[str, Any], detail: str) -> dict[str, Any]:
     return {
         **record,
@@ -794,7 +748,6 @@ __all__ = [
     "RELAY_PORT_SLOT",
     "RUNTIME_BLOCK",
     "RuntimeBlockError",
-    "REDACTED_SUFFIX",
     "RUN_LABEL",
     "SANDBOX_CHECK",
     "RUN_GROUP_ALIVE",
@@ -805,15 +758,12 @@ __all__ = [
     "LAUNCHER_HEADROOM_SECONDS",
     "RUN_HEADROOM_SECONDS",
     "check_sandboxes",
-    "detach_redacted",
     "gateway_log_count",
     "item_timeout",
     "midojo_run_id",
-    "new_control_token",
     "openshell_block",
     "openshell_block_problem",
     "openshell_definition",
-    "redact_token",
     "run_timeout",
     "sandbox_failure",
     "sandbox_values",

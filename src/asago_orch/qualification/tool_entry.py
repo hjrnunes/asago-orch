@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import importlib
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -58,8 +58,9 @@ class Phase:
     ``<stem>-stdout.bin``, ``<stem>-stderr.bin`` and ``<stem>-status.json``
     (``{argv, returncode, timeout_seconds}``). It defaults to the phase name.
     ``process_group`` runs a ``run`` phase in a session of its own and, when
-    it ends or times out, stops every process of that group before the
-    runner returns: none of its children outlive it.
+    it ends, times out or the runner is interrupted, stops every process of
+    that group before the runner returns or raises: none of its children
+    outlive it.
     """
 
     name: str
@@ -195,9 +196,6 @@ class EntryContext:
     judge_turns: str = "final"
     # Where the tool runs the target: ``unmanaged`` (orch hosts it) or ``openshell``.
     runtime: str = "unmanaged"
-    # The item's control-plane token, which reaches the tool through its
-    # environment only; None when the item has none.
-    control_token: str | None = field(default=None, repr=False)
 
 
 EntryFactory = Callable[[EntryContext], ToolEntry]
