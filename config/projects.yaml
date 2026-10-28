@@ -109,7 +109,23 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at the evidence-honesty merge (c75a066: when the
+    # the fork's asago/main at 4e5176a. Over c75a066 it adds: OpenShell
+    # observations that keep the HTTP requests the policy proxy inspected
+    # (http_requests, left out of the snapshot digest while empty) and the
+    # http_request_to predicate, which matches hosts by equivalence (case,
+    # trailing dot, IDNA, IP address) and requires a `decision` (allowed,
+    # denied or any); minibank in host mode, with an A2A agent given the
+    # interceptor's URL and token in request headers; the reply_judge
+    # predicate, which asks a judge service and records what it asked and
+    # was answered in the grade's `judgements`, with control-plane grading
+    # (the HTTP route and InProcessControlClient.grade_evaluation) moved to a
+    # worker thread under a per-evaluation lock, so an evaluation is graded
+    # once; and an optional `pyrit` extra with a PyRIT target and scorers
+    # over episodes. Orch's runner grades with the pure `midojo.grade`, not
+    # through the control plane, and setup-midojo.sh installs no `pyrit`
+    # extra; an openshell item's sealed observations now carry
+    # http_requests. Below it is the
+    # evidence-honesty merge (c75a066: when the
     # OpenShell log sync marker cannot be sent, the logs already read are kept
     # and marked incomplete, and every sync marker's events are left out of the
     # network evidence; tests pin Kleene logic for nested combinators and
@@ -162,7 +178,7 @@ tools:
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
     # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: c75a066bd3696546fae9ba3e3fd1d844bfa18125
+    revision: 4e5176a04412f781e67cfe218149426406b2fb0c
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python

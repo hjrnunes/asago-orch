@@ -49,7 +49,7 @@ from asago_orch.qualification.tool_evidence import ToolRunFailed
 from asago_orch.qualification.tool_runner import run_tool
 from asago_orch.qualification.tool_values import ValuesContext, values_for
 
-REVISION = "c75a066bd3696546fae9ba3e3fd1d844bfa18125"
+REVISION = "4e5176a04412f781e67cfe218149426406b2fb0c"
 TOOLS_LIST = b'{"tools": []}\n'
 RUNTIME_SPEC = b"schema_version: declared-runtime-v1\n"
 

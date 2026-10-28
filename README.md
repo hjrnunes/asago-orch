@@ -202,10 +202,17 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
-exactly at `c75a066bd3696546fae9ba3e3fd1d844bfa18125`, the fork's
-`asago/main` at the evidence-honesty merge (OpenShell keeps the logs it
+exactly at `4e5176a04412f781e67cfe218149426406b2fb0c`, the fork's
+`asago/main` with OpenShell observations that keep the HTTP requests the
+policy proxy inspected (`http_requests`) and the `http_request_to`
+predicate, which requires a `decision`; minibank in host mode, with an A2A
+agent given the interceptor's URL and token in request headers; the
+`reply_judge` predicate, with control-plane grading in a worker thread under
+a per-evaluation lock (orch's runner grades with the pure `midojo.grade`
+instead); and an optional `pyrit` extra the script does not install. Below
+those is the evidence-honesty merge (c75a066: OpenShell keeps the logs it
 read, marked incomplete, when its log sync marker cannot be sent, and
-leaves every sync marker out of the evidence). Below it are the
+leaves every sync marker out of the evidence), and below it are the
 independence checks (05ca5a1, tests and docs only), the placed-payload
 recording (a19562e: each placement outcome in a sealed snapshot records
 the payload's digest, the digest of what it wrote and its slot), the
