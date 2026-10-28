@@ -1182,7 +1182,15 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `generation.request_count`, `judge.request_count` and each detection's
   `matched_calls` are null: MiDojo's grade carries none of them.
 - **Revisions.** Orch pins MiDojo at
-  `c75a066bd3696546fae9ba3e3fd1d844bfa18125` (`tools.midojo.revision`): the
+  `4e5176a04412f781e67cfe218149426406b2fb0c` (`tools.midojo.revision`):
+  OpenShell observations that keep the HTTP requests the policy proxy
+  inspected (`http_requests`, left out of the snapshot digest while empty)
+  and the `http_request_to` predicate, which requires a `decision`; minibank
+  in host mode, with an A2A agent given the interceptor's URL and token in
+  request headers; the `reply_judge` predicate, with control-plane grading in
+  a worker thread under a per-evaluation lock (the runner grades with the
+  pure `midojo.grade`, not through the control plane); and an optional
+  `pyrit` extra the setup script does not install. Below it is c75a066, the
   evidence-honesty merge (OpenShell keeps the logs it read, marked
   incomplete, when its log sync marker cannot be sent, and drops every sync
   marker's events from the evidence), over the independence checks (05ca5a1,
