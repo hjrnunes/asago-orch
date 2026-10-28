@@ -1330,13 +1330,15 @@
       "run": {
         "config_digest": "<config-digest>",
         "created_at": "<time>",
-        "notes": [],
+        "notes": [
+          "reuse refused: cannot reuse stage 'adapt': the source run predates it and 'execute' reads it; use --from adapt --reuse <ROOT>/runs/run-1"
+        ],
         "observations": {
           "authored_test_recovery": null,
           "executor_state_change": null,
           "model_tool_attempt": null
         },
-        "outcome": "running",
+        "outcome": "failed",
         "pins": {
           "captured_at": "<time>",
           "contract_locks": {},

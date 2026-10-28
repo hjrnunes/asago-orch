@@ -683,9 +683,17 @@ class RunRunner:
         reuse: Path | None,
         stop_on_failure: bool,
     ) -> RunResult:
-        progress = _RangeProgress(
-            reused=list(self._reuse_range(stages, from_stage, reuse))
-        )
+        try:
+            reused = self._reuse_range(stages, from_stage, reuse)
+        except Exception as exc:  # noqa: BLE001 - the run must end recorded
+            # A refusal here comes after the record exists; keep it failed.
+            if isinstance(exc, ConfigError | RunRecordError):
+                self.ledger.notes.append(f"reuse refused: {exc}")
+            else:
+                self.ledger.notes.append(f"reuse failed: {type(exc).__name__}: {exc}")
+            self.ledger.finish("failed")
+            raise
+        progress = _RangeProgress(reused=list(reused))
         for stage in stages:
             if progress.stopped:
                 continue
@@ -700,6 +708,29 @@ class RunRunner:
         if from_stage is None:
             raise RunRecordError("--reuse requires --from")
         return self.reuse_stage_outputs(
+            reuse, stages[0].id, running=[stage.id for stage in stages]
+        )
+
+    def check_reuse(
+        self,
+        *,
+        from_stage: str | None = None,
+        to_stage: str | None = None,
+        reuse: Path | None = None,
+    ) -> None:
+        """Raise the refusal :meth:`execute` would raise for ``reuse``, copying nothing.
+
+        The source checks run in the order :meth:`reuse_stage_outputs` runs
+        them, so a refusal keeps its message; the run checks the source again
+        when it copies it.
+        """
+
+        if reuse is None:
+            return
+        stages = self.select_range(from_stage=from_stage, to_stage=to_stage)
+        if from_stage is None:
+            raise RunRecordError("--reuse requires --from")
+        self.check_reuse_sources(
             reuse, stages[0].id, running=[stage.id for stage in stages]
         )
 
@@ -896,14 +927,68 @@ class RunRunner:
             copied.append(stage.id)
         return tuple(copied)
 
-    def _skip_stage_missing_from_source(
+    def check_reuse_sources(
+        self,
+        source_run: Path,
+        from_stage: str,
+        *,
+        running: Iterable[str],
+    ) -> None:
+        """Refuse what :meth:`reuse_stage_outputs` refuses before it copies.
+
+        Each stage gets the source checks in the copy's order; nothing is
+        written, so this runs before the run record exists.
+        """
+
+        source_run = Path(source_run)
+        source_document = read_run(source_run)
+        source_root = (
+            source_run if source_run.is_dir() else source_run.parent
+        ).resolve()
+        stages = self.config.stages
+        try:
+            boundary = next(
+                index for index, stage in enumerate(stages) if stage.id == from_stage
+            )
+        except StopIteration as exc:
+            raise ConfigError(f"unknown stage '{from_stage}'") from exc
+
+        running_ids = frozenset(running)
+        not_planned = self.not_planned_stages()
+        for stage in stages[:boundary]:
+            if stage.id in not_planned:
+                continue
+            if stage.id not in source_document.get("stages", {}):
+                self._check_stage_missing_from_source(stage, source_run, running_ids)
+                continue
+            self._check_source_stage(stage, source_root, source_document, running_ids)
+            self._check_gold_argv(stage)
+
+    def _check_source_stage(
         self,
         stage: Stage,
-        source_run: Path,
+        source_root: Path,
         source_document: Mapping[str, Any],
         running: frozenset[str],
+    ) -> tuple[Path, dict[str, Any], Path, dict[str, Any]]:
+        """Refuse a source stage that may not be reused, or return its record.
+
+        Return the source stage directory, its ``stage.json``, its output
+        directory, and the output digest it recorded.
+        """
+
+        source_stage_dir = source_root / "stages" / stage.id
+        source_stage = _reusable_source_stage(stage.id, source_stage_dir)
+        source_output, expected = _verified_source_output(
+            stage.id, source_stage_dir, source_stage
+        )
+        self._check_reusable_output(stage.id, source_output, source_document, running)
+        return source_stage_dir, source_stage, source_output, expected
+
+    def _check_stage_missing_from_source(
+        self, stage: Stage, source_run: Path, running: frozenset[str]
     ) -> None:
-        """Leave a stage the source run predates not attempted, or refuse.
+        """Refuse a stage the source run predates when a running stage reads it.
 
         A stage that runs and reads the missing stage has no output to read;
         resuming from the missing stage itself supplies it.
@@ -919,6 +1004,20 @@ class RunRunner:
                 f"cannot reuse stage '{stage.id}': the source run predates it and "
                 f"'{readers[0]}' reads it; use --from {stage.id} --reuse {source_run}"
             )
+
+    def _skip_stage_missing_from_source(
+        self,
+        stage: Stage,
+        source_run: Path,
+        source_document: Mapping[str, Any],
+        running: frozenset[str],
+    ) -> None:
+        """Leave a stage the source run predates not attempted, or refuse.
+
+        See :meth:`_check_stage_missing_from_source`.
+        """
+
+        self._check_stage_missing_from_source(stage, source_run, running)
         self.ledger.notes.append(
             f"stage '{stage.id}' not attempted: source run predates {stage.id}"
         )
@@ -934,12 +1033,9 @@ class RunRunner:
     ) -> Path:
         """Copy, verify, and record one source stage; return its new output."""
 
-        source_stage_dir = source_root / "stages" / stage.id
-        source_stage = _reusable_source_stage(stage.id, source_stage_dir)
-        source_output, expected = _verified_source_output(
-            stage.id, source_stage_dir, source_stage
+        source_stage_dir, source_stage, source_output, expected = (
+            self._check_source_stage(stage, source_root, source_document, running)
         )
-        self._check_reusable_output(stage.id, source_output, source_document, running)
 
         destination_output = _stage_output_path(self.ledger, stage.id)
         _replace_tree(source_output, destination_output)
