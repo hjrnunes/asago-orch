@@ -488,7 +488,7 @@ def test_an_evaluate_v1_document_keeps_its_own_package_list(tmp_path: Path) -> N
         ),
         (
             lambda d: d[COMPARISON_KEY]["counts"].update(agree=9),
-            "not a valid tool-comparison-v1",
+            "not a valid tool comparison document",
         ),
     ],
 )
