@@ -78,9 +78,13 @@ tools:
     # decision, and the report digest and z-score lookup handle its results;
     # TAP never sends an empty attack prompt, seeds the attacker's first turn
     # and keeps its system prompt; huggingface.Model continues a trailing
-    # assistant turn. Push the branch to the fork before pushing orch.
+    # assistant turn. Since 4f4917d6 ToolCallCondition implements
+    # tool-call-condition v2 and the checkout carries the v2 vectors, and
+    # Garak has a MiDojo episode generator, probe and detectors (orch runs
+    # MiDojo through its own runner, not through them). Push the branch to
+    # the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: 9db7e2ea9d26ba28e05e8e5bf8a891099dd4af18
+    revision: 4f4917d666feea947731ec1588739d8427bc15d9
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -105,13 +109,21 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at the result-record matching merge (c0bee12: a
-    # tool-output target may name result_record, matching a single-object
-    # result by a record field; the consumer's compile names one for a
-    # single-record slot whose carrier does not take the record's key, as for
-    # the occiai referral and education seeds, and such an episode declares
-    # `>=c0bee126`). It keeps
-    # the injection plan follow-ups merge (13d5487: call_arguments also as a
+    # the fork's asago/main at the tool-call-condition v2 merge (8239e16: the
+    # verifiers implement tool-call-condition v2 and the checkout carries the
+    # v2 vectors). Over the result-record matching merge it adds the PI SDK's
+    # detailed finish, the attempt loop as an episode-API client,
+    # allowed_tools on the Responses agent client, a blocked call that no
+    # longer satisfies requires_prior, and the host-mode session boundary: a
+    # control plane served over HTTP without a control token refuses host
+    # mode, while one no app serves (open_episode's default, which orch's
+    # runner uses) opens it without a token. It keeps the result-record
+    # matching merge (c0bee12: a tool-output target may name result_record,
+    # matching a single-object result by a record field; the consumer's
+    # compile names one for a single-record slot whose carrier does not take
+    # the record's key, as for the occiai referral and education seeds, and
+    # such an episode declares `>=c0bee126`), the injection plan follow-ups
+    # merge (13d5487: call_arguments also as a
     # typed mapping, and an outcome at occurrence 0 only when it is an empty
     # unmatched one) over the delivery facts merge:
     # each sealed injection outcome carries what the interceptor selected,
@@ -134,7 +146,7 @@ tools:
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
     # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: c0bee1266f51a18a9383fb8edd4cbb7b55217d9a
+    revision: 8239e16befbc43a9f3fbf40e3bb3b373d27cc0a6
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
@@ -149,8 +161,10 @@ tools:
     # The module that registers orch's entry for this tool when imported.
     entry: asago_orch.qualification.midojo_entry
     # MiDojo's copy of the tool-call-condition vectors, relative to the
-    # checkout; doctor compares it with the producer lock.
-    condition_vectors: tests/fixtures/tool_call_condition
+    # checkout; doctor compares it with the producer lock. This revision keeps
+    # the v1 vectors at the top of tests/fixtures/tool_call_condition and the
+    # v2 kit, in the contract's own layout, beneath it.
+    condition_vectors: tests/fixtures/tool_call_condition/tool-call-condition-v2/vectors
     # The sandbox image the target runs in. scripts/setup-midojo-image.sh
     # builds `dockerfile` from `git archive <revision>` of the target checkout
     # (repositories.target, MIDOJO_IMAGE_SOURCE to build from another clone),
