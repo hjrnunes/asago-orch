@@ -21,9 +21,20 @@ from asago_orch.config import (
     load_config,
 )
 from asago_orch.pins import ProjectPins, capture_pins, sha256_file, worktree_dirty
+from asago_orch.reporting import (
+    RenderResult,
+    ReportInputs,
+    load_backbone,
+    render_reports,
+)
 from asago_orch.reporting import ReportError as ReportingError
-from asago_orch.reporting import ReportInputs, load_backbone, render_reports
-from asago_orch.run import RunRecord, RunRecordError, RunRunner, read_run
+from asago_orch.run import (
+    RUN_FILENAME,
+    RunRecord,
+    RunRecordError,
+    RunRunner,
+    read_run,
+)
 from asago_orch.run.adapt import make_adapt_runner, select_run_tools
 from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.execute import make_execute_runner
@@ -47,6 +58,7 @@ from asago_orch.run.reuse_policy import (
     recorded_target_readers,
     target_readers,
 )
+from asago_orch.run.run_index import write_index
 from asago_orch.run.runner import (
     DEFAULT_STAGE_TIMEOUT,
     select_run_range,
@@ -404,8 +416,9 @@ def build_parser() -> argparse.ArgumentParser:
         "run",
         help=(
             "Render the summary and engineering reports of a run, or of component "
-            "output directories, into a new directory. Reads no gold and no score "
-            "output; writes nothing under --runs-dir."
+            "output directories, into a new directory; for a run, also its index "
+            "(index.html and index.md, linking into the run). Reads no gold and no "
+            "score output; writes nothing under --runs-dir."
         ),
     )
     _add_config_flag(run_report)
@@ -749,17 +762,23 @@ def command_run(args: argparse.Namespace) -> int:
                 stop_on_failure=not args.keep_going,
             )
     except (ConfigError, RunRecordError) as exc:
+        _record_run_index(run)
         raise SystemExit(f"error: {exc}") from exc
     except StageInterrupted as exc:
         if run.outcome == "running":
             run.finish("interrupted")
+        index_warnings = _record_run_index(run)
         print(f"run:  {run.run_id}")
         print(f"path: {run.path}")
         print(f"outcome: {run.outcome} ({exc.signal_name})")
+        for message in index_warnings:
+            print(f"warning: {message}")
         return exc.exit_code
 
     if not args.dry_run:
         _record_run_report(run)
+    # After the pages, which it links; for every recorded run, a dry run too.
+    _record_run_index(run)
     _print_run_result(result, notes)
     for message in run.warnings:
         print(f"warning: {message}")
@@ -838,6 +857,25 @@ def _record_run_report(run: RunRecord) -> None:
     if warnings:
         run.add_warnings(warnings)
         run.write()
+
+
+def _record_run_index(run: RunRecord) -> list[str]:
+    """Write the run's index at its root; record and return what went wrong.
+
+    Every recorded run gets ``index.html`` and ``index.md`` (completed,
+    failed, interrupted or dry), whatever stages and pages it holds. The
+    index is an extra: no failure here changes the run's outcome. A run
+    whose ``run.json`` was never written has no directory to index.
+    """
+
+    if not run.persist or not (run.path / RUN_FILENAME).is_file():
+        return []
+    index = write_index(run.path, run.path, pages_dir=run.path / REPORT_DIRNAME)
+    warnings = list(index.warnings)
+    if warnings:
+        run.add_warnings(warnings)
+        run.write()
+    return warnings
 
 
 def _write_run_report(run_dir: Path) -> list[str]:
@@ -1143,19 +1181,31 @@ def _report_run(args: argparse.Namespace) -> int:
         else _coverage_run_dir(args.runs_dir, args.twin_run)
     )
     _check_report_out(out, _report_run_roots(args, run_dir, twin_dir))
+    rendered = RenderResult(written=(), warnings=())
+    failure: ReportingError | None = None
     try:
         inputs, results = _report_run_inputs(args, out, run_dir, twin_dir)
-        # Nothing is written when the analysis cannot be read.
+        # No page and no results file is written when the analysis cannot be read.
         load_backbone(inputs)
         if results is not None:
             write_report_results(results, out / RESULTS_FILENAME)
         rendered = render_reports(inputs, out)
-    except (PairingError, ReportingError) as exc:
+    except PairingError as exc:
+        # A twin run that cannot be paired is a refused argument: nothing is written.
         raise SystemExit(f"error: {exc}") from exc
-    for path in rendered.written:
+    except ReportingError as exc:
+        failure = exc
+    # A run's index is written whatever the pages did: it lands beside them,
+    # links into the run from there, and names each page it lacks as missing.
+    index = None if run_dir is None else write_index(run_dir, out, pages_dir=out)
+    written = [*rendered.written, *(index.written if index else ())]
+    warnings = [*rendered.warnings, *(index.warnings if index else ())]
+    for path in written:
         print(f"{path.stem}: {path}")
-    for message in rendered.warnings:
+    for message in warnings:
         print(f"warning: {message}")
+    if failure is not None:
+        raise SystemExit(f"error: {failure}") from failure
     return 0 if rendered.written else 1
 
 

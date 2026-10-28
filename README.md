@@ -418,6 +418,23 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   they did. Everything they show from it
   is labelled "Results from the current orchestration (preliminary)".
 
+Every run also gets an index at its root, `runs/<run-id>/index.html` with the
+same content in `runs/<run-id>/index.md`, written after the pages on every
+exit of a recorded run: one that completed, failed, stopped before `generate`,
+was interrupted, or was a dry run. It names the run (id, use case, target and
+the target's checkout revision, created at, outcome, the run it reused, and the
+repository, tool and contract-lock pins `run.json` records), lists each
+pipeline stage with its status from `run.json`, its item counts from its
+`stage.json`, and the status and headline of its `stage-summary.json`, and
+links each report the run holds: `report/summary.html`,
+`report/engineering.html`, `report/results.json`, the generate and author stage
+reports (`stages/<stage>/output/report/index.html` and its
+`stage-summary.json`), and the score stage's `score.html`, `score.md` and
+`score.json`. A report the run lacks reads "missing" in plain text, never as a
+link, and a stage the run did not reach reads "not run". The links are relative
+to the index, so it works when the run folder is opened from disk. An index
+that cannot be written is a `warnings` entry in `run.json`, like a page.
+
 Each page is one self-contained HTML file: it opens from disk, loads nothing
 remote, and can be sent alone. A button on a diagram loads the interactive
 version from a pinned CDN URL after a click. Only `score.html` shows gold; the
@@ -434,14 +451,20 @@ uv run asago-orch report run --generate <dir> [--author <dir>] [--adapt <dir>] -
 
 The first form takes a run id under `--runs-dir` (or a run directory), computes
 `results.json` from the run, and writes it into `--out` beside the pages;
-`--twin-run` pairs a twin run into it. The second form takes component output
+`--twin-run` pairs a twin run into it. It also writes the run's index
+(`index.html` and `index.md`) into `--out`, linking the pages beside it and the
+stage reports in the run with paths relative to `--out`, so an old run gets an
+index without its record being touched. The index is written even when the
+pages cannot be (a run that stopped before `generate`): the pages and the
+results file then read as missing in it. The second form takes component output
 directories (the generate output is required) and needs no run record, so the
 pages render without results. `report run` reads no gold and no score output,
 and never writes under `runs/`: `--out` must not exist or must be empty, and
 must not be inside `--runs-dir`, the run, the twin run, or a component
 directory. It prints one line per page and a `warning:` line for each problem.
-It exits nonzero, writing nothing, when the analysis cannot be read or `--out`
-is refused, and exits `1` when no page could be written. See
+It exits nonzero, writing nothing, when `--out` or `--twin-run` is refused; it
+exits nonzero, writing no page and no results file (only a run's index), when
+the analysis cannot be read; and it exits `1` when no page could be written. See
 [the orchestration design](docs/orchestration-design.md#run-reports).
 
 ## Stage coverage

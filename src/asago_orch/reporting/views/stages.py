@@ -110,10 +110,22 @@ def _summary_status(status: str) -> str:
 def _report_href(stage: str, summary: Mapping[str, Any] | None) -> str | None:
     if summary is None or not _STAGE_NAME.fullmatch(stage):
         return None
-    report = summary.get("report")
-    if not isinstance(report, str) or not _RELATIVE.fullmatch(report):
+    report = summary_report(summary)
+    if report is None:
         return None
     return REPORT_HREF.format(stage=stage, report=report)
 
 
-__all__ = ["STAGE_ORDER", "stage_strip"]
+def summary_report(summary: Mapping[str, Any]) -> str | None:
+    """Return the report a stage summary names, relative to its ``report/``, or None.
+
+    The name must be a relative link (the stage summary schema's rule).
+    """
+
+    report = summary.get("report")
+    if not isinstance(report, str) or not _RELATIVE.fullmatch(report):
+        return None
+    return report
+
+
+__all__ = ["STAGE_ORDER", "STAGE_STATUS", "stage_strip", "summary_report"]
