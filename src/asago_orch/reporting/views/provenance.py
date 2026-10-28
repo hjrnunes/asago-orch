@@ -26,7 +26,7 @@ NO_WARNINGS = "The run recorded no warnings."
 NO_CHECKOUT = "no git checkout"
 # A record whose declarations name no repository: the files lie beside target.yaml.
 BESIDE_TARGET = "beside target.yaml"
-_REPOSITORY_COLUMNS = (
+REPOSITORY_COLUMNS = (
     kit.Column("Repository"),
     kit.Column("Package"),
     kit.Column("Branch"),
@@ -34,7 +34,7 @@ _REPOSITORY_COLUMNS = (
     kit.Column("Dirty"),
 )
 _DECLARATION_COLUMNS = (kit.Column("Declaration file"), kit.Column("SHA-256"))
-_TOOL_COLUMNS = (
+TOOL_COLUMNS = (
     kit.Column("Tool"),
     kit.Column("Repository"),
     kit.Column("Pinned revision"),
@@ -65,6 +65,55 @@ def _tools(value: Any) -> str:
     return ", ".join(names) if names else NOT_RECORDED
 
 
+def target_revision(run: Mapping[str, Any]) -> tuple[str, str]:
+    """Return the target checkout's commit and dirty state, as words to show.
+
+    A record from before the revision was recorded has no ``revision`` key and
+    reads "not recorded"; a null revision is a target without a git checkout.
+    """
+
+    target = _mapping(run.get("target"))
+    if "revision" not in target:
+        return NOT_RECORDED, NOT_RECORDED
+    revision = target.get("revision")
+    if isinstance(revision, Mapping):
+        return _text(revision.get("commit")), _dirty(revision.get("dirty"))
+    return NO_CHECKOUT, NO_CHECKOUT
+
+
+def repository_rows(pins: Mapping[str, Any]) -> list[list[str]]:
+    """Return one row per pinned checkout, in ``REPOSITORY_COLUMNS`` order."""
+
+    return [
+        [
+            str(name),
+            _text(pin.get("package")),
+            _text(pin.get("branch")),
+            _text(pin.get("commit")),
+            _dirty(pin.get("dirty")),
+        ]
+        for name, pin in (
+            (n, _mapping(p)) for n, p in _mapping(pins.get("repositories")).items()
+        )
+    ]
+
+
+def tool_rows(pins: Mapping[str, Any]) -> list[list[str]]:
+    """Return one row per pinned tool, in ``TOOL_COLUMNS`` order."""
+
+    return [
+        [
+            str(name),
+            _text(pin.get("repository")),
+            _text(pin.get("revision")),
+            _text(pin.get("checkout_commit")),
+        ]
+        for name, pin in (
+            (n, _mapping(p)) for n, p in _mapping(pins.get("tools")).items()
+        )
+    ]
+
+
 def _facts(run: Mapping[str, Any]) -> Markup:
     mode = run.get("target_mode")
     return kit.fields(
@@ -91,12 +140,7 @@ def _target(run: Mapping[str, Any]) -> Markup:
     target = _mapping(run.get("target"))
     declarations = target.get("declarations")
     repository = _mapping(declarations).get("repository")
-    if "revision" not in target:
-        commit = dirty = NOT_RECORDED
-    elif isinstance(revision := target.get("revision"), Mapping):
-        commit, dirty = _text(revision.get("commit")), _dirty(revision.get("dirty"))
-    else:
-        commit = dirty = NO_CHECKOUT
+    commit, dirty = target_revision(run)
     facts = kit.fields(
         [
             ("Use case", _text(recorded_use_case(run))),
@@ -139,42 +183,24 @@ def _target(run: Mapping[str, Any]) -> Markup:
 
 
 def _repositories(pins: Mapping[str, Any]) -> Markup:
-    repositories = _mapping(pins.get("repositories"))
-    if not repositories:
+    rows = repository_rows(pins)
+    if not rows:
         return Markup('<p class="muted small">No repository pins are recorded.</p>')
-    rows = [
-        kit.Row(
-            [
-                str(name),
-                _text(pin.get("package")),
-                _text(pin.get("branch")),
-                _text(pin.get("commit")),
-                _dirty(pin.get("dirty")),
-            ]
-        )
-        for name, pin in ((n, _mapping(p)) for n, p in repositories.items())
-    ]
     return kit.table(
-        _REPOSITORY_COLUMNS, rows, "run-pins-repositories", caption="Checkouts"
+        REPOSITORY_COLUMNS,
+        [kit.Row(row) for row in rows],
+        "run-pins-repositories",
+        caption="Checkouts",
     )
 
 
 def _tool_pins(pins: Mapping[str, Any]) -> Markup:
-    tools = _mapping(pins.get("tools"))
-    if not tools:
+    rows = tool_rows(pins)
+    if not rows:
         return Markup('<p class="muted small">No tool pins are recorded.</p>')
-    rows = [
-        kit.Row(
-            [
-                str(name),
-                _text(pin.get("repository")),
-                _text(pin.get("revision")),
-                _text(pin.get("checkout_commit")),
-            ]
-        )
-        for name, pin in ((n, _mapping(p)) for n, p in tools.items())
-    ]
-    return kit.table(_TOOL_COLUMNS, rows, "run-pins-tools", caption="Tools")
+    return kit.table(
+        TOOL_COLUMNS, [kit.Row(row) for row in rows], "run-pins-tools", caption="Tools"
+    )
 
 
 def _warnings(run: Mapping[str, Any]) -> Markup:
@@ -224,4 +250,12 @@ def run_provenance(run: Mapping[str, Any] | None) -> Markup:
     )
 
 
-__all__ = ["run_provenance"]
+__all__ = [
+    "NOT_RECORDED",
+    "REPOSITORY_COLUMNS",
+    "TOOL_COLUMNS",
+    "repository_rows",
+    "run_provenance",
+    "target_revision",
+    "tool_rows",
+]

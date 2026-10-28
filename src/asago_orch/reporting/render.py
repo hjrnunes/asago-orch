@@ -47,8 +47,8 @@ def render_reports(inputs: ReportInputs, out_dir: Path) -> RenderResult:
     backbone = load_backbone(inputs)
     warnings: list[str] = []
     results = _read_results(inputs.results, warnings)
-    run = _read_run(inputs.run_record, warnings)
-    identity = _identity(run)
+    run = read_run_record(inputs.run_record, warnings)
+    identity = header_identity(run)
     score_page = _links_to_score_page(out_dir)
     in_run = sits_in_run(out_dir)
     pages = (
@@ -120,7 +120,7 @@ def _read_results(path: Path | None, warnings: list[str]) -> RunResults | None:
         return None
 
 
-def _read_run(path: Path | None, warnings: list[str]) -> Mapping[str, Any] | None:
+def read_run_record(path: Path | None, warnings: list[str]) -> Mapping[str, Any] | None:
     if path is None:
         return None
     try:
@@ -133,7 +133,7 @@ def _read_run(path: Path | None, warnings: list[str]) -> Mapping[str, Any] | Non
     return document
 
 
-def _identity(run: Mapping[str, Any] | None) -> Sequence[tuple[str, str]]:
+def header_identity(run: Mapping[str, Any] | None) -> Sequence[tuple[str, str]]:
     """Return the header's label and value pairs the run record gives.
 
     The use case and the target are the ids the record names; a record from
