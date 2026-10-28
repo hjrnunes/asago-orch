@@ -202,10 +202,14 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
-exactly at `c0bee1266f51a18a9383fb8edd4cbb7b55217d9a`, the fork's
-`asago/main` at the result-record matching merge (a tool-output target may
-name `result_record`, which the occiai episodes do), which contains
-the 13d5487 injection plan follow-ups and delivery facts merges;
+exactly at `8239e16befbc43a9f3fbf40e3bb3b373d27cc0a6`, the fork's
+`asago/main` at the tool-call-condition v2 merge (its verifiers implement
+v2, and its checkout carries the v2 vectors doctor compares). It contains
+the host-mode session boundary (a control plane served over HTTP without a
+control token refuses host mode; the in-process one orch's runner opens
+needs no token), the result-record matching merge (a tool-output target may
+name `result_record`, which the occiai episodes do), and the 13d5487
+injection plan follow-ups and delivery facts merges;
 `>=b5b8c752` (the call-argument matching merge) stays the episode
 compatibility range (`tool_revision_range`) of an episode without a
 `result_record`, since the consumer's parse takes the 13d5487 fields as

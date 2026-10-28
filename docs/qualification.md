@@ -1037,13 +1037,17 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `generation.request_count`, `judge.request_count` and each detection's
   `matched_calls` are null: MiDojo's grade carries none of them.
 - **Revisions.** Orch pins MiDojo at
-  `c0bee1266f51a18a9383fb8edd4cbb7b55217d9a` (`tools.midojo.revision`): the
-  result-record matching merge (an optional `result_record` on a tool-output
-  target, which the occiai episodes name), over 13d5487, the delivery
-  facts and the injection plan follow-ups. From 13d5487 the snapshot digest
-  covers each outcome's `selected`, `transformation` and `emitted`, so a
-  snapshot sealed by an earlier MiDojo has another ID than the same records
-  read at 13d5487 or later (c0bee12 keeps that encoding); never grade or
+  `8239e16befbc43a9f3fbf40e3bb3b373d27cc0a6` (`tools.midojo.revision`): the
+  tool-call-condition v2 merge, over the host-mode session boundary (a
+  control plane served over HTTP without a control token refuses host mode;
+  the runner's `midojo.open_episode` opens an in-process control plane no
+  app serves, which needs no token) and the result-record matching merge,
+  c0bee12 (an optional `result_record` on a tool-output target, which the
+  occiai episodes name), over 13d5487, the delivery facts and the injection
+  plan follow-ups. From 13d5487 the snapshot digest covers each outcome's
+  `selected`, `transformation` and `emitted`, so a snapshot sealed by an
+  earlier MiDojo has another ID than the same records read at 13d5487 or
+  later (8239e16 keeps that encoding); never grade or
   parse an earlier snapshot with a verdict from 13d5487 on. An episode
   declares `tool_revision_range: ">=b5b8c752"`, the merge that matches an
   injection target on the call's arguments, unless it names a
@@ -1852,6 +1856,8 @@ files, and doctor compares each copy with its original.
 Each tool keeps its own copy of the `tool-call-condition` vector files, in the
 directory its `tools.<id>.condition_vectors` names (Garak's fork:
 `tests/_assets/detectors/tool_call_condition/`; MiDojo:
+`tests/fixtures/tool_call_condition/tool-call-condition-v2/vectors/`, as its
+pinned revision keeps the v1 vectors at the top of
 `tests/fixtures/tool_call_condition/`). For every configured tool that sets it,
 doctor compares each file that the producer's `CONTRACT.lock` lists under
 `vectors/` with the same-named file in the tool's pinned checkout
