@@ -10,7 +10,7 @@ writes ``evaluate.json`` (``asago-orch-evaluate-v2``, checked against
   tool attempt), the tools' agreement, and the capability gaps adapt
   recorded for it;
 - ``comparison``: the tool comparison of the evaluated packages that have
-  execute items, as ``comparison.json`` covers them, a ``tool-comparison-v1``
+  execute items, as ``comparison.json`` covers them, a ``tool-comparison-v2``
   document computed by ``asago_orch.run.comparison`` from the same per-tool
   result records. A package with no item is not in it; its own
   ``comparison`` reads ``no_verdict``, and ``model_tool_attempt`` counts it;
@@ -303,7 +303,7 @@ class _Executions:
     rows: list[dict[str, Any]]
 
     def comparison(self) -> dict[str, Any]:
-        """Return the ``tool-comparison-v1`` document of these packages' results.
+        """Return the ``tool-comparison-v2`` document of these packages' results.
 
         Like ``comparison.json``, it holds only the packages with an execute
         item; a package without one has no result to compare.
@@ -429,7 +429,8 @@ def _violation(document: Any) -> str | None:
     """Return why ``document`` is not an ``asago-orch-evaluate-v2`` document.
 
     The document is checked as its JSON reads, against the schema, and its
-    comparison against ``tool-comparison-v1`` and its own tallies.
+    comparison against its ``tool-comparison`` schema (v2, or v1 in an older
+    document) and its own tallies.
     """
 
     try:
@@ -441,7 +442,7 @@ def _violation(document: Any) -> str | None:
         where = "/".join(str(part) for part in error.absolute_path) or "document"
         return f"does not fit its schema at {where}: {error.message}"
     if not valid_comparison(document[COMPARISON_KEY]):
-        return f"{COMPARISON_KEY} is not a valid tool-comparison-v1 document"
+        return f"{COMPARISON_KEY} is not a valid tool comparison document"
     return None
 
 

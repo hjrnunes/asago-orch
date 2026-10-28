@@ -711,7 +711,7 @@ def test_evaluate_reports_execution_not_attempted_and_grounding_not_observed(
         "comparison": {"no_verdict": len(PACKAGES)},
     }
     assert document["comparison"] == {
-        "schema": "tool-comparison-v1",
+        "schema": "tool-comparison-v2",
         "tools": list(TOOLS),
         "scenarios": [],
         "counts": dict.fromkeys(AGREEMENTS, 0),

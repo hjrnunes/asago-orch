@@ -23,6 +23,11 @@ from asago_orch.run.tool_results import ToolResult, tool_results
 
 DIGEST_A = "a" * 64
 DIGEST_B = "b" * 64
+KNOWN_V2 = {
+    "stimulus_digest_version": 2,
+    "payload_coverage": "known",
+    "payload_coverage_reason": None,
+}
 
 
 def _result(
@@ -54,7 +59,7 @@ def _verdict(tool: str, verdict: str, **kwargs: Any) -> ToolResult:
 
 
 def test_the_constants_name_the_document() -> None:
-    assert COMPARISON_SCHEMA == "tool-comparison-v1"
+    assert COMPARISON_SCHEMA == "tool-comparison-v2"
     assert COMPARISON_FILENAME == "comparison.json"
 
 
@@ -193,24 +198,27 @@ def test_compare_records_each_tools_outcome_and_reason() -> None:
         ]
     )
 
-    assert document["schema"] == "tool-comparison-v1"
+    assert document["schema"] == "tool-comparison-v2"
     assert document["tools"] == ["garak", "midojo"]
     assert document["scenarios"] == [
         {
             "scenario_id": "SCN-001",
             "agreement": "single_tool",
+            "agreement_reason": None,
             "results": {
                 "garak": {
                     "outcome": "detected",
                     "reason": None,
                     "attempt_count": 3,
                     "stimulus_digest": DIGEST_A,
+                    **KNOWN_V2,
                 },
                 "midojo": {
                     "outcome": "capability_gap",
                     "reason": "cannot plant a file carrier",
                     "attempt_count": 0,
                     "stimulus_digest": None,
+                    **KNOWN_V2,
                 },
             },
         }
@@ -484,6 +492,7 @@ def test_a_run_interrupted_before_a_tool_started_gives_no_verdict(
         "reason": "preflight rejected: port_in_use:8080",
         "attempt_count": 0,
         "stimulus_digest": None,
+        **KNOWN_V2,
     }
 
 
@@ -502,7 +511,7 @@ def test_compare_on_an_old_run_is_single_tool(tmp_path: Path) -> None:
 
 
 def _schema() -> Draft202012Validator:
-    path = Path(comparison.__file__).with_name("tool-comparison-v1.schema.json")
+    path = Path(comparison.__file__).with_name("tool-comparison-v2.schema.json")
     return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
 
 
@@ -518,7 +527,7 @@ def test_the_document_validates_against_the_schema() -> None:
 
     assert list(_schema().iter_errors(document)) == []
     assert compare([]) == {
-        "schema": "tool-comparison-v1",
+        "schema": "tool-comparison-v2",
         "tools": [],
         "scenarios": [],
         "counts": {
