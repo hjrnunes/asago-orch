@@ -411,7 +411,8 @@ placement is other bytes than the seed's verbatim text and reads as
 different input. An emitted outcome that does not say how it transformed the
 text (a null `transformation`) leaves the placed bytes unknown: its digest
 keeps the value it had, but the run is the same input as no other, even an
-episode with an equal digest (`not_comparable`, `<tool>'s planted payloads
+episode with an equal digest or a run that sent no turn and so has no digest
+(`not_comparable`, `<tool>'s planted payloads
 do not say what was placed where (...)`, cause `slots_unknown`), the same as
 an episode read from its receipt alone. Two tools sent
 the same input when their stimulus digests are equal, or when one planted
