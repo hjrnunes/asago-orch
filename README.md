@@ -699,7 +699,9 @@ endpoint:
 
 The mini-agents targets list their state-summary observer only in discover,
 whose capture reads it; execute starts them without the flag, and no
-inherited `MINI_AGENTS_STATE_SUMMARY` reaches them.
+inherited `MINI_AGENTS_STATE_SUMMARY` reaches them. Discover's published
+profile keeps only the tools the target declares, so the observer stays out of
+every later stage's inventory.
 
 Each live target's `runtime-contract.json` is generated, never edited:
 `scripts/gen_runtime_contracts.py` runs the producer's builder

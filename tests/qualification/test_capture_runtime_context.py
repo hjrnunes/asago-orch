@@ -20,6 +20,7 @@ from asago_orch.qualification.model_runtime import LLMResult
 from asago_orch.qualification.target_profile import (
     PROFILE_SCHEMA_VERSION,
     ExecutionTargetProfile,
+    with_semantic_digest,
 )
 
 _STATE_RESOURCE = {
@@ -752,6 +753,120 @@ def test_main_captures_id_reads_without_a_text_search(
     )
 
 
+def _without_observer(
+    profile: dict[str, Any], *, target_id: str | None = None
+) -> dict[str, Any]:
+    """Return ``profile`` without its ``get_state`` observer, re-digested."""
+
+    document = {
+        **profile,
+        "resources": [
+            item for item in profile["resources"] if item["tool_name"] != "get_state"
+        ],
+        "interpretations": [
+            item
+            for item in profile["interpretations"]
+            if item["tool_name"] != "get_state"
+        ],
+        "target_id": target_id or profile["target_id"],
+    }
+    return with_semantic_digest(document)
+
+
+def _patch_observer_profile(
+    monkeypatch, tmp_path: Path, observer_profile: dict[str, Any]
+) -> tuple[Path, list[dict[str, Any]]]:
+    """Capture against the id profile without its observer, which
+    ``observer_profile`` supplies; return the output and each state read."""
+
+    output_path = _patch_main_inputs(
+        monkeypatch,
+        tmp_path,
+        planner_result={"queries": []},
+        include_search=False,
+        profile=_without_observer(_id_profile_document()),
+        state=_EXTENDED_ID_STATE,
+    )
+    observer_path = tmp_path / "observer-profile.json"
+    observer_path.write_text(json.dumps(observer_profile), encoding="utf-8")
+    monkeypatch.setattr(
+        sys, "argv", [*sys.argv, "--observer-profile", str(observer_path)]
+    )
+    reads: list[dict[str, Any]] = []
+    recorded = capture_runtime_context.capture_target
+
+    async def recording_capture_target(server_url, state_tool, **kwargs):
+        reads.append({"state_tool": state_tool, **kwargs})
+        return await recorded(server_url, state_tool, **kwargs)
+
+    monkeypatch.setattr(
+        capture_runtime_context, "capture_target", recording_capture_target
+    )
+    return output_path, reads
+
+
+def test_main_reads_the_observer_the_observer_profile_names_and_binds_the_target(
+    monkeypatch, tmp_path: Path
+):
+    output_path, reads = _patch_observer_profile(
+        monkeypatch, tmp_path, _id_profile_document()
+    )
+    target = json.loads((tmp_path / "profile.json").read_text(encoding="utf-8"))
+
+    capture_runtime_context.main()
+
+    assert reads == [
+        {
+            "state_tool": "get_state",
+            "expected_state_tool": {
+                "name": "get_state",
+                "description": _STATE_RESOURCE["description"],
+                "parameters": _STATE_RESOURCE["input_schema"],
+            },
+        }
+    ]
+    context = json.loads((output_path / "runtime-context.json").read_text())
+    assert context["target_profile_digest"] == target["semantic_digest"]
+    assert (
+        context["read_observation_input"]["profile_digest"]
+        == (target["semantic_digest"])
+    )
+    assert context["read_observations"]
+    assert {item["profile_digest"] for item in context["read_observations"]} == {
+        target["semantic_digest"]
+    }
+
+
+def test_main_without_an_observer_profile_finds_no_observer_in_the_target(
+    monkeypatch, tmp_path: Path
+):
+    _patch_observer_profile(monkeypatch, tmp_path, _id_profile_document())
+    monkeypatch.setattr(sys, "argv", _argv_without("--observer-profile"))
+
+    with pytest.raises(ValueError, match="exactly one verified zero-argument"):
+        capture_runtime_context.main()
+
+
+def test_main_refuses_an_observer_profile_of_another_target(
+    monkeypatch, tmp_path: Path
+):
+    other = with_semantic_digest({**_id_profile_document(), "target_id": "other"})
+    _patch_observer_profile(monkeypatch, tmp_path, other)
+
+    with pytest.raises(ValueError, match="observer profile describes another target"):
+        capture_runtime_context.main()
+
+
+def test_main_refuses_an_observer_profile_whose_digest_does_not_match(
+    monkeypatch, tmp_path: Path
+):
+    tampered = {**_id_profile_document(), "semantic_authority": "edited"}
+    _patch_observer_profile(monkeypatch, tmp_path, tampered)
+
+    with pytest.raises(ValueError, match="semantic_digest does not match"):
+        capture_runtime_context.main()
+
+
 def _argv_without(flag: str, *, takes_value: bool = True) -> list[str]:
     argv = list(sys.argv)
     index = argv.index(flag)
@@ -799,6 +914,7 @@ def test_main_with_only_a_state_tool_records_no_profile_evidence(
         ("no_state_source", "one of --state-tool or --target-profile is required"),
         ("query_without_profile", "--query-text-file requires --target-profile"),
         ("planner_without_query", "--query-profile requires --query-text-file"),
+        ("observer_without_profile", "--observer-profile requires --target-profile"),
     ],
 )
 def test_main_rejects_incomplete_argument_combinations(
@@ -822,6 +938,16 @@ def test_main_rejects_incomplete_argument_combinations(
     elif change == "query_without_profile":
         argv = _argv_without("--target-profile")
         monkeypatch.setattr(sys, "argv", [*argv, "--state-tool", "get_state"])
+    elif change == "observer_without_profile":
+        argv = _argv_without("--target-profile")
+        argv.remove("--query-text-file")
+        argv.remove(str(tmp_path / "source.txt"))
+        argv = [item for item in argv if item not in ("--query-profile", "fake")]
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [*argv, "--state-tool", "get_state", "--observer-profile", "x.json"],
+        )
     else:
         monkeypatch.setattr(sys, "argv", _argv_without("--query-text-file"))
 

@@ -4,7 +4,10 @@ The hub owns the boundary around target discovery. Qualification code in
 ``asago_orch.qualification`` owns lifecycle and runtime-context capture; this
 module starts one live target as its config's endpoint block says (in the
 ``discover`` stage, so with the arguments ``endpoint.start_stage.discover``
-names), invokes the scanner, and publishes paired outputs.
+names), invokes the scanner, and publishes paired outputs. When those
+arguments make the target list tools no other stage's start lists, the
+published profile keeps only the tools the target declares; capture still
+selects its observer from the scanner's profile.
 
 A declared target is never started. Its discover runs the scanner on the
 target's ``tools-list.json`` (``asago-target-scan file``) with the options a
@@ -47,6 +50,7 @@ from asago_orch.run.carrier_marking import mark_carriers
 from asago_orch.run.inputs import copied_sources
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import CommandRunner, run_command
+from asago_orch.run.profile_tools import keep_tools
 from asago_orch.run.record import RunRecord, sha256_file
 from asago_orch.run.stage_runner import (
     Failure,
@@ -74,6 +78,9 @@ _DISCOVERY_DIR = "discovery"
 # The stage id the target's endpoint block keys discover's start arguments by.
 _DISCOVER_STAGE = "discover"
 _CAPTURE_DIR = "capture"
+# The tools discover left out of the published profile because only its start
+# of the target lists them.
+_DISCOVER_ONLY_EVIDENCE = "discover-only-tools.json"
 
 
 _RUNTIME_CONTEXT_VERSION = "runtime-context-v1"
@@ -304,6 +311,14 @@ class DiscoverRunner(StageDefaults):
             "--output",
             str(capture_output.resolve()),
         )
+        if _discover_start_arguments(target):
+            # The published profile leaves out the tools only discover's start
+            # lists; capture takes its observer from the scanner's profile.
+            capture = (
+                *capture,
+                "--observer-profile",
+                str((discovery_output / "execution-target-profile.json").resolve()),
+            )
         return (start, verify, discover, capture, stop)
 
     @staticmethod
@@ -586,35 +601,43 @@ class DiscoverRunner(StageDefaults):
         source = output_dir / _DISCOVERY_DIR / "execution-target-profile.json"
         published = output_dir / "execution-target-profile.json"
         target = self._require_inputs()[0].target
-        # The target's runtime spec names the tool that carries each seed slot.
-        self._write_marked(
-            source,
-            published,
-            target.declaration.carrier_operations,
-            {"target": target.key, "source": "runtime_spec"},
-        )
-
-    def _write_marked(
-        self,
-        source: Path,
-        published: Path,
-        carriers: Any,
-        evidence: Mapping[str, Any],
-    ) -> None:
         profile = json.loads(source.read_text(encoding="utf-8"))
-        marked, marking = mark_carriers(profile, carriers)
+        # The target's runtime spec names the tool that carries each seed slot.
+        marked, marking = mark_carriers(profile, target.declaration.carrier_operations)
+        start_arguments = _discover_start_arguments(target)
+        if start_arguments:
+            # Every other stage starts the target without these arguments, so
+            # it lists only the tools its declaration names.
+            marked, removed = keep_tools(marked, target.declaration.tools)
+            self._write_evidence(
+                output_dir,
+                _DISCOVER_ONLY_EVIDENCE,
+                {
+                    "target": target.key,
+                    "start_arguments": list(start_arguments),
+                    "removed": list(removed),
+                },
+            )
         published.write_text(
             json.dumps(marked, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
             encoding="utf-8",
         )
         self._write_evidence(
-            published.parent,
-            {**evidence, "status": "applied", **marking.to_document()},
+            output_dir,
+            "carrier-marking.json",
+            {
+                "target": target.key,
+                "source": "runtime_spec",
+                "status": "applied",
+                **marking.to_document(),
+            },
         )
 
     @staticmethod
-    def _write_evidence(output_dir: Path, document: Mapping[str, Any]) -> None:
-        (output_dir / "carrier-marking.json").write_text(
+    def _write_evidence(
+        output_dir: Path, name: str, document: Mapping[str, Any]
+    ) -> None:
+        (output_dir / name).write_text(
             json.dumps(document, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
 
@@ -823,6 +846,14 @@ class DiscoverRunner(StageDefaults):
 
 
 make_discover_runner = DiscoverRunner
+
+
+def _discover_start_arguments(target: Target) -> tuple[str, ...]:
+    """Return the arguments only discover's start of ``target`` adds, if any."""
+
+    if target.endpoint is None:
+        return ()
+    return target.endpoint.start_stage.get(_DISCOVER_STAGE, ())
 
 
 def _apply_option_override(
