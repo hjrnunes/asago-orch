@@ -301,7 +301,8 @@ start is its reset. The mini-agents name `start`, `start_seed` (they plant a
 seed only when they start), `start_stage.discover: [--state-summary]` (discover's
 capture reads the state-summary observer, which they list only on request)
 and `unset_env: [MINI_AGENTS_STATE_SUMMARY]`, so execute's target keeps the
-observer hidden. `discovery` requires
+observer hidden; discover's published profile keeps only the declared tools,
+so no later stage's inventory lists the observer either. `discovery` requires
 `target_id`, `authorization_scope_id`, `read_only_operations`, and
 `mutating_operations` and accepts `capture` (`query_source`); it no longer
 reads `mcp`. Each operation list holds unique,

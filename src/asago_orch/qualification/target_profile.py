@@ -11,6 +11,9 @@ from typing import Any, ClassVar, Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 PROFILE_SCHEMA_VERSION = "execution-target-profile-v1"
+# The schema version of an MCP profile's embedded inventory, which frames its
+# digest.
+INVENTORY_SCHEMA_VERSION = "mcp-inventory-v1"
 
 
 def _normalize(value: Any) -> Any:
@@ -73,4 +76,23 @@ def with_semantic_digest(document: Mapping[str, Any]) -> dict[str, Any]:
     return {**document, "semantic_digest": profile.compute_semantic_digest()}
 
 
-__all__ = ["ExecutionTargetProfile", "PROFILE_SCHEMA_VERSION", "with_semantic_digest"]
+def inventory_digest(inventory: Mapping[str, Any]) -> str:
+    """Return the digest of an embedded MCP inventory from its content.
+
+    As the producer's inventory model does, it frames every field but
+    ``semantic_digest`` under the inventory's schema version.
+    """
+
+    payload = {
+        key: value for key, value in inventory.items() if key != "semantic_digest"
+    }
+    return _framed_digest(INVENTORY_SCHEMA_VERSION, payload)
+
+
+__all__ = [
+    "ExecutionTargetProfile",
+    "INVENTORY_SCHEMA_VERSION",
+    "PROFILE_SCHEMA_VERSION",
+    "inventory_digest",
+    "with_semantic_digest",
+]

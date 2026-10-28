@@ -73,12 +73,14 @@ def write_target(
     kind: str = "live",
     declaration: str | None = None,
     tools: tuple[str, ...] = DEMO_TOOLS,
+    endpoint: Mapping[str, Any] | None = None,
 ) -> Path:
     """Write ``data/targets/<key>/`` and return its ``target.yaml``.
 
-    The target is a ``mock`` with an endpoint at ``mcp_url``. Its tools list
-    and runtime spec declare ``tools`` and no seed slot, or, with
-    ``declaration``, are copies of that shipped target's files.
+    The target is a ``mock`` with an endpoint at ``mcp_url``, plus the keys
+    ``endpoint`` adds to that block. Its tools list and runtime spec declare
+    ``tools`` and no seed slot, or, with ``declaration``, are copies of that
+    shipped target's files.
     """
 
     directory = data / "targets" / key
@@ -112,6 +114,7 @@ def write_target(
                     "agent_url": DEMO_AGENT_URL,
                     "mcp_url": mcp_url,
                     "port": DEMO_PORT,
+                    **(endpoint or {}),
                 },
                 "discovery": section,
             }
