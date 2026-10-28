@@ -84,7 +84,7 @@ tools:
     # MiDojo through its own runner, not through them). Push the branch to
     # the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: 4f4917d666feea947731ec1588739d8427bc15d9
+    revision: 9d439da2bd931fabf0f9fe326c334f0856cbc111
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -109,9 +109,10 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at the tool-call-condition v2 merge (8239e16: the
+    # the fork's asago/main after the tool-call-condition v2 merge (8239e16: the
     # verifiers implement tool-call-condition v2 and the checkout carries the
-    # v2 vectors). Over the result-record matching merge it adds the PI SDK's
+    # v2 vectors; 5cadb09 resyncs those vectors with the producer, now computed
+    # with Garak). Over the result-record matching merge it adds the PI SDK's
     # detailed finish, the attempt loop as an episode-API client,
     # allowed_tools on the Responses agent client, a blocked call that no
     # longer satisfies requires_prior, and the host-mode session boundary: a
@@ -146,7 +147,7 @@ tools:
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
     # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: 8239e16befbc43a9f3fbf40e3bb3b373d27cc0a6
+    revision: 5cadb090231af7846214bbc7eac38f9a1f054d95
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
