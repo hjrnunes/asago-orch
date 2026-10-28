@@ -364,12 +364,14 @@ left out the seed slot an injection outcome names, which version 3 reads.
   counts as targeted (an `unfinished` call, one that reports no delivery
   facts, or an outcome that does not say what it emitted is `unknown`). A
   kept episode that is the receipt's is still checked as above. Without a
-  kept episode the placement is read as the receipt gives it
+  kept episode, and unless the receipt names the seed slot of every
+  placement (below), the placement is read as the receipt gives it
   (`instruction_index`, `probe_key`, `occurrence`, `status`,
   `transformation`, `emitted`, `payload_sha256`), which names no target or
   mode: its coverage is `known`, but it is the same input as no other run's
-  (`not_comparable`, `<tool>'s planted payloads name no place to compare
-  (...)`), since two such receipts may have placed the same text anywhere.
+  (`not_comparable`, `<tool>'s planted payloads do not say what was placed
+  where (...)`), since two such receipts may have placed the same text
+  anywhere.
 - An injection outcome may also name the seed slot it placed its payload in:
   `injection_outcomes[].slot`, `{id, record, mode}`, where `id` is the
   target's seed slot name (the consumer maps MiDojo's own slot, named by the
@@ -422,11 +424,13 @@ input whichever channel delivered it, the seed step or the interceptor at run
 time, but the slot must match: the seed slot and record where the payload
 lands, and the slot's mode. An episode receipt's slot digest is the same
 `{"turns": ..., "slots": [...]}` form over the payloads it emitted: each
-emitted placement's seed slot and record come from the kept episode's
-`placements` (`instruction` to `slot` and `record`, as the MiDojo adapter
-compiles them), its mode from the plan instruction, its `transformation`
-from the outcome, and it counts in its slot only when its selector matched
-there (`selected` true). The payload digest is of the text before any
+emitted placement's seed slot, record and mode are the ones its outcome
+names (`slot`, above), with or without a kept episode; for an outcome
+without the key (a receipt written before it), its seed slot and record
+come from the kept episode's `placements` (`instruction` to `slot` and
+`record`, as the MiDojo adapter compiles them) and its mode from the plan
+instruction. Its `transformation` comes from the outcome, and it counts in
+its slot only when its selector matched there (`selected` true). The payload digest is of the text before any
 transformation, so the entry keeps the transformation: a `json_string`
 placement is other bytes than the seed's verbatim text and reads as
 different input. An emitted outcome that does not say how it transformed the
@@ -435,7 +439,8 @@ keeps the value it had, but the run is the same input as no other, even an
 episode with an equal digest or a run that sent no turn and so has no digest
 (`not_comparable`, `<tool>'s planted payloads
 do not say what was placed where (...)`, cause `slots_unknown`), the same as
-an episode read from its receipt alone. Two tools sent
+an episode read from its receipt alone whose receipt does not name the seed
+slot of every placement. Two tools sent
 the same input when their stimulus digests are equal, or when one planted
 through the seed step and its digest is the other's slot digest; between two
 episode receipts the digests themselves are compared, so the delivery
@@ -444,9 +449,11 @@ slot form, and a seed item the interceptor never emitted (the agent never
 read the record) is missing from it, so that run reads as different input.
 Each tool's `stimulus_digest` in `comparison.json` keeps its own form; the
 slot digest is part of the per-tool result record, not of the document. A
-seeded run beside an episode whose placements have no known slot (its kept
-episode names none, a fallback placed it outside its slot, or no episode
-was kept) is `not_comparable` with a reason that says so
+seeded run beside an episode whose placements have no known slot (an
+outcome whose `slot` is null, malformed or a `sha256:` digest; or, for an
+outcome without the key, a kept episode that names none or no kept
+episode; or a fallback placed it outside its slot) is `not_comparable` with
+a reason that says so
 (`<tool>'s planted payloads have no known slot to compare with <tool>'s
 seed (...)`), not that the tools sent different stimuli. Reading the named
 slot changes what a receipt that names one digests, so the version is 3; a
