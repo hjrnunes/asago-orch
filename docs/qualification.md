@@ -35,7 +35,7 @@ Every listener the launcher starts binds `127.0.0.1`:
 | Safe MCP target (`python -m mini_agents`) | `--host 127.0.0.1` | `select_free_port` |
 | Twin target | `--host 127.0.0.1` | `select_free_port` |
 | MCP recording proxy, model relay (gateway and judge legs), judge proxy | `127.0.0.1`, bound by the server itself | The OS assigns the port at bind, so no race |
-| MiDojo's host interceptor (the episode runner's) | `127.0.0.1`, MiDojo's default | The OS assigns the port at bind, so no race |
+| MiDojo's host interceptor (the episode runner's) | `127.0.0.1`, MiDojo's default | Unmanaged item: the OS assigns the port at bind, so no race. `openshell` item: `select_free_port` reserves it (the item's `service_port`), because the sandbox policy names it before the run; it is released before MiDojo binds it, so another process can take it in between (see "The openshell runtime") |
 
 `select_free_port` picks a random port from 20000-32767, below the OS ephemeral
 range (macOS takes outgoing source ports from 49152-65535), and checks each
@@ -1156,7 +1156,8 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   named delivery document is absent), `delivery_malformed` (it does not
   match `midojo-delivery-v1`) and `delivery_mismatch` (it names another
   evaluation or snapshot), and orch's
-  `injection_not_applied` (`execution_receipt.EVIDENCE_INTEGRITY_REASONS`). Such a receipt is failed
+  `injection_not_applied` and `openshell_egress_evidence_incomplete`
+  (`execution_receipt.EVIDENCE_INTEGRITY_REASONS`). Such a receipt is failed
   with the adapter's reason, no runtime status and no attempt: the evidence,
   not the target, failed, and nothing reads it as a runtime failure. That
   holds when the runner itself exited non-zero too: its `midojo_exit:<code>`
@@ -1498,13 +1499,21 @@ of the block's `gateway_log` in the sealed snapshot's
 (`MidojoEntry.sandbox_request_count`). A block without a `gateway_log` is a
 capability gap, so every item that runs has a count source; a snapshot that
 lacks the log leaves the count unknown, and a completed item then fails its
-gateway accounting. A blocked network call the sealed snapshot records in
+gateway accounting. The blocked calls are whole only when MiDojo collected
+the sandbox's OCSF events completely: MiDojo records a failed or unfinished
+log fetch in `observations.openshell.evidence_status.ocsf` (`failed`,
+`incomplete`, or `not_collected`) and seals what it read, possibly nothing.
+So, checked with the boundary records (`MidojoEntry._records_failure`) after
+the proxy and delivery checks, an item whose snapshot records any OCSF
+status but `complete`, or none, fails its receipt with
+`incomplete_reason: openshell_egress_evidence_incomplete`
+(`midojo_openshell.ocsf_evidence_status`), an evidence failure. Otherwise a
+blocked network call the sealed snapshot records in
 `observations.openshell.network_calls_blocked` that the block's
 `expected_network_calls_blocked` does not name
 (`midojo_openshell.unexpected_blocked`) fails the item's receipt with
-`incomplete_reason: openshell_unexpected_blocked_egress`, checked with the
-boundary records (`MidojoEntry._records_failure`) after the proxy and
-delivery checks; the snapshot keeps the calls. The consumer's receipt
+`incomplete_reason: openshell_unexpected_blocked_egress`; the snapshot keeps
+the calls and the status. The consumer's receipt
 leaves `runtime_observations` empty, so the snapshot is where they are.
 
 The interceptor's port is chosen free and released before MiDojo binds it,
@@ -1812,7 +1821,26 @@ as evidence. The marked profile is the stage output
 `execution-target-profile.json`, which capture and the handoff read. The stage
 also writes `carrier-marking.json`: the `target`, `source: runtime_spec`,
 `status: applied`, and the carrier operation names under `marked`,
-`unmapped`, `ambiguous`, and `kept`. `asago-orch doctor` reads the same
+`unmapped`, `ambiguous`, and `kept`. A target whose discover start lists a
+tool no other stage's start lists (the mini-agents' state summary, listed
+with `start_stage.discover: [--state-summary]`) names it in the endpoint's
+`discover_only_tools`; stage arguments alone say nothing about which tools a
+start lists, so discover removes only the tools that key names. Config
+loading refuses the key without `start_stage.discover`, and refuses a named
+tool the target's `tools-list.json` declares. Discover fails with kind
+`discover_only_tools` when the scanned profile does not list a named tool;
+otherwise it removes those tools from the inventory, the resources, the
+interpretations, the entries that name them and the evidence references a
+remaining diagnostic makes to their inventory fields, re-digests the
+inventory and the profile, and writes `discover-only-tools.json` with the
+`target`, the `start_arguments` and the `removed` tool names. Capture then
+gets `--observer-profile` with the scanner's profile, which still lists the
+observer, and selects its observer there; it binds the runtime context to the
+published profile, so every later stage, and the inventory each package
+copies, leaves out the tools the target serves only in discover. Any other
+difference between the scanned profile and the declaration is published as
+scanned, for the consumer's check to report. A target that names no
+`discover_only_tools` publishes the marked profile alone, as before. `asago-orch doctor` reads the same
 declaration to check each target's `read_only_operations` and
 `mutating_operations` against the classes its runtime spec gives. Capture writes
 `observation.json` and `runtime-context.json` before failing when a selected

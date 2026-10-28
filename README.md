@@ -680,6 +680,7 @@ A live target's endpoint block is the only thing orch knows about running it:
 | `port` | The port the target runs on in discover. Execute runs each item's target on a free loopback port, which fills `{port}` there; it must differ from `safe_gateway_port`. |
 | `start` | The command that starts the target, run from the target repository's checkout. A fresh start is the target's reset when it names no `reset`. |
 | `start_stage` | Arguments `start` takes in one stage, by stage id. |
+| `discover_only_tools` | The tools the target lists only when discover starts it with `start_stage.discover`, which it needs. Discover leaves them out of the profile it publishes; a tool `tools-list.json` declares cannot be one. |
 | `start_seed` | Arguments `start` takes when the run plants a package's seed: the target plants `{seed_file}` before it serves. |
 | `health` | Exits 0 once the target serves; without it the target serves once its port accepts a connection. |
 | `seed` | Plants `{seed_file}` in the serving target; a target names `seed` or `start_seed`, not both. |
@@ -701,12 +702,15 @@ endpoint:
   start_seed: [--seed-file, "{seed_file}"]
   start_stage:
     discover: [--state-summary]
+  discover_only_tools: [get_klarna_state_summary]
   unset_env: [MINI_AGENTS_STATE_SUMMARY]
 ```
 
 The mini-agents targets list their state-summary observer only in discover,
 whose capture reads it; execute starts them without the flag, and no
-inherited `MINI_AGENTS_STATE_SUMMARY` reaches them.
+inherited `MINI_AGENTS_STATE_SUMMARY` reaches them. They name the observer in
+`discover_only_tools`, so discover's published profile leaves it out and it
+stays out of every later stage's inventory.
 
 Each live target's `runtime-contract.json` is generated, never edited:
 `scripts/gen_runtime_contracts.py` runs the producer's builder
