@@ -207,11 +207,7 @@ def test_a_relative_uv_trampoline_resolves_against_the_service_cwd(
     _script(long_venv / "bin" / "ogx", uv_header(python) + "pass\n")
     command = (".venv/bin/ogx", "run")
 
-    assert launch_command(command, cwd=root) == (
-        str(python),
-        str(long_venv / "bin" / "ogx"),
-        "run",
-    )
+    assert launch_command(command, cwd=root) == (str(python), *command)
     assert launch_command(command, cwd=tmp_path) == command
 
 
@@ -220,11 +216,45 @@ def test_a_relative_uv_trampoline_resolves_against_the_service_cwd(
 PRINTS_ORIG_ARGV = "import json, sys\nprint(json.dumps(sys.orig_argv))\n"
 
 
-def _shell_execs(script: str, *args: str) -> tuple[str, ...]:
+def _shell_execs(script: str, *args: str, cwd: Path | None = None) -> tuple[str, ...]:
     """Run ``script`` as the kernel does (by its /bin/sh line); return its argv."""
 
-    result = subprocess.run([script, *args], capture_output=True, text=True, check=True)
+    result = subprocess.run(
+        [script, *args], capture_output=True, text=True, check=True, cwd=cwd
+    )
     return tuple(json.loads(result.stdout))
+
+
+def test_the_shell_execs_the_argv_the_launcher_starts_for_a_relative_script(
+    long_venv: Path,
+) -> None:
+    root = long_venv.parent
+    _script(
+        long_venv / "bin" / "ogx",
+        uv_header(long_venv / "bin" / "python") + PRINTS_ORIG_ARGV,
+    )
+    command = (".venv/bin/ogx", "run")
+
+    assert _shell_execs(*command, cwd=root) == launch_command(command, cwd=root)
+    assert launch_command(command, cwd=root)[1] == ".venv/bin/ogx"
+
+
+@pytest.mark.parametrize("form", ["absolute", "relocatable"])
+def test_the_shell_execs_the_argv_the_launcher_starts_for_a_symlinked_script(
+    long_venv: Path, form: str
+) -> None:
+    header = (
+        uv_header(long_venv / "bin" / "python")
+        if form == "absolute"
+        else UV_RELOCATABLE_HEADER
+    )
+    _script(long_venv / "bin" / "ogx", header + PRINTS_ORIG_ARGV)
+    link = long_venv / "bin" / "ogx-link"
+    link.symlink_to("ogx")
+    command = (str(link), "run")
+
+    assert _shell_execs(*command) == launch_command(command)
+    assert launch_command(command)[1] == str(link)
 
 
 @pytest.mark.parametrize("form", ["absolute", "relocatable"])
@@ -299,13 +329,15 @@ def test_a_malformed_utf8_interpreter_path_launches_byte_for_byte(
     assert os.fsencode(launched[1]) == os.fsencode(ogx)
 
 
-def test_a_symlinked_script_launches_by_its_resolved_path(long_venv: Path) -> None:
+def test_a_symlinked_script_launches_by_the_path_it_was_given(
+    long_venv: Path,
+) -> None:
     python = long_venv / "bin" / "python"
     ogx = _script(long_venv / "bin" / "ogx", uv_header(python) + "pass\n")
     link = long_venv / "bin" / "ogx-link"
     link.symlink_to(ogx.name)
 
-    assert launch_command((str(link), "run")) == (str(python), str(ogx), "run")
+    assert launch_command((str(link), "run")) == (str(python), str(link), "run")
 
 
 def test_a_symlinked_script_whose_target_is_outside_its_venv_starts_as_written(
