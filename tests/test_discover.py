@@ -25,7 +25,7 @@ from asago_orch.run import RunRunner
 from asago_orch.run.carrier_marking import mark_carriers
 from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.interrupt import StageInterrupted
-from asago_orch.run.profile_tools import keep_tools
+from asago_orch.run.profile_tools import drop_tools
 from asago_orch.run.stage_runner import StageFailure, StageResult, StageRunner
 
 _DIGEST = "d" * 64
@@ -728,13 +728,23 @@ def test_discover_reports_carriers_it_cannot_map_to_a_resource(
     assert evidence["unmapped"] == ["retrieve_policy"]
 
 
-# A target that lists its state observer only when discover starts it, as the
-# mini-agents targets do.
+# A target that lists its state observer only when discover starts it, and
+# names it, as the mini-agents targets do.
+_START = ["{python}", "-m", "target", "--port", "{port}"]
 _DISCOVER_ONLY_ENDPOINT = {
-    "start": ["{python}", "-m", "target", "--port", "{port}"],
+    "start": _START,
     "start_stage": {"discover": ["--state-summary"]},
+    "discover_only_tools": ["get_klarna_state_summary"],
 }
 _OBSERVER = "get_klarna_state_summary"
+# What discover's output held before it could leave a tool out.
+_OUTPUT_ENTRIES = {
+    "capture",
+    "carrier-marking.json",
+    "discovery",
+    "execution-target-profile.json",
+    "runtime-context.json",
+}
 
 
 def _tool_names(profile: dict[str, Any]) -> dict[str, set[str]]:
@@ -745,16 +755,26 @@ def _tool_names(profile: dict[str, Any]) -> dict[str, set[str]]:
     }
 
 
-def test_discover_publishes_only_the_tools_the_target_lists_outside_discover(
+def _fixture_profile() -> dict[str, Any]:
+    return json.loads((FIXTURE_PROFILES / "klarna.json").read_text("utf-8"))
+
+
+def _capture_call(calls: list[tuple[str, ...]]) -> tuple[str, ...] | None:
+    return next(
+        (c for c in calls if any("capture_runtime_context" in p for p in c)), None
+    )
+
+
+def test_discover_publishes_the_profile_without_the_tools_its_endpoint_names(
     tmp_path: Path,
 ) -> None:
     config = _config(
         tmp_path, key="klarna", declaration="klarna", endpoint=_DISCOVER_ONLY_ENDPOINT
     )
     declared = set(config.target("klarna").declaration.tools)
-    original = json.loads((FIXTURE_PROFILES / "klarna.json").read_text("utf-8"))
+    original = _fixture_profile()
     assert _OBSERVER not in declared
-    assert _OBSERVER in _tool_names(original)["inventory"]
+    assert _tool_names(original)["inventory"] == {*declared, _OBSERVER}
     calls: list[tuple[str, ...]] = []
 
     run, result = _discover(config, tmp_path, "klarna", calls, profile=original)
@@ -781,7 +801,8 @@ def test_discover_publishes_only_the_tools_the_target_lists_outside_discover(
         "removed": [_OBSERVER],
     }
     # Capture binds the published profile and takes its observer from the scan.
-    capture = next(c for c in calls if any("capture_runtime_context" in p for p in c))
+    capture = _capture_call(calls)
+    assert capture is not None
     assert (
         _argument(capture, "--target-profile")
         == (output / "execution-target-profile.json").resolve()
@@ -801,10 +822,9 @@ def test_the_published_profile_without_its_observer_keeps_the_mirrored_schema(
     config = _config(
         tmp_path, key="klarna", declaration="klarna", endpoint=_DISCOVER_ONLY_ENDPOINT
     )
-    original = json.loads((FIXTURE_PROFILES / "klarna.json").read_text("utf-8"))
     calls: list[tuple[str, ...]] = []
 
-    run, _ = _discover(config, tmp_path, "klarna", calls, profile=original)
+    run, _ = _discover(config, tmp_path, "klarna", calls, profile=_fixture_profile())
 
     published = json.loads(
         (run.stage_output_dir("discover") / "execution-target-profile.json").read_text(
@@ -817,51 +837,107 @@ def test_the_published_profile_without_its_observer_keeps_the_mirrored_schema(
     assert list(validator.iter_errors(published)) == []
 
 
-def test_a_target_discover_starts_as_every_stage_does_publishes_every_tool(
-    tmp_path: Path,
+def _without_declared_tool(tmp_path: Path, name: str) -> None:
+    """Remove ``name`` from the test target's tools list and runtime spec."""
+
+    directory = tmp_path / "data" / "targets" / "klarna"
+    tools = json.loads((directory / "tools-list.json").read_text(encoding="utf-8"))
+    tools["tools"] = [tool for tool in tools["tools"] if tool["name"] != name]
+    (directory / "tools-list.json").write_text(json.dumps(tools), encoding="utf-8")
+    spec = yaml.safe_load((directory / "runtime-spec.yaml").read_text("utf-8"))
+    for names in spec["operations"].values():
+        if name in names:
+            names.remove(name)
+    (directory / "runtime-spec.yaml").write_text(yaml.safe_dump(spec), encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("endpoint", "undeclared"),
+    [
+        (None, ()),
+        # Stage arguments say nothing about which tools a start lists.
+        ({"start": _START, "start_stage": {"discover": ["--log-level", "debug"]}}, ()),
+        (
+            {
+                "start": _START,
+                "start_stage": {"discover": ["--log-level", "debug"]},
+            },
+            ("schedule_payment",),
+        ),
+        (
+            {
+                "start": _START,
+                "start_stage": {"discover": ["--x"], "execute": ["--x"]},
+            },
+            (),
+        ),
+    ],
+    ids=[
+        "no-stage-arguments",
+        "other-arguments",
+        "declaration-drift",
+        "same-arguments",
+    ],
+)
+def test_a_target_that_names_no_discover_only_tool_publishes_every_tool(
+    tmp_path: Path, endpoint: dict[str, Any] | None, undeclared: tuple[str, ...]
 ) -> None:
-    config = _config(tmp_path, key="klarna", declaration="klarna")
-    original = json.loads((FIXTURE_PROFILES / "klarna.json").read_text("utf-8"))
+    config = _config(tmp_path, key="klarna", declaration="klarna", endpoint=endpoint)
+    for name in undeclared:
+        _without_declared_tool(tmp_path, name)
+    target = config.target("klarna")
+    original = _fixture_profile()
     calls: list[tuple[str, ...]] = []
 
     run, result = _discover(config, tmp_path, "klarna", calls, profile=original)
 
     assert result.succeeded == ("discover",)
+    assert not set(undeclared) & set(target.declaration.tools)
     output = run.stage_output_dir("discover")
-    published = json.loads(
-        (output / "execution-target-profile.json").read_text("utf-8")
+    # The profile is published as it was before any tool could be left out,
+    # byte for byte, so the observer and any declaration drift reach the
+    # consumer's check.
+    marked = mark_carriers(original, target.declaration.carrier_operations)[0]
+    assert (output / "execution-target-profile.json").read_text("utf-8") == (
+        json.dumps(marked, indent=2, sort_keys=True, ensure_ascii=False) + "\n"
     )
-    assert _tool_names(published) == _tool_names(original)
-    assert not (output / "discover-only-tools.json").exists()
-    capture = next(c for c in calls if any("capture_runtime_context" in p for p in c))
+    assert {_OBSERVER, *undeclared} <= _tool_names(marked)["inventory"]
+    assert {path.name for path in output.iterdir()} == _OUTPUT_ENTRIES
+    capture = _capture_call(calls)
+    assert capture is not None
     assert "--observer-profile" not in capture
 
 
-def test_a_discover_start_that_lists_nothing_extra_removes_no_tool(
+def test_discover_fails_when_the_scan_lists_no_tool_its_endpoint_names(
     tmp_path: Path,
 ) -> None:
     config = _config(
         tmp_path, key="klarna", declaration="klarna", endpoint=_DISCOVER_ONLY_ENDPOINT
     )
-    original = json.loads((FIXTURE_PROFILES / "klarna.json").read_text("utf-8"))
-    scanned = keep_tools(original, config.target("klarna").declaration.tools)[0]
+    scanned = drop_tools(_fixture_profile(), {_OBSERVER})[0]
     calls: list[tuple[str, ...]] = []
 
     run, result = _discover(config, tmp_path, "klarna", calls, profile=scanned)
 
-    assert result.succeeded == ("discover",)
+    assert result.failed == ("discover",)
+    failure = run.stage("discover").failure
+    assert failure["kind"] == "discover_only_tools"
+    assert failure["detail"] == (
+        f"endpoint.discover_only_tools names ['{_OBSERVER}'], which the scanned "
+        "profile does not list"
+    )
     output = run.stage_output_dir("discover")
-    published = json.loads(
-        (output / "execution-target-profile.json").read_text("utf-8")
-    )
-    assert (
-        published
-        == mark_carriers(
-            scanned, config.target("klarna").declaration.carrier_operations
-        )[0]
-    )
-    evidence = json.loads((output / "discover-only-tools.json").read_text("utf-8"))
-    assert evidence["removed"] == []
+    assert not (output / "execution-target-profile.json").exists()
+    assert _capture_call(calls) is None
+    assert _command_labels(calls)[-1] == "stop"
+
+
+def test_a_discover_only_tool_the_target_declares_is_refused(tmp_path: Path) -> None:
+    endpoint = {**_DISCOVER_ONLY_ENDPOINT, "discover_only_tools": ["lookup_order"]}
+    config = _config(tmp_path, key="klarna", declaration="klarna", endpoint=endpoint)
+
+    with pytest.raises(ConfigError, match="which tools-list.json declares"):
+        config.target("klarna")
 
 
 @pytest.mark.parametrize(

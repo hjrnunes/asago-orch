@@ -1765,18 +1765,26 @@ as evidence. The marked profile is the stage output
 `execution-target-profile.json`, which capture and the handoff read. The stage
 also writes `carrier-marking.json`: the `target`, `source: runtime_spec`,
 `status: applied`, and the carrier operation names under `marked`,
-`unmapped`, `ambiguous`, and `kept`. When the target's endpoint names
-`start_stage.discover`, discover's start lists tools no other stage's does
-(the mini-agents' state summary), so the published profile keeps only the
-tools the target's `tools-list.json` declares: discover removes every other
-tool from the inventory, the resources, the interpretations and the entries
-that name them, re-digests the inventory and the profile, and writes
-`discover-only-tools.json` with the `target`, the `start_arguments` and the
-`removed` tool names. Capture then gets `--observer-profile` with the
-scanner's profile, which still lists the observer, and selects its observer
-there; it binds the runtime context to the published profile, so every later
-stage, and the inventory each package copies, lists only the tools the target
-serves when it executes. `asago-orch doctor` reads the same
+`unmapped`, `ambiguous`, and `kept`. A target whose discover start lists a
+tool no other stage's start lists (the mini-agents' state summary, listed
+with `start_stage.discover: [--state-summary]`) names it in the endpoint's
+`discover_only_tools`; stage arguments alone say nothing about which tools a
+start lists, so discover removes only the tools that key names. Config
+loading refuses the key without `start_stage.discover`, and refuses a named
+tool the target's `tools-list.json` declares. Discover fails with kind
+`discover_only_tools` when the scanned profile does not list a named tool;
+otherwise it removes those tools from the inventory, the resources, the
+interpretations, the entries that name them and the evidence references a
+remaining diagnostic makes to their inventory fields, re-digests the
+inventory and the profile, and writes `discover-only-tools.json` with the
+`target`, the `start_arguments` and the `removed` tool names. Capture then
+gets `--observer-profile` with the scanner's profile, which still lists the
+observer, and selects its observer there; it binds the runtime context to the
+published profile, so every later stage, and the inventory each package
+copies, leaves out the tools the target serves only in discover. Any other
+difference between the scanned profile and the declaration is published as
+scanned, for the consumer's check to report. A target that names no
+`discover_only_tools` publishes the marked profile alone, as before. `asago-orch doctor` reads the same
 declaration to check each target's `read_only_operations` and
 `mutating_operations` against the classes its runtime spec gives. Capture writes
 `observation.json` and `runtime-context.json` before failing when a selected

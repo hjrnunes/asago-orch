@@ -16,7 +16,7 @@ from asago_orch.qualification.target_profile import (
     ExecutionTargetProfile,
     inventory_digest,
 )
-from asago_orch.run.profile_tools import keep_tools
+from asago_orch.run.profile_tools import drop_tools, listed_tools
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 FIXTURES = Path(__file__).parent / "fixtures" / "profiles"
@@ -34,8 +34,17 @@ def _observer(target: str) -> str:
 def _without_observer(
     profile: dict[str, Any], target: str
 ) -> tuple[dict[str, Any], tuple[str, ...]]:
-    names = {tool["name"] for tool in profile["inventory"]["tools"]}
-    return keep_tools(profile, names - {_observer(target)})
+    return drop_tools(profile, {_observer(target)})
+
+
+def _validator() -> Draft202012Validator:
+    config = load_config(REPO_ROOT / "config/projects.yaml")
+    skip_unless_present(config, ("consumer",))
+    path = (
+        config.repository("consumer").path
+        / "contracts/target-profile/target-profile-v1/schema.json"
+    )
+    return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
 
 
 def _strings(value: Any) -> set[str]:
@@ -119,13 +128,7 @@ def test_the_inventory_digest_is_the_scanners() -> None:
 
 @pytest.mark.parametrize("target", TARGETS)
 def test_the_dropped_profile_keeps_the_mirrored_schema(target: str) -> None:
-    config = load_config(REPO_ROOT / "config/projects.yaml")
-    skip_unless_present(config, ("consumer",))
-    path = (
-        config.repository("consumer").path
-        / "contracts/target-profile/target-profile-v1/schema.json"
-    )
-    validator = Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
+    validator = _validator()
 
     dropped, _ = _without_observer(_profile(target), target)
 
@@ -145,20 +148,35 @@ def test_references_to_a_dropped_resource_go_with_it() -> None:
         if item["tool_name"] == "process_refund"
     )
     refund["observer_resource_ids"] = [observer["resource_id"]]
+    observer_refs = [
+        f"inventory:tool:{_observer('klarna')}",
+        f"inventory:tool:{_observer('klarna')}:description",
+        f"inventory:tool:{_observer('klarna')}:input_schema",
+    ]
     profile["diagnostics"] = [
         {
             "code": "malformed_schema",
             "detail": "about the observer",
-            "evidence_refs": [],
+            "evidence_refs": observer_refs[:1],
             "severity": "warning",
             "tool_name": _observer("klarna"),
         },
         {
             "code": "malformed_schema",
             "detail": "about a refund",
-            "evidence_refs": [],
+            "evidence_refs": [
+                "inventory:tool:process_refund:name",
+                *observer_refs[1:],
+            ],
             "severity": "warning",
             "tool_name": "process_refund",
+        },
+        {
+            "code": "malformed_schema",
+            "detail": "about the whole inventory",
+            "evidence_refs": observer_refs,
+            "severity": "warning",
+            "tool_name": None,
         },
     ]
     profile["value_facts"] = {
@@ -174,17 +192,61 @@ def test_references_to_a_dropped_resource_go_with_it() -> None:
 
     by_tool = {item["tool_name"]: item for item in dropped["interpretations"]}
     assert by_tool["process_refund"]["observer_resource_ids"] == []
-    assert [item["detail"] for item in dropped["diagnostics"]] == ["about a refund"]
+    # A remaining diagnostic keeps its other references, and a diagnostic
+    # whose every reference named the dropped tool keeps none.
+    assert [
+        (item["detail"], item["evidence_refs"]) for item in dropped["diagnostics"]
+    ] == [
+        ("about a refund", ["inventory:tool:process_refund:name"]),
+        ("about the whole inventory", []),
+    ]
+    assert not any(_observer("klarna") in text for text in _strings(dropped))
     assert dropped["value_facts"]["arguments"] == [
         {"argument": "order_id", "operation_id": "process_refund"}
     ]
+    ExecutionTargetProfile.model_validate(dropped).assert_integrity()
 
 
-def test_keeping_every_listed_tool_changes_nothing() -> None:
+def test_a_diagnostic_without_its_dropped_references_keeps_the_mirrored_schema() -> (
+    None
+):
+    validator = _validator()
     profile = _profile("klarna")
-    names = {tool["name"] for tool in profile["inventory"]["tools"]}
+    profile["diagnostics"] = [
+        {
+            "code": "malformed_schema",
+            "detail": "about the whole inventory",
+            "evidence_refs": [
+                f"inventory:tool:{_observer('klarna')}:description",
+                "inventory:tool:lookup_order:description",
+            ],
+            "severity": "warning",
+            "tool_name": None,
+        }
+    ]
+    assert list(validator.iter_errors(profile)) == []
 
-    dropped, removed = keep_tools(profile, {*names, "no_such_tool"})
+    dropped, _ = _without_observer(profile, "klarna")
+
+    assert dropped["diagnostics"][0]["evidence_refs"] == [
+        "inventory:tool:lookup_order:description"
+    ]
+    assert list(validator.iter_errors(dropped)) == []
+
+
+def test_only_the_named_tools_are_dropped() -> None:
+    profile = _profile("klarna")
+
+    dropped, removed = drop_tools(profile, {"lookup_order", "no_such_tool"})
+
+    assert removed == ("lookup_order",)
+    assert listed_tools(dropped) == listed_tools(profile) - {"lookup_order"}
+
+
+def test_dropping_a_tool_the_profile_does_not_list_changes_nothing() -> None:
+    profile = _profile("klarna")
+
+    dropped, removed = drop_tools(profile, {"no_such_tool"})
 
     assert dropped == profile
     assert dropped is not profile
@@ -194,7 +256,9 @@ def test_keeping_every_listed_tool_changes_nothing() -> None:
 def test_a_profile_without_an_inventory_is_left_as_it_is() -> None:
     profile = {"semantic_digest": "d" * 64}
 
-    dropped, removed = keep_tools(profile, set())
+    dropped, removed = drop_tools(profile, {"get_state"})
+
+    assert listed_tools(profile) == set()
 
     assert dropped == profile
     assert removed == ()
