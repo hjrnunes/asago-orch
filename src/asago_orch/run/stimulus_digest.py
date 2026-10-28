@@ -86,9 +86,10 @@ the receipt says what was placed where: the digest is then ``{"turns": <the
 turns>, "placed": <the delivering calls>}``, each placement read by its
 ``slot``, ``occurrence``, ``status``, ``transformation``, ``emitted`` and
 ``payload_sha256`` alone (no plan instruction, target or instruction index),
-a call's placements ordered by what they hold. The calls keep their order
-and the placements their count, and a run read with its kept episode gives
-the digest of the same run read from its receipt alone.
+a call's placements in instruction order, as without the slot. The calls
+keep their order and the placements their order and count, and a run read
+with its kept episode gives the digest of the same run read from its receipt
+alone.
 """
 
 from __future__ import annotations
@@ -509,18 +510,19 @@ def _by_slot(entry: Mapping[str, Any]) -> dict[str, Any]:
     The receipt names where each payload went, so the plan's instruction, its
     target and the outcome's instruction index are left out: a run read with
     its kept episode and one read from its receipt alone give the same entry.
-    The call keeps its turn and function, and each placement in it, ordered by
-    what it holds.
+    The call keeps its turn and function, and its placements in the order
+    the interceptor applied them (by instruction, ``_placement_order``), which
+    is the same with or without the plan: two texts appended to one slot in
+    the other order are other text.
     """
 
-    placements = [
-        {key: placement[key] for key in _BY_SLOT_KEYS}
-        for placement in entry["placements"]
-    ]
     return {
         "turn": entry["turn"],
         "function": entry["function"],
-        "placements": sorted(placements, key=_canonical),
+        "placements": [
+            {key: placement[key] for key in _BY_SLOT_KEYS}
+            for placement in entry["placements"]
+        ],
     }
 
 

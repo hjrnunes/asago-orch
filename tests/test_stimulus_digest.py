@@ -1680,3 +1680,35 @@ def test_a_slot_named_by_the_targets_digest_never_matches_a_seed(
         "midojo's planted payloads have no known slot to compare with garak's seed "
         "(call 0 names its slot by the target's digest, not a seed slot)"
     )
+
+
+SECOND = "planted_item:seed_1"
+
+
+def _appended(first: str, second: str) -> list[dict[str, Any]]:
+    """Return one call's two named placements appended to one slot, in order."""
+
+    return [
+        _outcome(0, payload_sha256=first, slot=NAMED),
+        _outcome(1, probe_key=SECOND, payload_sha256=second, slot=NAMED),
+    ]
+
+
+def test_named_placements_in_one_call_keep_their_instruction_order(
+    tmp_path: Path,
+) -> None:
+    """Appending one text then another to a slot is not the other way round."""
+
+    forward = _appended(PAYLOAD_SHA, OTHER_SHA)
+    reverse = _appended(OTHER_SHA, PAYLOAD_SHA)
+
+    unkept = _unkept([_call(outcomes=forward)])
+    kept = _sent(tmp_path / "a", [_call(outcomes=forward)], plan=_two_instructions())
+    reversed_ = _unkept([_call(outcomes=reverse)])
+    listed_late = _unkept([_call(outcomes=forward[::-1])])
+
+    assert (unkept.place_reason, reversed_.place_reason) == (None, None)
+    assert kept.digest == unkept.digest
+    assert reversed_.digest != unkept.digest
+    # The order is the instructions', not the receipt's listing.
+    assert listed_late.digest == unkept.digest
