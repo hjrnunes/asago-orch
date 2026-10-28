@@ -4,10 +4,10 @@ The hub owns the boundary around target discovery. Qualification code in
 ``asago_orch.qualification`` owns lifecycle and runtime-context capture; this
 module starts one live target as its config's endpoint block says (in the
 ``discover`` stage, so with the arguments ``endpoint.start_stage.discover``
-names), invokes the scanner, and publishes paired outputs. When those
-arguments make the target list tools no other stage's start lists, the
-published profile keeps only the tools the target declares; capture still
-selects its observer from the scanner's profile.
+names), invokes the scanner, and publishes paired outputs. The tools the
+endpoint names in ``discover_only_tools``, which the target lists only with
+those arguments, stay out of the published profile; capture still selects
+its observer from the scanner's profile.
 
 A declared target is never started. Its discover runs the scanner on the
 target's ``tools-list.json`` (``asago-target-scan file``) with the options a
@@ -50,7 +50,7 @@ from asago_orch.run.carrier_marking import mark_carriers
 from asago_orch.run.inputs import copied_sources
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.process import CommandRunner, run_command
-from asago_orch.run.profile_tools import keep_tools
+from asago_orch.run.profile_tools import drop_tools, listed_tools
 from asago_orch.run.record import RunRecord, sha256_file
 from asago_orch.run.stage_runner import (
     Failure,
@@ -79,7 +79,7 @@ _DISCOVERY_DIR = "discovery"
 _DISCOVER_STAGE = "discover"
 _CAPTURE_DIR = "capture"
 # The tools discover left out of the published profile because only its start
-# of the target lists them.
+# of the target lists them (``endpoint.discover_only_tools``).
 _DISCOVER_ONLY_EVIDENCE = "discover-only-tools.json"
 
 
@@ -311,7 +311,7 @@ class DiscoverRunner(StageDefaults):
             "--output",
             str(capture_output.resolve()),
         )
-        if _discover_start_arguments(target):
+        if _discover_only_tools(target):
             # The published profile leaves out the tools only discover's start
             # lists; capture takes its observer from the scanner's profile.
             capture = (
@@ -589,7 +589,7 @@ class DiscoverRunner(StageDefaults):
 
         output_dir = ledger.stage_output_dir(stage.id)
         try:
-            self._write_published_profile(output_dir)
+            self._write_published_profile(output_dir, subprocesses)
         except (OSError, ValueError) as error:
             raise DiscoveryError(
                 "carrier_marking",
@@ -597,24 +597,34 @@ class DiscoverRunner(StageDefaults):
                 subprocesses=subprocesses,
             ) from error
 
-    def _write_published_profile(self, output_dir: Path) -> None:
+    def _write_published_profile(
+        self, output_dir: Path, subprocesses: Sequence[Mapping[str, Any]]
+    ) -> None:
         source = output_dir / _DISCOVERY_DIR / "execution-target-profile.json"
         published = output_dir / "execution-target-profile.json"
         target = self._require_inputs()[0].target
         profile = json.loads(source.read_text(encoding="utf-8"))
         # The target's runtime spec names the tool that carries each seed slot.
         marked, marking = mark_carriers(profile, target.declaration.carrier_operations)
-        start_arguments = _discover_start_arguments(target)
-        if start_arguments:
-            # Every other stage starts the target without these arguments, so
-            # it lists only the tools its declaration names.
-            marked, removed = keep_tools(marked, target.declaration.tools)
+        named = _discover_only_tools(target)
+        if named:
+            # Every other stage starts the target without discover's
+            # arguments, so it does not list these tools.
+            missing = sorted(set(named) - listed_tools(marked))
+            if missing:
+                raise DiscoveryError(
+                    "discover_only_tools",
+                    f"endpoint.discover_only_tools names {missing}, which the "
+                    "scanned profile does not list",
+                    subprocesses=subprocesses,
+                )
+            marked, removed = drop_tools(marked, named)
             self._write_evidence(
                 output_dir,
                 _DISCOVER_ONLY_EVIDENCE,
                 {
                     "target": target.key,
-                    "start_arguments": list(start_arguments),
+                    "start_arguments": list(_discover_start_arguments(target)),
                     "removed": list(removed),
                 },
             )
@@ -854,6 +864,14 @@ def _discover_start_arguments(target: Target) -> tuple[str, ...]:
     if target.endpoint is None:
         return ()
     return target.endpoint.start_stage.get(_DISCOVER_STAGE, ())
+
+
+def _discover_only_tools(target: Target) -> tuple[str, ...]:
+    """Return the tools ``target`` lists only when discover starts it, if any."""
+
+    if target.endpoint is None:
+        return ()
+    return target.endpoint.discover_only_tools
 
 
 def _apply_option_override(

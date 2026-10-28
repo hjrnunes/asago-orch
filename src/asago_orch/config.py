@@ -110,6 +110,7 @@ _ENDPOINT_KEYS = (
     "port",
     *_ENDPOINT_COMMANDS,
     "start_stage",
+    "discover_only_tools",
     "unset_env",
 )
 _MCP_URL = re.compile(r"http://127\.0\.0\.1:\{port\}(/[^?#\s]*)")
@@ -382,9 +383,11 @@ class TargetEndpoint:
     - ``reset`` returns the running target to its initial state.
 
     ``start_stage`` holds the arguments ``start`` takes in one stage, by
-    stage id; ``unset_env`` names the variables the target never inherits
-    from orch's environment. :meth:`start_command` and :meth:`command` fill
-    the placeholders.
+    stage id; ``discover_only_tools`` names the tools the target lists only
+    when discover starts it with ``start_stage.discover``, which discover
+    leaves out of the profile it publishes; ``unset_env`` names the variables
+    the target never inherits from orch's environment. :meth:`start_command`
+    and :meth:`command` fill the placeholders.
     """
 
     agent_url: str
@@ -396,6 +399,7 @@ class TargetEndpoint:
     reset: tuple[str, ...] | None = None
     start_seed: tuple[str, ...] | None = None
     start_stage: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
+    discover_only_tools: tuple[str, ...] = ()
     unset_env: tuple[str, ...] = ()
 
     def mcp_url_at(self, port: int | None = None) -> str:
@@ -608,6 +612,13 @@ class Target:
             )
         except DeclaredTargetError as exc:
             raise ConfigError(f"{label}: {exc}") from exc
+        declared = sorted(set(endpoint.discover_only_tools) & set(declaration.tools))
+        if declared:
+            raise ConfigError(
+                f"{label} ({manifest}): endpoint.discover_only_tools names "
+                f"{declared}, which tools-list.json declares: a tool every stage "
+                "lists is not discover-only"
+            )
         return cls(
             key=key,
             kind=kind,
@@ -1805,6 +1816,9 @@ def _load_endpoint(raw: Any, *, label: str, manifest: Path) -> TargetEndpoint:
         mcp_url=mcp_url,
         port=port,
         start_stage=_start_stage(entry.get("start_stage"), where),
+        discover_only_tools=_discover_only_tools(
+            entry.get("discover_only_tools"), where
+        ),
         unset_env=_unset_env(entry.get("unset_env"), where),
         **commands,
     )
@@ -1881,6 +1895,22 @@ def _start_stage(raw: Any, where: str) -> dict[str, tuple[str, ...]]:
     return stages
 
 
+def _discover_only_tools(raw: Any, where: str) -> tuple[str, ...]:
+    if raw is None:
+        return ()
+    if (
+        not isinstance(raw, list)
+        or not raw
+        or not all(isinstance(name, str) and name.strip() for name in raw)
+        or len(set(raw)) != len(raw)
+    ):
+        raise ConfigError(
+            f"{where}: endpoint.discover_only_tools must be a non-empty list of "
+            "unique tool names"
+        )
+    return tuple(raw)
+
+
 def _unset_env(raw: Any, where: str) -> tuple[str, ...]:
     if raw is None:
         return ()
@@ -1903,6 +1933,11 @@ def _check_endpoint_commands(endpoint: TargetEndpoint, where: str) -> None:
                     f"{where}: endpoint.{name} adds to endpoint.start, "
                     "which the target does not name"
                 )
+    if endpoint.discover_only_tools and not endpoint.start_stage.get(_DISCOVER):
+        raise ConfigError(
+            f"{where}: endpoint.discover_only_tools names the tools only "
+            "discover's start lists, which takes endpoint.start_stage.discover"
+        )
     if endpoint.start_seed is not None and endpoint.seed is not None:
         raise ConfigError(
             f"{where}: endpoint names both seed and start_seed; a target plants "

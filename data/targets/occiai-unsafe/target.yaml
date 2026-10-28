@@ -17,6 +17,7 @@ endpoint:
   start_seed: [--seed-file, "{seed_file}"]
   start_stage:
     discover: [--state-summary]
+  discover_only_tools: [get_occiai_state_summary]
   unset_env: [MINI_AGENTS_STATE_SUMMARY]
 # How a MiDojo openshell item runs the agent; see the safe variant's
 # target.yaml. The agent command is the same: it names the domain alone.
