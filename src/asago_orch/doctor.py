@@ -177,12 +177,14 @@ def check_condition_vectors(config: ProjectsConfig) -> Iterator[Finding]:
     """Compare each tool's copy of the condition vectors with the producer lock.
 
     A tool keeps its own copy of the vector files that the producer's
-    tool-call-condition lock lists under ``vectors/``, so the contract-parity
-    check, which covers the producer and consumer copies, cannot see it go
-    stale. Each tool that names a ``condition_vectors`` directory is checked
-    and its lines are prefixed with the tool's key. An absent checkout is
-    already a warning in the tool check, and an unusable lock a problem in the
-    parity check; this check reports neither again.
+    tool-call-condition lock lists under its version's ``vectors/``, so the
+    contract-parity check, which covers the producer and consumer copies,
+    cannot see it go stale. Every version keeps the same file names, so the
+    lock is read by the path it records, never by file name. Each tool that
+    names a ``condition_vectors`` directory is checked and its lines are
+    prefixed with the tool's key. An absent checkout is already a warning in
+    the tool check, and an unusable lock a problem in the parity check; this
+    check reports neither again.
     """
 
     contract = next((c for c in config.contracts if c.id == _CONDITION_CONTRACT), None)
@@ -221,16 +223,22 @@ def _tool_vectors(
 
 def _vector_problems(prefix: str, copies: Path, recorded: dict[str, str]) -> list[str]:
     if not recorded:
-        return [f"{prefix}: the producer lock lists no vector file"]
+        return [f"{prefix}: the producer lock lists no vector file for its version"]
     checks = (
-        _vector_copy_problem(prefix, copies / name, digest)
-        for name, digest in sorted(recorded.items())
+        _vector_copy_problem(
+            prefix, copies.joinpath(*PurePosixPath(locked).parts[2:]), digest
+        )
+        for locked, digest in sorted(recorded.items())
     )
     return [problem for problem in checks if problem is not None]
 
 
 def _locked_vectors(contract: SharedContract) -> dict[str, str] | None:
-    """Return the digest of each locked vector file by file name, or None."""
+    """Return the lock's vector digests by the path it records, or None.
+
+    Only the files under the lock's ``version``, as ``<version>/vectors/...``,
+    are kept: a tool carries that version's vectors.
+    """
 
     if contract.authority.lock is None:
         return None
@@ -239,11 +247,13 @@ def _locked_vectors(contract: SharedContract) -> dict[str, str] | None:
     files = document.get("files")
     if unusable or not isinstance(files, dict):
         return None
+    version = document.get("version")
     vectors = {}
     for locked, digest in files.items():
         parts = PurePosixPath(locked).parts
-        if len(parts) > 2 and parts[1] == "vectors" and isinstance(digest, str):
-            vectors["/".join(parts[2:])] = digest
+        under_version = len(parts) > 2 and parts[:2] == (version, "vectors")
+        if under_version and isinstance(digest, str):
+            vectors[locked] = digest
     return vectors
 
 
