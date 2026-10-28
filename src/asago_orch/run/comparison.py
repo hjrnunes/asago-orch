@@ -13,8 +13,16 @@ check); its ``agreement_reason`` says which. Otherwise equal verdicts
 Two tools sent the same input when their digests are equal, or when one
 planted its payloads through the seed step and its digest is the other's slot
 digest: identical payload text in the same slot is the same input whichever
-channel delivered it. A seeded tool beside one whose placements have no slot
-digest is not comparable, with a reason that says the slots are not known.
+channel delivered it. A tool whose digest names no place for its payloads
+(an episode read from its receipt alone) is the same input as no other, and a
+seeded tool beside one whose placements have no slot digest is not
+comparable; the reason says the places or slots are not known.
+
+``comparison_cause`` names which check made a scenario ``not_comparable``:
+``digest_versions``, ``payloads_unknown`` (a tool's payload coverage is
+unknown), ``slots_unknown`` (the payloads are known, but not where they
+went) or ``different_input``. The reports say the first three as their own,
+never as different input.
 
 A ``tool-comparison-v2`` document is written; a ``tool-comparison-v1`` one
 (without the digest version, the payload coverage or the agreement reason)
@@ -49,6 +57,12 @@ NOT_COMPARABLE = "not_comparable"
 SINGLE_TOOL = "single_tool"
 NO_VERDICT = "no_verdict"
 AGREEMENTS = (AGREE, DISAGREE, NOT_COMPARABLE, SINGLE_TOOL, NO_VERDICT)
+# Which check made a scenario not_comparable (``comparison_cause``).
+DIGEST_VERSIONS = "digest_versions"
+PAYLOADS_UNKNOWN = "payloads_unknown"
+SLOTS_UNKNOWN = "slots_unknown"
+DIFFERENT = "different_input"
+CAUSES = (DIGEST_VERSIONS, PAYLOADS_UNKNOWN, SLOTS_UNKNOWN, DIFFERENT)
 _VERDICT_OUTCOMES = (DETECTED, NOT_DETECTED)
 _SCHEMA_FILES = {
     schema: Path(__file__).with_name(f"{schema}.schema.json")
@@ -81,26 +95,46 @@ def compared(results: Sequence[ToolResult]) -> tuple[str, str | None]:
     The reason is None unless the agreement is ``not_comparable``.
     """
 
+    agreement_found, reason, _cause = _compared(results)
+    return agreement_found, reason
+
+
+def comparison_cause(results: Sequence[ToolResult]) -> str | None:
+    """Return which check made the scenario ``not_comparable``; None otherwise."""
+
+    return _compared(results)[2]
+
+
+def _compared(results: Sequence[ToolResult]) -> tuple[str, str | None, str | None]:
     verdicts = [r for r in results if outcome(r) in _VERDICT_OUTCOMES]
     if not verdicts:
-        return NO_VERDICT, None
+        return NO_VERDICT, None, None
     if len(verdicts) == 1:
-        return SINGLE_TOOL, None
+        return SINGLE_TOOL, None, None
     if len({r.stimulus_digest_version for r in verdicts}) > 1:
         versions = ", ".join(f"{r.tool} v{r.stimulus_digest_version}" for r in verdicts)
-        return NOT_COMPARABLE, f"stimulus digest versions differ ({versions})"
+        return (
+            NOT_COMPARABLE,
+            f"stimulus digest versions differ ({versions})",
+            DIGEST_VERSIONS,
+        )
     unknown = [r for r in verdicts if r.payload_coverage == UNKNOWN]
     if unknown:
-        return NOT_COMPARABLE, "; ".join(
+        reason = "; ".join(
             f"{r.tool}: planted payloads unknown ({r.payload_coverage_reason})"
             for r in unknown
         )
+        return NOT_COMPARABLE, reason, PAYLOADS_UNKNOWN
     digested = [r for r in verdicts if r.stimulus_digest is not None]
     for index, first in enumerate(digested):
         for second in digested[index + 1 :]:
+            unplaced = _unplaced(first, second)
+            if unplaced is not None:
+                return NOT_COMPARABLE, unplaced, SLOTS_UNKNOWN
             if not _same_input(first, second):
-                return NOT_COMPARABLE, _different_input(first, second)
-    return (AGREE if len({outcome(r) for r in verdicts}) == 1 else DISAGREE), None
+                return NOT_COMPARABLE, "the tools sent different stimuli", DIFFERENT
+    found = AGREE if len({outcome(r) for r in verdicts}) == 1 else DISAGREE
+    return found, None, None
 
 
 def _same_input(first: ToolResult, second: ToolResult) -> bool:
@@ -113,16 +147,22 @@ def _same_input(first: ToolResult, second: ToolResult) -> bool:
     )
 
 
-def _different_input(first: ToolResult, second: ToolResult) -> str:
-    """Return why two tools' inputs differ, or why their slots cannot be compared."""
+def _unplaced(first: ToolResult, second: ToolResult) -> str | None:
+    """Return why two tools' payloads cannot be compared by place, or None."""
 
+    for result in (first, second):
+        if result.place_reason is not None:
+            return (
+                f"{result.tool}'s planted payloads name no place to compare "
+                f"({result.place_reason})"
+            )
     for seeded, other in ((first, second), (second, first)):
         if seeded.seeded and not other.seeded and other.slot_digest is None:
             return (
                 f"{other.tool}'s planted payloads have no known slot to compare with "
                 f"{seeded.tool}'s seed ({other.slot_reason})"
             )
-    return "the tools sent different stimuli"
+    return None
 
 
 def compare(results: Sequence[ToolResult]) -> dict[str, Any]:
@@ -236,12 +276,14 @@ def _validator(schema: str) -> Draft202012Validator:
 
 __all__ = [
     "AGREEMENTS",
+    "CAUSES",
     "COMPARISON_FILENAME",
     "COMPARISON_SCHEMA",
     "COMPARISON_SCHEMA_V1",
     "agreement",
     "compare",
     "compared",
+    "comparison_cause",
     "outcome",
     "read_comparison",
     "valid_comparison",

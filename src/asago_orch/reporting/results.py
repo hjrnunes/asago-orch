@@ -102,12 +102,16 @@ class ScenarioResult:
     *executions* holds each tool's execution by tool id, in the run's tool
     order, and *comparison* how the tools compare (``agree``, ``disagree``,
     ``not_comparable``, ``single_tool`` or ``no_verdict``), None when the file
-    records none. A version 1 row that names no tool, in a file that names
-    none, is keyed by ``UNNAMED_TOOL``.
+    records none. *comparison_cause* names which check made a
+    ``not_comparable`` scenario so (``digest_versions``,
+    ``payloads_unknown``, ``slots_unknown`` or ``different_input``), None
+    for any other or in a file written before it. A version 1 row that names
+    no tool, in a file that names none, is keyed by ``UNNAMED_TOOL``.
     """
 
     executions: Mapping[str, ExecutionResult] = field(default_factory=dict)
     comparison: str | None = None
+    comparison_cause: str | None = None
 
     @property
     def executed(self) -> dict[str, ExecutionResult]:
@@ -337,6 +341,7 @@ def _scenario_v2(row: Mapping[str, Any], tools: tuple[str, ...]) -> ScenarioResu
     return ScenarioResult(
         executions={tool: found[tool] for tool in _order(found, tools)},
         comparison=_text(row.get("comparison"), "comparison"),
+        comparison_cause=_text(row.get("comparison_cause"), "comparison_cause"),
     )
 
 

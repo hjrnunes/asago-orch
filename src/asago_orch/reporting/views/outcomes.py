@@ -47,6 +47,8 @@ NO_VERDICT = "no_verdict"
 PAYLOADS_UNKNOWN = "payloads_unknown"
 _VERDICTS = ("detected", "not_detected")
 _UNKNOWN_COVERAGE = "unknown"
+# The comparison's causes of a not_comparable scenario that are unknowns.
+_UNKNOWN_CAUSES = ("payloads_unknown", "slots_unknown")
 # How the tools compare -> badge status and words.
 AGREEMENTS = {
     AGREE: ("pass", "The tools agree"),
@@ -62,8 +64,9 @@ AGREEMENT_NOTES = {
     NOT_COMPARABLE: "The tools reached verdicts on different input (user turns "
     "or planted payloads), so their verdicts are not compared.",
     PAYLOADS_UNKNOWN: "A tool's record does not establish which planted "
-    "payloads it sent (their coverage is unknown), so whether the tools sent "
-    "the same input is not known and their verdicts are not compared.",
+    "payloads it sent (their coverage is unknown) or where they landed, so "
+    "whether the tools sent the same input is not known and their verdicts "
+    "are not compared.",
 }
 
 # The one word of a scenario whose tools did not all find the same: they
@@ -82,13 +85,18 @@ def comparison_of(row: ScenarioResult | None) -> str | None:
     """Return how the tools of a scenario compare, as the views say it.
 
     The row's comparison, but ``payloads_unknown`` for a ``not_comparable``
-    one where a tool that reached a verdict has an ``unknown`` payload
-    coverage and the verdicts' digest versions agree (the comparison checks
-    the versions first). None for no row.
+    one whose cause is that a tool's planted payloads, or where they went,
+    are unknown. A row written before the cause reads it from the payload
+    coverage: a tool that reached a verdict has an ``unknown`` one and the
+    verdicts' digest versions agree (the comparison checks the versions
+    first). None for no row.
     """
 
     if row is None or row.comparison != NOT_COMPARABLE:
         return None if row is None else row.comparison
+    if row.comparison_cause is not None:
+        unknown = row.comparison_cause in _UNKNOWN_CAUSES
+        return PAYLOADS_UNKNOWN if unknown else NOT_COMPARABLE
     verdicts = [e for e in row.executions.values() if e.outcome in _VERDICTS]
     versions = {execution.stimulus_digest_version for execution in verdicts}
     if len(versions) == 1 and any(

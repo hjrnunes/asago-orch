@@ -181,6 +181,46 @@ def test_the_summary_and_table_say_the_payloads_could_not_be_compared(
     assert "Different input" not in _text(row[0])
 
 
+def test_the_results_name_what_made_a_scenario_not_comparable(tmp_path: Path) -> None:
+    _run(tmp_path, midojo_scn_001=_unknown_payloads)
+
+    scenarios = json.loads((tmp_path / "results.json").read_text())["scenarios"]
+
+    assert scenarios["SCN-001"]["comparison_cause"] == "payloads_unknown"
+    assert scenarios["SCN-005"]["comparison_cause"] == "different_input"
+    # Only a not_comparable scenario names one.
+    assert "comparison_cause" not in scenarios["SCN-002"]
+
+
+def test_payloads_whose_place_is_unknown_are_not_said_to_be_different_input(
+    tmp_path: Path,
+) -> None:
+    """Both coverages are known; the comparison could not tell where one landed."""
+
+    backbone, _results = _run(tmp_path)
+    path = tmp_path / "results.json"
+    document = json.loads(path.read_text(encoding="utf-8"))
+    row = document["scenarios"]["SCN-001"]
+    row.update(comparison="not_comparable", comparison_cause="slots_unknown")
+    path.write_text(json.dumps(document), encoding="utf-8")
+    results = load_results(path)
+
+    coverages = {
+        e.payload_coverage for e in results.scenarios["SCN-001"].executions.values()
+    }
+    assert coverages == {"known"}
+    validation = _text(_part(_trace(backbone, results, "SCN-001"), "validation"))
+    assert "The tools' payloads could not be compared" in validation
+    assert "different input" not in validation
+    rows = _summary_rows(render_summary(backbone, results, identity=[]))
+    assert "The tools' payloads could not be compared" in _text(rows["SCN-001"])
+    # A row written before the cause still says different input for known coverage.
+    del row["comparison_cause"]
+    path.write_text(json.dumps(document), encoding="utf-8")
+    older = _text(_part(_trace(backbone, load_results(path), "SCN-001"), "validation"))
+    assert "tools sent different input" in older
+
+
 def test_a_gap_reason_is_shown_for_the_refusing_tool(tmp_path: Path) -> None:
     backbone, results = _run(tmp_path)
 
