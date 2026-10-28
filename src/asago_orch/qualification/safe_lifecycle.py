@@ -14,6 +14,7 @@ import functools
 import json
 import os
 import random
+import re
 import signal
 import socket
 import subprocess
@@ -411,12 +412,14 @@ def capture_process_identity(pid: int) -> dict[str, Any]:
     }
 
 
-def _record_as_exited(identity: dict[str, Any], service: SafeService) -> dict[str, Any]:
+def _record_as_exited(
+    identity: dict[str, Any], command: Sequence[str]
+) -> dict[str, Any]:
     """Name the launched argv in an identity captured after the process exited."""
 
     if identity.get("exists") is not False:
         return identity
-    return {**identity, "command": " ".join(service.start)}
+    return {**identity, "command": " ".join(command)}
 
 
 def _recorded_as_exited(identity: dict[str, Any]) -> bool:
@@ -523,6 +526,83 @@ def _environment_secrets(environment: Mapping[str, str] | None) -> list[str]:
     ]
 
 
+# The /bin/sh trampoline uv writes as a console script when the venv's
+# interpreter path is too long for a shebang line (or holds a space). The
+# shell execs the interpreter on the script, and Python then reads the shell
+# lines as a string. ``absolute`` is the interpreter as one shell-quoted
+# word; ``relocatable`` (``uv venv --relocatable``) names it beside the
+# script's real path.
+_UV_TRAMPOLINE = re.compile(
+    r"#!/bin/sh\n"
+    r"'''exec' "
+    r"(?:(?P<absolute>(?:'[^']*'|\"'\")+)"
+    r"|\"\$\(dirname -- \"\$\(realpath -- \"\$0\"\)\"\)\"/'(?P<relocatable>[^'/]+)')"
+    r" \"\$0\" \"\$@\"\n"
+    r"' '''\n"
+)
+_QUOTED_PART = re.compile(r"'([^']*)'|\"(')\"")
+_INTERPRETER_NAME = re.compile(r"python(?:\d+(?:\.\d+)*)?")
+# Enough for the trampoline lines with the longest interpreter path.
+_TRAMPOLINE_READ_LIMIT = 16384
+
+
+def _uv_trampoline_interpreter(script: Path) -> str | None:
+    """Return the interpreter that uv's trampoline at ``script`` execs.
+
+    Only a script that is exactly uv's trampoline counts, and only when it
+    names a Python interpreter in its own directory of a venv (one with a
+    ``pyvenv.cfg``); for any other file this is ``None``.
+    """
+
+    if not script.is_file():
+        return None
+    try:
+        with script.open("rb") as handle:
+            head = handle.read(_TRAMPOLINE_READ_LIMIT)
+    except OSError:
+        return None
+    match = _UV_TRAMPOLINE.match(head.decode("utf-8", errors="replace"))
+    if match is None:
+        return None
+    script_dir = Path(os.path.realpath(script)).parent
+    if match["relocatable"] is not None:
+        interpreter = str(script_dir / match["relocatable"])
+    else:
+        interpreter = "".join(
+            quoted + quote for quoted, quote in _QUOTED_PART.findall(match["absolute"])
+        )
+    candidate = Path(interpreter)
+    if (
+        not candidate.is_absolute()
+        or not _INTERPRETER_NAME.fullmatch(candidate.name)
+        or Path(os.path.realpath(candidate.parent)) != script_dir
+        or not (script_dir.parent / "pyvenv.cfg").is_file()
+        or not candidate.is_file()
+        or not os.access(candidate, os.X_OK)
+    ):
+        return None
+    return interpreter
+
+
+def launch_command(
+    start: Sequence[str], *, cwd: str | Path | None = None
+) -> tuple[str, ...]:
+    """Return the argv that starts ``start`` under one process command.
+
+    A venv console script that uv wrote as its ``/bin/sh`` trampoline starts
+    through the interpreter the trampoline names, as the shell would exec
+    it, so the process shows the same command when its identity is captured
+    and when it is verified. Any other command starts as written. A relative
+    script path resolves against ``cwd``, where the service runs.
+    """
+
+    command = tuple(start)
+    if not command or "/" not in command[0]:
+        return command
+    interpreter = _uv_trampoline_interpreter(Path(cwd or ".") / command[0])
+    return command if interpreter is None else (interpreter, *command)
+
+
 def start_safe_service(
     service: SafeService,
     *,
@@ -540,7 +620,9 @@ def start_safe_service(
     and ``TOOL_SESSION_ENV``, with ``environment`` over it. With ``log_path``,
     the service's stdout and stderr go to that private (0600) file; otherwise
     they are discarded. The caller scrubs secret values from the log with
-    :func:`scrub_service_log` after the service stops.
+    :func:`scrub_service_log` after the service stops. A venv console script
+    that uv wrote as a ``/bin/sh`` trampoline starts through its venv's
+    interpreter (:func:`launch_command`).
     """
 
     validate_port(service.port, label="service port")
@@ -549,12 +631,14 @@ def start_safe_service(
     withheld = {*service.unset_env, *TOOL_SESSION_ENV}
     inherited = {key: value for key, value in os.environ.items() if key not in withheld}
     child_environment = {**inherited, **(dict(environment) if environment else {})}
+    service_cwd = _service_cwd(cwd, service)
+    command = launch_command(service.start, cwd=service_cwd)
     log_handle = _open_service_log(log_path)
     try:
         process = popen(
-            list(service.start),
+            list(command),
             start_new_session=True,
-            cwd=_service_cwd(cwd, service),
+            cwd=service_cwd,
             env=child_environment,
             **_service_output(log_handle),
         )
@@ -567,7 +651,7 @@ def start_safe_service(
     )
     if not isinstance(captured, dict) or captured.get("pid") != pid:
         raise ValueError(f"captured identity for {service.name} does not match pid")
-    captured = _record_as_exited(captured, service)
+    captured = _record_as_exited(captured, command)
 
     result: dict[str, Any] = {
         "schema_version": IDENTITY_SCHEMA,
@@ -884,6 +968,7 @@ __all__ = [
     "cleanup_captured_identities",
     "current_identity_or_none",
     "gateway_service",
+    "launch_command",
     "listener_process_id",
     "load_persisted_identity",
     "loopback_model_url",
