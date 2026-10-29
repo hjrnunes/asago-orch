@@ -208,8 +208,8 @@ def test_a_failing_judge_model_leaves_the_receipt_inconclusive(
 def test_grading_that_outlasts_the_run_phase_fails_the_receipt_verdict_missing(
     tmp_path: Path,
 ) -> None:
-    # What becomes of asks past the allowance that use up the run phase's
-    # time: here one slow judge answer stands for them.
+    # What becomes of a judge slower than the waits the run phase allows it:
+    # here one judge answer that comes after the run phase's timeout.
     built = package(tmp_path / "package", "SCN-012", TURNS[:1], "reply")
 
     item = run_item(
@@ -221,6 +221,11 @@ def test_grading_that_outlasts_the_run_phase_fails_the_receipt_verdict_missing(
         run_timeout=20.0,
     )
 
+    # Grading did ask: the judge request reached the model through the
+    # proxy, for the judged turn, and its answer never came back in time.
+    assert item.judge is not None
+    assert item.judge.judged_turns() == list(TURNS[:1])
+    assert item.judge.keys == ["Bearer judge-key"]
     # The phase runner stopped the runner as it graded: no verdict.
     assert item.outcome.returncode == -1
     assert not (item.bundle / "verdict.json").exists()
