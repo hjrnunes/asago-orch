@@ -671,7 +671,9 @@ analysis and capability profiles remain producer-derived.
 
 Select a use case with `--use-case ID`. `--target ID` selects the use case of
 that id: each shipped safe target and its `*-unsafe` variant has a use case of
-its own id.
+its own id. `klarna-disputes` runs on the `klarna` target with a use-case text
+narrowed to purchase disputes; select it with `--use-case klarna-disputes`. It
+has no gold set, so its runs end at `evaluate`.
 The port, the start command, the seed slots' carriers and the launcher's
 `--target` come from the target; the gold set is the mapping entry for the use
 case id in the `score` stage's `settings.gold_sets`. A use case cannot name a
