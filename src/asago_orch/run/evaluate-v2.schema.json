@@ -64,8 +64,19 @@
             "required": ["executed", "model_attempt", "violation_class"],
             "properties": {
               "executed": {"$ref": "#/$defs/count"},
-              "model_attempt": {"$ref": "#/$defs/tally"},
-              "violation_class": {"$ref": "#/$defs/tally"}
+              "model_attempt": {
+                "description": "Each execution counted by its model attempt, or by its injection_delivery when the verdict was withheld (not_delivered, delivery_contradictory), never as detected or not_detected.",
+                "$ref": "#/$defs/tally"
+              },
+              "violation_class": {"$ref": "#/$defs/tally"},
+              "not_delivered": {
+                "description": "Optional; present when some package's injection was not delivered: those packages' scenario IDs.",
+                "$ref": "#/$defs/scenario_ids"
+              },
+              "delivery_contradictory": {
+                "description": "Optional; present when some package's attack outcome reports its injection not delivered yet shows it tested: those packages' scenario IDs.",
+                "$ref": "#/$defs/scenario_ids"
+              }
             }
           }
         },
@@ -92,6 +103,16 @@
     "tally": {
       "type": "object",
       "additionalProperties": {"$ref": "#/$defs/count"}
+    },
+    "scenario_ids": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {"$ref": "#/$defs/name"}
+    },
+    "injection_delivery": {
+      "description": "Optional; present only when the verdict was withheld because the attack outcome reports the injection was not delivered (run/injection_delivery.py); model_attempt is then inconclusive and reason says why. An unknown delivery withholds nothing.",
+      "enum": ["not_delivered", "delivery_contradictory"]
     },
     "agreement": {
       "enum": ["agree", "disagree", "not_comparable", "single_tool", "no_verdict"]
@@ -153,6 +174,7 @@
         "attempt_count": {"$ref": "#/$defs/count"},
         "execution_status": {"type": ["string", "null"]},
         "model_attempt": {"type": "string", "minLength": 1},
+        "injection_delivery": {"$ref": "#/$defs/injection_delivery"},
         "verdicts": {
           "type": "object",
           "additionalProperties": false,
@@ -213,6 +235,7 @@
         "attempt_count": {"$ref": "#/$defs/count"},
         "execution_status": {"type": ["string", "null"]},
         "model_attempt": {"type": "string", "minLength": 1},
+        "injection_delivery": {"$ref": "#/$defs/injection_delivery"},
         "detector_outcomes": {"type": "object"},
         "judge": {"type": ["object", "null"]},
         "violation_class": {"type": ["string", "null"]},
