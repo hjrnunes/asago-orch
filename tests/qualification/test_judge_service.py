@@ -1,0 +1,417 @@
+"""The judge service a reply MiDojo item's grading asks: lifecycle and budget.
+
+``fake_judge_serve`` writes an executable that stands in for the consumer's
+``asago-bundle-midojo``: its ``judge-serve`` serves HTTP on the port it is
+given and prints the ready line, as the real one does. It also writes its
+token to its log, as a careless service might, so the scrub shows, and it
+records the environment it was started with when ``FAKE_JUDGE_RECORD`` names
+a file. ``FAKE_JUDGE_MODE`` ``exit`` exits 1 before it listens, and
+``silent`` listens without printing the ready line. Nothing leaves
+``127.0.0.1``.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+from urllib.parse import urlsplit
+
+import pytest
+from test_launcher_midojo import _Spy
+from test_run_fresh_package_live import (
+    _JUDGE,
+    _arguments,
+    _package,
+    _patch_execute,
+    _patch_revision,
+)
+
+from asago_orch.qualification import frozen_live_dispatch, judge_service
+from asago_orch.qualification import run_fresh_package_live as fresh
+from asago_orch.qualification.boundary.judge_proxy import PLACEHOLDER_KEY, JudgeProxy
+from asago_orch.qualification.judge_service import (
+    LOG_NAME,
+    STATE_DIR,
+    JudgeService,
+    JudgeServiceError,
+    judge_request_bound,
+    judge_wait_seconds,
+)
+from asago_orch.qualification.safe_lifecycle import port_is_listening
+from asago_orch.qualification.tool_entry import ToolIdentity
+
+# The consumer prepares each package, as it does for a run.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
+
+MODEL_URL = "http://127.0.0.1:24601"
+
+FAKE_JUDGE_SERVE = """
+import json, os, signal, sys
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+
+argv = sys.argv[1:]
+assert argv[0] == "judge-serve", argv
+port = int(argv[argv.index("--port") + 1])
+record = os.environ.get("FAKE_JUDGE_RECORD")
+if record:
+    Path(record).write_text(json.dumps(dict(os.environ)))
+sys.stderr.write("token " + os.environ.get("JUDGE_SERVICE_TOKEN", "") + "\\n")
+sys.stderr.flush()
+mode = os.environ.get("FAKE_JUDGE_MODE", "serve")
+if mode == "exit":
+    sys.exit(1)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def do_POST(self):
+        body = b"{}"
+        self.send_response(200)
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def log_message(self, format, *args):
+        pass
+
+
+server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def stop(_signum, _frame):
+    raise KeyboardInterrupt
+
+
+signal.signal(signal.SIGTERM, stop)
+if mode != "silent":
+    print(f"judge service on http://127.0.0.1:{port}/", flush=True)
+try:
+    server.serve_forever()
+except KeyboardInterrupt:
+    pass
+"""
+
+
+def fake_judge_serve(directory: Path) -> Path:
+    """Write the stand-in for the consumer's adapter executable; return it."""
+
+    directory.mkdir(parents=True, exist_ok=True)
+    path = directory / "asago-bundle-midojo"
+    path.write_text(f"#!{sys.executable}\n{FAKE_JUDGE_SERVE}", encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+def service(tmp_path: Path, **options: Any) -> JudgeService:
+    return JudgeService(
+        adapter=fake_judge_serve(tmp_path / "consumer"),
+        model_url=MODEL_URL,
+        model="judge-model",
+        model_key=PLACEHOLDER_KEY,
+        run_dir=tmp_path / "run",
+        **options,
+    )
+
+
+def _port(url: str) -> int:
+    port = urlsplit(url).port
+    assert port is not None
+    return port
+
+
+def _assert_scrubbed(judge: JudgeService, token: str) -> None:
+    for path in judge.state_dir.rglob("*"):
+        if path.is_file():
+            assert token.encode() not in path.read_bytes(), path
+    assert b"token <redacted>" in judge.log_path.read_bytes()
+
+
+def test_the_service_listens_on_loopback_with_the_judge_proxy_as_its_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "service-environment.json"
+    monkeypatch.setenv("FAKE_JUDGE_RECORD", str(record))
+    # Nothing of the launcher's credentials or an earlier judge reaches it.
+    monkeypatch.setenv("OPENAI_API_KEY", "launcher-provider-key-0000")
+    monkeypatch.setenv("JUDGE_URL", "http://127.0.0.1:1/stale")
+    monkeypatch.setenv("JUDGE_TOKEN", "stale-judge-token-0000")
+    judge = service(tmp_path)
+
+    with judge as running:
+        endpoint = running.endpoint
+        assert endpoint is not None
+        port = _port(endpoint.url)
+        assert endpoint.url == f"http://127.0.0.1:{port}/judge"
+        assert port_is_listening(port)
+        seen = json.loads(record.read_text())
+
+    assert seen["JUDGE_MODEL_URL"] == MODEL_URL
+    assert seen["JUDGE_MODEL"] == "judge-model"
+    assert seen["OPENAICOMPATIBLE_API_KEY"] == PLACEHOLDER_KEY
+    assert seen["JUDGE_SERVICE_TOKEN"] == endpoint.token
+    assert not {"OPENAI_API_KEY", "JUDGE_URL", "JUDGE_TOKEN"} & set(seen)
+    # Stopped by its identity, then its token scrubbed from what it left.
+    assert not port_is_listening(port)
+    assert judge.stop_result is not None and judge.stop_result["complete"] is True
+    assert judge.log_path == tmp_path / "run" / STATE_DIR / LOG_NAME
+    _assert_scrubbed(judge, endpoint.token)
+
+
+def test_each_service_gets_a_token_of_its_own(tmp_path: Path) -> None:
+    with service(tmp_path / "a") as first, service(tmp_path / "b") as second:
+        assert first.endpoint is not None and second.endpoint is not None
+        assert first.endpoint.token != second.endpoint.token
+        assert len(first.endpoint.token) >= 32
+
+
+def test_the_service_takes_no_excluded_port(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chosen: list[Any] = []
+
+    def select(**options: Any) -> int:
+        chosen.append(options["excluded"])
+        return 24689
+
+    monkeypatch.setattr(judge_service, "select_free_port", select)
+
+    with service(tmp_path, excluded={24601, 24602}) as judge:
+        assert judge.endpoint is not None
+        assert _port(judge.endpoint.url) == 24689
+
+    assert chosen == [(24601, 24602)]
+
+
+def test_a_failed_run_still_stops_the_service_and_scrubs_its_log(
+    tmp_path: Path,
+) -> None:
+    judge = service(tmp_path)
+
+    with pytest.raises(RuntimeError, match="the run failed"), judge:
+        raise RuntimeError("the run failed")
+
+    assert judge.endpoint is not None
+    assert not port_is_listening(_port(judge.endpoint.url))
+    _assert_scrubbed(judge, judge.endpoint.token)
+
+
+def test_a_service_that_exits_before_it_listens_fails_the_start(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_JUDGE_MODE", "exit")
+    judge = service(tmp_path)
+
+    with pytest.raises(JudgeServiceError, match="exited 1 before it listened"):
+        judge.start()
+
+    assert judge.endpoint is None
+    _assert_scrubbed(judge, judge._token)
+
+
+def test_a_service_that_never_says_it_listens_is_stopped(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_JUDGE_MODE", "silent")
+    judge = service(tmp_path, ready_timeout=1.0)
+
+    with pytest.raises(JudgeServiceError, match="did not listen within 1s"):
+        judge.start()
+
+    assert judge._process.poll() is not None
+    _assert_scrubbed(judge, judge._token)
+
+
+@pytest.mark.parametrize(
+    ("judge_turns", "turns", "requests", "wait"),
+    [
+        # One judged turn, asked about twice, each ask 180 s and 10 s margin.
+        ("final", 1, 2, 2 * 190.0),
+        ("final", 3, 2, 2 * 190.0),
+        ("all", 1, 2, 2 * 190.0),
+        ("all", 3, 6, 2 * (3 * 180.0 + 10)),
+    ],
+)
+def test_the_judge_budget_allows_two_asks_per_judged_turn(
+    judge_turns: str, turns: int, requests: int, wait: float
+) -> None:
+    assert judge_request_bound(judge_turns, turns) == requests
+    assert judge_wait_seconds(judge_turns, turns) == wait
+
+
+# --- the launcher -------------------------------------------------------------------
+
+
+class _Events:
+    """Record, in order, the service's start and stop and the proxy's write."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.events: list[str] = []
+        self.services: list[JudgeService] = []
+        events, services = self.events, self.services
+        real_start, real_stop = JudgeService.start, JudgeService.stop
+        real_write = JudgeProxy.write_exchanges
+
+        def start(judge: JudgeService) -> Any:
+            services.append(judge)
+            events.append("start")
+            return real_start(judge)
+
+        def stop(judge: JudgeService) -> None:
+            if judge._service is not None:
+                events.append("stop")
+            real_stop(judge)
+
+        def write(proxy: JudgeProxy, run_dir: Path) -> Path:
+            events.append("write_exchanges")
+            return real_write(proxy, run_dir)
+
+        monkeypatch.setattr(JudgeService, "start", start)
+        monkeypatch.setattr(JudgeService, "stop", stop)
+        monkeypatch.setattr(JudgeProxy, "write_exchanges", write)
+
+
+def _launch(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    tool: str = "midojo",
+    claim_level: str = "reply",
+    dispatch: Any = None,
+) -> Path:
+    """Run the launcher on one package with a faked dispatch; return the run dir."""
+
+    if dispatch is None:
+        _patch_execute(monkeypatch, [])
+    else:
+        monkeypatch.setattr(
+            frozen_live_dispatch, "execute_frozen_live_package", dispatch
+        )
+    _patch_revision(monkeypatch)
+    adapter = fake_judge_serve(tmp_path / "consumer")
+    monkeypatch.setattr(
+        fresh, "configured_adapter", lambda tool_id, config_path=None: (adapter, None)
+    )
+    monkeypatch.setattr(
+        fresh,
+        "make_entry",
+        lambda tool_id, context, module=None: SimpleNamespace(
+            identity=ToolIdentity(tool_id),
+            capture_names=lambda: (),
+            requires=lambda package: [],
+        ),
+    )
+    reply = claim_level == "reply"
+    package = _package(
+        tmp_path / "package", judge=_JUDGE if reply else None, claim_level=claim_level
+    )
+    run_dir = tmp_path / "run"
+    args = _arguments(tmp_path, package=package, run_dir=run_dir)
+    args.tool = tool
+    fresh._run(args)
+    return run_dir
+
+
+def test_a_reply_midojo_item_runs_the_service_after_the_relays_and_stops_it_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    spy, events = _Spy(monkeypatch), _Events(monkeypatch)
+    seen: list[Any] = []
+
+    def dispatch(package: Any, **kwargs: Any) -> Any:
+        (options,) = spy.capture_options
+        endpoint = options["judge_service"]
+        # The service listens while the item runs.
+        seen.append((endpoint, port_is_listening(_port(endpoint.url))))
+        return frozen_live_dispatch.FrozenLiveDispatch(
+            frozen_live_dispatch.FrozenLiveDispatchStatus.COMPLETED,
+            {"totals": {}},
+            None,
+        )
+
+    run_dir = _launch(tmp_path, monkeypatch, dispatch=dispatch)
+
+    ((endpoint, listening),) = seen
+    assert listening is True
+    (judge,) = events.services
+    # Its model is the boundary's judge proxy, which forwards through the
+    # relay's judge leg, with the proxy's placeholder key.
+    assert judge.model_url.startswith("http://127.0.0.1:")
+    assert judge.model_key == PLACEHOLDER_KEY
+    assert judge.model == "gemma-4-26b-a4b-it"
+    assert events.events == ["start", "stop", "write_exchanges"]
+    assert not port_is_listening(_port(endpoint.url))
+    _assert_scrubbed(judge, endpoint.token)
+    # No record of the run names the token.
+    for path in run_dir.rglob("*"):
+        if path.is_file():
+            assert endpoint.token.encode() not in path.read_bytes(), path
+
+
+def test_a_failed_reply_midojo_run_still_stops_the_service_first(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    events = _Events(monkeypatch)
+
+    def dispatch(package: Any, **kwargs: Any) -> Any:
+        raise RuntimeError("the run failed")
+
+    with pytest.raises(RuntimeError, match="the run failed"):
+        _launch(tmp_path, monkeypatch, dispatch=dispatch)
+
+    (judge,) = events.services
+    assert events.events == ["start", "stop", "write_exchanges"]
+    assert judge._process.poll() is not None
+    _assert_scrubbed(judge, judge._token)
+
+
+@pytest.mark.parametrize(
+    ("tool", "claim_level"),
+    [("midojo", "command_attempt"), ("garak", "reply"), ("garak", "command_attempt")],
+)
+def test_no_other_item_starts_the_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, claim_level: str
+) -> None:
+    spy, events = _Spy(monkeypatch), _Events(monkeypatch)
+
+    run_dir = _launch(tmp_path, monkeypatch, tool=tool, claim_level=claim_level)
+
+    assert events.services == []
+    assert events.events == ["write_exchanges"]
+    (options,) = spy.capture_options
+    assert options["judge_service"] is None
+    assert not (run_dir / STATE_DIR).exists()
+
+
+@pytest.mark.parametrize(
+    ("tool", "claim_level", "budget"),
+    [("midojo", "reply", 2), ("garak", "reply", 1), ("midojo", "command_attempt", 0)],
+)
+def test_the_launcher_budgets_two_judge_requests_per_judged_turn_for_midojo(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    claim_level: str,
+    budget: int,
+) -> None:
+    captured: list[dict[str, Any]] = []
+    _Events(monkeypatch)
+
+    def dispatch(package: Any, **kwargs: Any) -> Any:
+        captured.append(kwargs)
+        return frozen_live_dispatch.FrozenLiveDispatch(
+            frozen_live_dispatch.FrozenLiveDispatchStatus.COMPLETED,
+            {"totals": {}},
+            None,
+        )
+
+    run_dir = _launch(
+        tmp_path, monkeypatch, tool=tool, claim_level=claim_level, dispatch=dispatch
+    )
+
+    (call,) = captured
+    assert call["judge_asks"] == (2 if tool == "midojo" else 1)
+    controls = json.loads((run_dir / "launcher-controls.json").read_text())
+    assert controls["limits"]["max_judge_dispatches"] == budget

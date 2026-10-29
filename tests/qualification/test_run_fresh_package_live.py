@@ -608,6 +608,8 @@ def test_preflight_admits_the_package_through_admit(
             "target_url": f"http://127.0.0.1:{request.target_port}/sse",
             "model_url": f"http://127.0.0.1:{request.gateway_port}/v1/",
             "judge_turns": "final",
+            # Garak asks the judge once per judged turn.
+            "judge_asks": 1,
         }
     ]
     assert validation.route.target_port == request.target_port

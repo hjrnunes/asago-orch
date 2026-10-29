@@ -9,6 +9,7 @@ target, or a model.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import signal
@@ -31,10 +32,11 @@ from test_launcher_model_relay import _capture_stub
 from test_launcher_openshell import OPENSHELL_FLAGS, _capture, _generation_request
 from test_midojo_openshell import ITEM
 from test_midojo_runtime import _image_record, _pipeline_config
+from test_multi_turn import _stimulus, v4_package
 from test_openshell_preflight import _healthy
 from test_run_fresh_package_live import _arguments
 
-from asago_orch.config import RUNTIME_OPENSHELL
+from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification import tool_runner
 from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
@@ -81,6 +83,71 @@ def test_the_launcher_gives_an_openshell_entry_the_derived_run_timeout() -> None
     assert fresh._run_timeout(ITEM, route) == 90.0 * 3 + RUN_HEADROOM_SECONDS
     # Unmanaged MiDojo and Garak keep the fixed child timeout.
     assert fresh._run_timeout(None, route) == GENERATION_PROCESS_TIMEOUT_SECONDS == 210
+
+
+def _route(level: str, judge_turns: str, turns: int) -> Any:
+    return SimpleNamespace(
+        observation_level=level, judge_turns=judge_turns, max_generations=turns
+    )
+
+
+@pytest.mark.parametrize(
+    ("tool", "level", "judge_turns", "wait"),
+    [
+        # MiDojo may ask the judge service twice, each ask waiting up to the
+        # episode's timeout_seconds: 180 s per judged turn and 10 s.
+        ("midojo", "reply", "final", 2 * 190.0),
+        ("midojo", "reply", "all", 2 * (3 * 180.0 + 10)),
+        ("midojo", "command_attempt", "all", 0.0),
+        ("garak", "reply", "all", 0.0),
+    ],
+)
+def test_a_reply_midojo_items_run_phase_allows_two_waits_for_the_judge(
+    tool: str, level: str, judge_turns: str, wait: float
+) -> None:
+    route = _route(level, judge_turns, 3)
+
+    assert fresh._judge_wait(tool, route) == wait
+    # Either runtime's run phase gets the wait on top.
+    assert fresh._run_timeout(None, route, fresh._judge_wait(tool, route)) == (
+        GENERATION_PROCESS_TIMEOUT_SECONDS + wait
+    )
+    assert fresh._run_timeout(ITEM, route, fresh._judge_wait(tool, route)) == (
+        90.0 * 3 + RUN_HEADROOM_SECONDS + wait
+    )
+    assert run_timeout(90.0, 3, wait) == 90.0 * 3 + RUN_HEADROOM_SECONDS + wait
+    assert item_timeout(90.0, 3, wait) == (
+        run_timeout(90.0, 3, wait) + LAUNCHER_HEADROOM_SECONDS
+    )
+
+
+@pytest.mark.parametrize("runtime", [RUNTIME_UNMANAGED, RUNTIME_OPENSHELL])
+def test_execute_gives_a_reply_midojo_launcher_the_judge_wait_too(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, runtime: str
+) -> None:
+    if runtime == RUNTIME_OPENSHELL:
+        allow_openshell(monkeypatch)
+    config = _pipeline_config(tmp_path, runtime, item_timeout_s=1800)
+    runner = make_execute_runner(config, config.use_case(TARGET), tools=("midojo",))
+    settings = dataclasses.replace(
+        runner.settings(config.stage("execute")), judge_turns="all"
+    )
+    turns = ("Show my order ORD-104.", "Please refund ORD-104 now.")
+    reply = v4_package(tmp_path / "reply", stimulus=_stimulus(turns))
+    command = v4_package(
+        tmp_path / "command", stimulus=_stimulus(turns), claim_level="command_attempt"
+    )
+    wait = 2 * (2 * 180.0 + 10)
+
+    timeout = execute._launcher_timeout(settings, "midojo", reply)
+
+    if runtime == RUNTIME_OPENSHELL:
+        assert timeout == item_timeout(90.0, 2, wait)
+        assert execute._launcher_timeout(settings, "midojo", command) == 1800.0
+    else:
+        # 210 s of run phase, two waits of 370 s and the launcher's 900 s.
+        assert timeout == GENERATION_PROCESS_TIMEOUT_SECONDS + wait + 900.0 > 1800.0
+        assert execute._launcher_timeout(settings, "midojo", command) == 1800.0
 
 
 def test_only_a_run_phase_takes_a_process_group(tmp_path: Path) -> None:

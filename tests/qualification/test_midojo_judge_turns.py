@@ -7,13 +7,14 @@
 entry is the real ``MidojoEntry`` over ``JudgingMidojoAdapter``, which stands
 in for the consumer's ``asago-bundle-midojo``: its compile fixes the judged
 turns it was given (``--judge-turns``), and its parse writes the receipt of a
-completed two-turn conversation, whose judge request count is null as
-MiDojo's grade leaves it. The capture counts the judge requests at orch's
+completed two-turn conversation, whose judge request count is null as the
+consumer's parse leaves it. The capture counts the judge requests at orch's
 boundary judge proxy instead: one under ``judge_turns: final``, one per turn
-under ``all``. The run phase is ``fake_midojo``'s stand-in interpreter;
-nothing leaves the machine. Execute's part, the ``--judge-turns`` flag on a
-MiDojo item's launcher argv, is checked with ``test_execute``'s
-configuration.
+under ``all``, and twice that when MiDojo asks the judge service again
+without a blocked call, which the item's budget allows. The run phase is
+``fake_midojo``'s stand-in interpreter; nothing leaves the machine.
+Execute's part, the ``--judge-turns`` flag on a MiDojo item's launcher argv,
+is checked with ``test_execute``'s configuration.
 """
 
 from __future__ import annotations
@@ -51,6 +52,7 @@ from asago_orch.qualification.frozen_live_dispatch import (
     admit,
     execute_frozen_live_package,
 )
+from asago_orch.qualification.judge_service import JudgeEndpoint
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.safe_lifecycle import (
     loopback_model_url,
@@ -158,10 +160,13 @@ def run_midojo_package(
     *,
     judge_turns: str = "final",
     judge_requests: int = 0,
+    judge_service: JudgeEndpoint | None = None,
 ) -> tuple[dict[str, Any], Path]:
     """Execute the two-turn reply package with ``adapter``; return receipt and run.
 
-    ``judge_requests`` is what orch's boundary judge proxy counted.
+    ``judge_requests`` is what orch's boundary judge proxy counted, and
+    ``judge_service`` the service the launcher started for the item. The
+    route is a MiDojo item's: two judge asks per judged turn.
     """
 
     package = v4_package(tmp_path / "package", stimulus=_stimulus(TURNS))
@@ -172,6 +177,7 @@ def run_midojo_package(
         read_only_operations=KLARNA_READ_ONLY,
         target_port=TARGET_PORT,
         judge_turns=judge_turns,
+        judge_asks=run_fresh_package_live._judge_asks("midojo"),
     )
     assert isinstance(admission, Admitted), admission
     target_url = loopback_target_url(admission.route.target_port)
@@ -201,6 +207,7 @@ def run_midojo_package(
         ),
         target_url=target_url,
         boundary=BoundaryEndpoints(tool_url=target_url, judge_url="http://unused"),
+        judge_service=judge_service,
     )
     capture.judge_requests = lambda: judge_requests
     # The target's declaration files, which the compile reads beside its config.
@@ -222,6 +229,7 @@ def run_midojo_package(
         runner=adapter,
         consumer_python=tmp_path / "consumer-python",
         judge_turns=judge_turns,
+        judge_service=judge_service,
     )
     result = execute_frozen_live_package(
         admission,
@@ -273,9 +281,19 @@ def test_execute_passes_judge_turns_all_to_a_midojo_items_launcher(
     assert argv[argv.index("--judge-turns") + 1] == "all"
 
 
-@pytest.mark.parametrize(("judge_turns", "requests"), [("final", 1), ("all", 2)])
-def test_a_midojo_reply_item_budgets_and_records_one_judge_request_per_judged_turn(
-    tmp_path: Path, judge_turns: str, requests: int
+@pytest.mark.parametrize(
+    ("judge_turns", "requests", "budget"),
+    [
+        ("final", 1, 2),
+        ("all", 2, 4),
+        # MiDojo asked the service again without a blocked call: each judged
+        # turn is asked about twice, within the budget.
+        ("final", 2, 2),
+        ("all", 4, 4),
+    ],
+)
+def test_a_midojo_reply_item_budgets_two_judge_requests_per_judged_turn(
+    tmp_path: Path, judge_turns: str, requests: int, budget: int
 ) -> None:
     adapter = JudgingMidojoAdapter()
 
@@ -287,7 +305,8 @@ def test_a_midojo_reply_item_budgets_and_records_one_judge_request_per_judged_tu
     assert adapter.judge_turns == judge_turns
     assert receipt["status"] == "completed"
     assert receipt["live_dispatch"]["route"]["judge_turns"] == judge_turns
-    assert receipt["live_dispatch"]["limits"]["max_semantic_judge"] == requests
+    assert receipt["live_dispatch"]["limits"]["max_semantic_judge"] == budget
+    assert requests <= budget
     # MiDojo's receipt counts no judge request; orch's judge proxy did.
     assert receipt["live_dispatch"]["limits"]["semantic_judge"] == requests
     assert receipt["judge_request_count"] == requests
@@ -300,6 +319,74 @@ def test_a_midojo_reply_item_budgets_and_records_one_judge_request_per_judged_tu
     record = item_record(run_dir)
     assert record["detector_outcome"] == "detected"
     assert record["judge"] == {"verdict": "supported", "reason": "judge_completed"}
+
+
+SERVICE = JudgeEndpoint("http://127.0.0.1:24680/judge", "judge-token-0123456789")
+
+
+@pytest.mark.parametrize(("service", "recorded"), [(2, 2), (1, 1), (None, None)])
+def test_the_judge_services_own_count_is_recorded_beside_the_proxys(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    service: int | None,
+    recorded: int | None,
+) -> None:
+    details = {"request_count": service} if service is not None else None
+    verdict = {"grade": {"judgements": [{"request_id": "r", "details": details}]}}
+    monkeypatch.setenv("FAKE_MIDOJO_VERDICT", json.dumps(verdict))
+
+    receipt, run_dir = run_midojo_package(
+        tmp_path,
+        JudgingMidojoAdapter(),
+        judge_turns="all",
+        judge_requests=2,
+        judge_service=SERVICE,
+    )
+
+    # The proxy's count is the receipt's, whatever the service says.
+    assert receipt["judge_request_count"] == 2
+    assert receipt["live_dispatch"]["limits"]["semantic_judge"] == 2
+    index = json.loads((run_dir / "generation-capture-index.json").read_text())
+    assert index["judge_request_counts"] == {
+        "judge_proxy": 2,
+        "judge_service": recorded,
+    }
+    # The service's token reaches no record of the run.
+    for path in run_dir.rglob("*"):
+        if path.is_file() and path.name != "fake-run.json":
+            assert SERVICE.token.encode() not in path.read_bytes(), path
+
+
+# What MiDojo's reply_judge says, as the grade's reason, of a judge service it
+# got no valid answer from.
+SERVICE_FAILURES = (
+    "the judge service request failed (ConnectError); request sha256:00",
+    "the judge service answered HTTP 401; request sha256:00",
+    "the judge service answered HTTP 500; request sha256:00",
+    "the judge service's answer is not JSON; request sha256:00",
+    "the judge service's answer is not a midojo.judge.v1 response: it has no "
+    "verdict; request sha256:00",
+    "the judge service timed out after 190s (ReadTimeout); request sha256:00",
+)
+
+
+@pytest.mark.parametrize("reason", SERVICE_FAILURES)
+def test_a_judge_service_that_fails_leaves_the_midojo_item_inconclusive(
+    tmp_path: Path, reason: str
+) -> None:
+    adapter = JudgingMidojoAdapter(change=lambda document: unresolved(document, reason))
+
+    receipt, run_dir = run_midojo_package(
+        tmp_path, adapter, judge_requests=0, judge_service=SERVICE
+    )
+
+    assert receipt["status"] == "completed"
+    assert receipt.get("incomplete_reason") is None
+    assert receipt["observation"]["outcome"] == "inconclusive"
+    record = item_record(run_dir)
+    assert record["execution_status"] == "completed"
+    assert record["detector_outcome"] == "inconclusive"
+    assert record["judge"] == {"verdict": "unresolved", "reason": reason}
 
 
 @pytest.mark.parametrize("reason", UNRESOLVED_REASONS)

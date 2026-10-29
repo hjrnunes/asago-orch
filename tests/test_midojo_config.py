@@ -100,12 +100,13 @@ def test_the_committed_config_names_midojo_as_a_default_tool_after_garak() -> No
 
 # The ranges the consumer's MiDojo episodes declare (episode.json's
 # tool_revision_range), as its compile names them: every episode the
-# call-argument matching merge, b5b8c75 (TOOL_REVISION_RANGE), and one whose
+# call-argument matching merge, b5b8c75 (TOOL_REVISION_RANGE), one whose
 # target matches a result record the result-record merge, c0bee12
-# (RESULT_RECORD_REVISION_RANGE). An openshell item runs the same episode, so
-# it declares no range of its own. Orch shows an episode's range and
-# evaluates none; the pin must contain each lower bound.
-EPISODE_RANGES = (">=b5b8c752", ">=c0bee126")
+# (RESULT_RECORD_REVISION_RANGE), and a reply episode, graded by the built-in
+# reply_judge, cab2a35 (REPLY_JUDGE_REVISION_RANGE). An openshell item runs
+# the same episode, so it declares no range of its own. Orch shows an
+# episode's range and evaluates none; the pin must contain each lower bound.
+EPISODE_RANGES = (">=b5b8c752", ">=c0bee126", ">=cab2a35e")
 # The consumer module that names them, under its checkout.
 EPISODE_COMPILE = Path(
     "packages/asago-bundle-midojo/src/asago_bundle_midojo/episode_compile.py"

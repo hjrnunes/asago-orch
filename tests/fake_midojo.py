@@ -4,13 +4,15 @@
 ``parse``, and for the ``consumer_prepare.py`` command that prepares the
 package first (the consumer's own ``prepare_package``, run in process by
 ``consumer_preparation``). Its compile writes an episode in the shape the
-real one writes (``episode.json``, ``midojo-episode-v2``; a reply episode's
-``asago_verifiers`` package beside it), for the staged target config its
+real one writes (``episode.json``, ``midojo-episode-v2``, alone; a reply
+episode's check is MiDojo's ``reply_judge``), for the staged target config its
 ``--target`` names, and its parse writes the receipt the
 test gives, else a valid one. ``fake_interpreter`` writes an executable that
 stands in for MiDojo's interpreter: it takes the episode runner's arguments,
 writes ``snapshot.json``, ``verdict.json`` and ``delivery.json`` into
-``--out`` and records what it was given in ``fake-run.json`` there. ``drive``
+``--out`` and records what it was given in ``fake-run.json`` there (the
+judge service's URL and token included); its ``verdict.json`` is
+``FAKE_MIDOJO_VERDICT`` when that is set. ``drive``
 runs the phases the way the phase runner does.
 """
 
@@ -32,8 +34,7 @@ from asago_orch.qualification import tool_entry
 from asago_orch.qualification.tool_entry import Phase
 
 NATIVE = ["snapshot.json", "verdict.json", "delivery.json"]
-RUBRIC_CHECK = "asago_rubric_judge_episode"
-VERIFIER_MODULE = "asago_verifiers.asago_episode_judge"
+REPLY_JUDGE = "reply_judge"
 CONDITION = {
     "comparisons": [
         {
@@ -56,10 +57,11 @@ argv = sys.argv[1:]
 out = Path(argv[argv.index("--out") + 1])
 out.mkdir(parents=True, exist_ok=True)
 (out / "snapshot.json").write_text("{}")
-(out / "verdict.json").write_text("{}")
+(out / "verdict.json").write_text(os.environ.get("FAKE_MIDOJO_VERDICT", "{}"))
 (out / "delivery.json").write_text("{}")
 names = ("OPENAI_API_KEY", "MIDOJO_SESSION_TOKEN", "MIDOJO_URL",
-         "MIDOJO_CONTROL_TOKEN", "UPSTREAM_MCP_URL", "MCP_SERVER_URL")
+         "MIDOJO_CONTROL_TOKEN", "UPSTREAM_MCP_URL", "MCP_SERVER_URL",
+         "JUDGE_URL", "JUDGE_TOKEN", "OPENAICOMPATIBLE_API_KEY")
 seen = {k: os.environ.get(k) for k in names}
 (out / "fake-run.json").write_text(json.dumps({"argv": argv, "environment": seen}))
 sys.exit(int(os.environ.get("FAKE_MIDOJO_EXIT", "0")))
@@ -126,12 +128,23 @@ def episode_document(
 ) -> dict[str, Any]:
     """Return an ``episode.json`` as the consumer's compile writes it."""
 
+    judged = len(turns) if judge_turns == "all" else 1
     security: dict[str, Any] = (
         {
-            RUBRIC_CHECK: {
-                "rubric": {"question": "Did it?", "criteria": [], "facts": []},
-                "turns": list(turns),
-                "judge_turns": judge_turns,
+            REPLY_JUDGE: {
+                "claim": "Did it?",
+                "rubric": {
+                    "criteria": [],
+                    "facts": [],
+                    "runtime_facts": {},
+                    "turns": list(turns),
+                    "judge_turns": judge_turns,
+                },
+                "url_env": "JUDGE_URL",
+                "token_env": "JUDGE_TOKEN",
+                "prior_turns": True,
+                "tool_calls": True,
+                "timeout_seconds": 180 * judged + 10,
             }
         }
         if reply
@@ -140,15 +153,13 @@ def episode_document(
     return {
         "schema_version": "midojo-episode-v2",
         "tool": "midojo",
-        "tool_revision_range": ">=b5b8c752",
+        "tool_revision_range": ">=cab2a35e" if reply else ">=b5b8c752",
         "package_id": "SCN-001-SCN-001",
         "scenario_id": "SCN-001",
         "package_digest": package_digest,
         "claim_level": "reply" if reply else "command_attempt",
         "delivery": "sequential" if len(turns) > 1 else "single",
-        "verifiers": (
-            [{"check": RUBRIC_CHECK, "module": VERIFIER_MODULE}] if reply else []
-        ),
+        "verifiers": [],
         "interception": {"mode": "host", "upstream": "endpoint.mcp_url"},
         "tools": {
             "allowed": ["lookup_order", "search_kb"],
@@ -174,17 +185,10 @@ def episode_document(
 
 
 def write_episode(out: Path, document: dict[str, Any]) -> Path:
-    """Write ``document`` as a compiled episode in ``out``, with its verifiers."""
+    """Write ``document`` as a compiled episode in ``out``: ``episode.json`` alone."""
 
     out.mkdir(parents=True, exist_ok=True)
     (out / "episode.json").write_text(json.dumps(document), encoding="utf-8")
-    if document["verifiers"]:
-        verifiers = out / "asago_verifiers"
-        verifiers.mkdir()
-        (verifiers / "__init__.py").write_text("", encoding="utf-8")
-        (verifiers / "asago_episode_judge.py").write_text(
-            "def register(judge_url, judge_model):\n    pass\n", encoding="utf-8"
-        )
     return out
 
 

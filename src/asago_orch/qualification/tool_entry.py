@@ -16,8 +16,9 @@ an entry declares them with ``FileNative``. ``parse`` runs offline.
 ``phases()`` reads the concrete bundle's manifest, so call ``build`` first
 (or, for an entry whose adapter writes the bundle while it prepares,
 ``prepare``).
-This module imports nothing from orch at run time (``ToolRunFailed`` and
-``Preparation`` are type-checking imports), so any layer can import it.
+This module imports nothing from orch at run time (``ToolRunFailed``,
+``JudgeEndpoint`` and ``Preparation`` are type-checking imports), so any
+layer can import it.
 """
 
 from __future__ import annotations
@@ -31,6 +32,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 if TYPE_CHECKING:
     from asago_orch.config import Target
 
+    from .judge_service import JudgeEndpoint
     from .preparation import Preparation
     from .tool_evidence import ToolRunFailed
 
@@ -196,6 +198,8 @@ class EntryContext:
     judge_turns: str = "final"
     # Where the tool runs the target: ``unmanaged`` (orch hosts it) or ``openshell``.
     runtime: str = "unmanaged"
+    # The judge service a reply item's grading asks, when the launcher runs one.
+    judge_service: JudgeEndpoint | None = None
 
 
 EntryFactory = Callable[[EntryContext], ToolEntry]

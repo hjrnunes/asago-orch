@@ -59,7 +59,8 @@ This module holds the item's own pieces:
 - ``gateway_log_count``: the Responses requests the sandbox's gateway
   served, from the log in the sealed snapshot.
 - ``run_timeout`` and ``item_timeout``: how long the item's ``run`` phase and
-  its whole launcher may take, from the agent timeout and the planned turns.
+  its whole launcher may take, from the agent timeout, the planned turns and,
+  for a reply item, how long grading may wait for the judge service.
 - ``SANDBOX_TELEMETRY_CHECK``: the command the runner runs, in orch's
   interpreter, once the evaluation's sandbox exists and before its first
   turn (``openshell_preflight.check_sandbox_telemetry`` of every container
@@ -121,9 +122,9 @@ LIST_TIMEOUT_SECONDS = 60.0
 # What one openshell run spends besides its agent's turns. MiDojo waits up to
 # 120 s for the sandbox to be ready, 120 s for its deletion and 120 s for the
 # run's workspace to drain, and up to 15 s for the sandbox's log sync; then the
-# episode runner grades the sealed snapshot in process (a reply package's
-# judge included) and writes its result. 600 s covers those 375 s and the
-# grading.
+# episode runner grades the sealed snapshot in process and writes its result.
+# 600 s covers those 375 s and the grading; a reply item's wait for the judge
+# service (``judge_service.judge_wait_seconds``) comes on top.
 RUN_HEADROOM_SECONDS = 600.0
 # What the launcher spends around the run phase, the episode runner's one
 # process: the consumer's preparation, the adapter's compile and its one parse
@@ -583,25 +584,28 @@ def _leaves(node: Any) -> list[str]:
     return [leaf for child in children for leaf in _leaves(child)]
 
 
-def run_timeout(agent_timeout_s: float, turns: int) -> float:
+def run_timeout(agent_timeout_s: float, turns: int, judge_wait_s: float = 0.0) -> float:
     """Return the seconds an openshell item's ``run`` phase may take.
 
     MiDojo runs the agent command once per turn, each run bounded by the
     agent timeout, inside one sandbox, so the phase gets the agent timeout per
-    planned turn plus ``RUN_HEADROOM_SECONDS``.
+    planned turn plus ``RUN_HEADROOM_SECONDS``, plus ``judge_wait_s``, how
+    long grading a reply item may wait for the judge service.
     """
 
-    return agent_timeout_s * max(turns, 1) + RUN_HEADROOM_SECONDS
+    return agent_timeout_s * max(turns, 1) + RUN_HEADROOM_SECONDS + judge_wait_s
 
 
-def item_timeout(agent_timeout_s: float, turns: int) -> float:
+def item_timeout(
+    agent_timeout_s: float, turns: int, judge_wait_s: float = 0.0
+) -> float:
     """Return the seconds the launcher of an openshell item may take.
 
     Execute's per-item timeout must not fire before the run phase's own, so it
     is at least ``run_timeout`` plus ``LAUNCHER_HEADROOM_SECONDS``.
     """
 
-    return run_timeout(agent_timeout_s, turns) + LAUNCHER_HEADROOM_SECONDS
+    return run_timeout(agent_timeout_s, turns, judge_wait_s) + LAUNCHER_HEADROOM_SECONDS
 
 
 def sandbox_values(item: OpenshellItem, relay_url: str | None) -> dict[str, Any]:

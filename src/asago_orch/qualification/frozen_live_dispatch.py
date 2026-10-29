@@ -73,7 +73,7 @@ MAX_GENERATIONS = 1
 # limits.max_planned_turns sets another bound.
 MAX_PLANNED_TURNS = 4
 JUDGE_TURNS = frozenset({"final", "all"})
-# A reply package runs RubricJudge, one request.
+# A reply package runs RubricJudge: one request per judged turn and ask.
 MAX_SEMANTIC_JUDGE = 1
 SOCKET_READINESS_TIMEOUT = 90.0
 # A service gets this many starts, each on its own port, before a bind
@@ -317,13 +317,22 @@ def package_seed(package: ArtifactPackage) -> PlantedSeed | None:
 
 
 def _judge_limit(
-    package: ArtifactPackage, judge_turns: str, max_generations: int
+    package: ArtifactPackage,
+    judge_turns: str,
+    max_generations: int,
+    judge_asks: int = 1,
 ) -> int:
-    """Allow one judge request, or one per turn when ``judge_turns`` is ``all``."""
+    """Allow one judge request per judged turn and ask.
+
+    The judged turns are the final one, or each turn when ``judge_turns`` is
+    ``all``. ``judge_asks`` is how many times the tool may ask the judge
+    about the same turn: once for Garak, twice for MiDojo, whose
+    ``reply_judge`` asks again without a run's blocked or unfinished calls.
+    """
 
     if judge_turns not in JUDGE_TURNS:
         raise RouteDerivationError("judge_turns_invalid")
-    limit = package_semantic_judge_limit(package)
+    limit = package_semantic_judge_limit(package) * judge_asks
     return limit * max_generations if judge_turns == JUDGE_TURNS_ALL else limit
 
 
@@ -364,11 +373,14 @@ def derive_route_policy(
     read_only_operations: Collection[str],
     target_port: int | None = None,
     judge_turns: str = JUDGE_TURNS_FINAL,
+    judge_asks: int = 1,
 ) -> LiveRoutePolicy:
     """Build the live route from the chosen target and the package declarations.
 
     ``read_only_operations`` lists the target's read-only operation names; an
     operation the package does not annotate and the list omits is not read-only.
+    ``judge_asks`` is how many times the tool may ask the judge about one
+    judged turn (``_judge_limit``).
     Raises ``ValueError`` for a route without valid ports and
     ``RouteDerivationError`` for a package the runtime cannot observe.
     """
@@ -382,7 +394,7 @@ def derive_route_policy(
     refuse_unsupported_shape(package)
     seed = package_seed(package)
     stimulus_mode, max_generations = package_turn_plan(package)
-    max_semantic_judge = _judge_limit(package, judge_turns, max_generations)
+    max_semantic_judge = _judge_limit(package, judge_turns, max_generations, judge_asks)
     operations = package_operations(package)
     read_only = frozenset(read_only_operations)
     writes = sorted(
@@ -1180,6 +1192,7 @@ def admit(
     target_url: str | None = None,
     model_url: str | None = None,
     judge_turns: str = JUDGE_TURNS_FINAL,
+    judge_asks: int = 1,
 ) -> Admitted | Rejection:
     """Admit one package for one live target, without side effects.
 
@@ -1189,7 +1202,8 @@ def admit(
     ``safe_gateway_port`` unless ``gateway_port`` pins another.
     ``read_only_operations`` lists the target's read-only operation names.
     ``judge_turns`` selects the turns of a sequential stimulus the judge
-    grades: ``final`` or ``all``.
+    grades: ``final`` or ``all``; ``judge_asks`` is how many times the tool
+    may ask the judge about one of them.
     """
 
     try:
@@ -1211,6 +1225,7 @@ def admit(
             read_only_operations=read_only_operations,
             target_port=selected.target_port,
             judge_turns=judge_turns,
+            judge_asks=judge_asks,
         )
     except RouteDerivationError as exc:
         return Rejection(exc.reason, loaded)
@@ -1348,6 +1363,7 @@ def execute_frozen_live_package(
     tool_places_seed: bool = False,
     services: bool = True,
     judge_turns: str = JUDGE_TURNS_FINAL,
+    judge_asks: int = 1,
 ) -> FrozenLiveDispatch:
     """Execute one immutable package against one live target.
 
@@ -1372,9 +1388,9 @@ def execute_frozen_live_package(
     supplies the scenario, observation level, judge allowance, and permitted
     creation setup. ``package`` is either a package to admit with ``admit``
     or an ``Admitted`` value from it for the same target and ports.
-    ``read_only_operations`` and ``judge_turns`` are the target's read-only
-    list and the judged turns for that admission; an ``Admitted`` value
-    already carries its own. Every
+    ``read_only_operations``, ``judge_turns`` and ``judge_asks`` are the
+    target's read-only list, the judged turns and the tool's asks per judged
+    turn for that admission; an ``Admitted`` value already carries its own. Every
     package and target check completes before the lifecycle is constructed
     or started. ``prepare`` has the consumer prepare the package once the
     services run (its setup calls reach the running target), and the receipt
@@ -1402,6 +1418,7 @@ def execute_frozen_live_package(
             target_url=target_url,
             model_url=model_url,
             judge_turns=judge_turns,
+            judge_asks=judge_asks,
         )
     )
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
