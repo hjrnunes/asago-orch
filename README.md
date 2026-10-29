@@ -134,6 +134,20 @@ command templates, contracts, and validation.
 
 ## Model profiles
 
+Every stage reads its profiles from the producer's
+`config/model-profiles.yaml`, a local file the producer does not track (it
+tracks `config/model-profiles.example.yaml`, a template with placeholder
+keys), so a clean producer checkout has none. A run refuses to start, before
+any stage, when generate or author would pass a missing file as
+`--profiles-file`, and names the stage, the path, and where to name another
+file: the stage's `--profiles-file` argument in `config/projects.yaml`, or
+`--stage-arg <stage>=--profiles-file --stage-arg <stage>=<file>` (or
+`--stage-arg <stage>=--profiles-file=<file>`; the last value wins). Create the
+file from the template, or point the stages at another. The in-process stages
+(discover, execute, evaluate, score) read theirs from their `profiles_file`
+settings and report a missing one when they run. A dry run and `plan` do not
+check it.
+
 The shipped configuration uses `gemma4-oc` for every role. To use the
 producer's `luna` profile (`gpt-6-luna`, Flex tier) for discovery
 interpretation, runtime-context query planning, generation, and authoring,
@@ -657,7 +671,14 @@ files differ (`cannot reuse run '<id>': its target's tools-list.json was sha256
 differs too (`... value-facts.json was missing and this run's is sha256 <12
 hex>`): a source recorded before value facts, against a target that now has
 them, was scanned without them. A record from before the key reads the copies
-listed under its `target.files`.
+listed under its `target.files`; a source that recorded neither is refused
+(`cannot reuse run '<id>': it records no declaration digests, so its discover
+output may predate carrier marking; run discover again: ...`). Reuse copies the
+target profile byte for byte, so it also refuses a source whose copied discover
+output has no `carrier-marking.json` with `status: applied` (`its discover
+output has no carrier-marking.json, so its target profile was published
+without carrier marking; ...`): that profile left every `attacker_influence`
+`unknown`. Start such a run from discover, or without `--reuse`.
 
 Several use cases may
 share one target and repeat nothing of it. A use case may name another, on a
