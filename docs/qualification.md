@@ -1661,7 +1661,10 @@ blocked network call the sealed snapshot records in
 (`midojo_openshell.unexpected_blocked`) fails the item's receipt with
 `incomplete_reason: openshell_unexpected_blocked_egress`; the snapshot keeps
 the calls and the status. The consumer's receipt
-leaves `runtime_observations` empty, so the snapshot is where they are.
+leaves the `runtime_observations` lists empty, so the snapshot is where they
+are; it may copy the snapshot's `http_requests` into the optional
+`runtime_observations.http_requests` (absent or null is not observed, `[]`
+observed with no request made), which nothing in orch reads yet.
 
 The interceptor's port is chosen free and released before MiDojo binds it,
 so another process may take it in between; the interceptor's start then

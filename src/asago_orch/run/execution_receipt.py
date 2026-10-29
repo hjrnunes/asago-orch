@@ -362,6 +362,8 @@ def _attempt(frozen: Mapping[str, Any], package_dir: Path | None) -> dict[str, A
             "assistant_messages": replies,
             "tool_calls": calls,
         },
+        # The projection observes no runtime: it leaves the optional
+        # ``http_requests`` out, which the contract reads as not observed.
         "runtime_observations": {
             "source": None,
             **{name: [] for name in _RUNTIME_LISTS},
