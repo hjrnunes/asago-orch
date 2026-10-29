@@ -13,6 +13,8 @@ a file. ``FAKE_JUDGE_MODE`` ``exit`` exits 1 before it listens, and
 from __future__ import annotations
 
 import json
+import os
+import signal
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -183,6 +185,32 @@ def test_the_service_takes_no_excluded_port(
         assert _port(judge.endpoint.url) == 24689
 
     assert chosen == [(24601, 24602)]
+
+
+@pytest.mark.parametrize("signalled", [False, True])
+def test_a_stop_that_raises_still_kills_and_reaps_the_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, signalled: bool
+) -> None:
+    # The identity-checked stop fails: before it signals (its identity check
+    # cannot read the process), or after (its stop result cannot be written).
+    def failing_stop(service: Any, **_options: Any) -> dict[str, Any]:
+        if signalled:
+            os.kill(judge._process.pid, signal.SIGTERM)
+        raise OSError("the stop result cannot be written")
+
+    monkeypatch.setattr(judge_service, "stop_safe_service", failing_stop)
+    judge = service(tmp_path)
+
+    with pytest.raises(OSError, match="stop result"), judge:
+        pass
+
+    # Reaped (its exit status is known), so it no longer runs or writes: killed
+    # by the fallback, or exited on the signal the stop sent before it failed.
+    code = judge._process.returncode
+    assert code == -signal.SIGKILL or (signalled and code == 0)
+    assert judge.endpoint is not None
+    assert not port_is_listening(_port(judge.endpoint.url))
+    _assert_scrubbed(judge, judge._token)
 
 
 def test_a_failed_run_still_stops_the_service_and_scrubs_its_log(
