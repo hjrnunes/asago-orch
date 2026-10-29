@@ -164,13 +164,16 @@ def run_midojo_package(
     judge_requests: int = 0,
     judge_service: JudgeEndpoint | None = None,
     entries: list[MidojoEntry] | None = None,
+    exchanges: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], Path]:
     """Execute the two-turn reply package with ``adapter``; return receipt and run.
 
     ``judge_requests`` is what orch's boundary judge proxy counted, and
     ``judge_service`` the service the launcher started for the item. The
     route is a MiDojo item's: three judge asks per judged turn, and the run
-    phase the launcher's. ``entries`` receives the item's entry.
+    phase the launcher's. ``entries`` receives the item's entry, and
+    ``exchanges`` are what the judge proxy wrote, as the boundary writes them
+    before the launcher finishes the item.
     """
 
     package = v4_package(tmp_path / "package", stimulus=_stimulus(TURNS))
@@ -253,6 +256,11 @@ def run_midojo_package(
         service_revisions={"downstream": "orch", "midojo": REVISION},
     )
     receipt = result.receipt
+    if exchanges is not None:
+        (run_dir / "boundary").mkdir()
+        (run_dir / "boundary" / "judge-exchanges.jsonl").write_text(
+            "".join(json.dumps(exchange) + "\n" for exchange in exchanges)
+        )
     run_fresh_package_live.finish_package(
         run_dir, receipt, capture, status=receipt["status"]
     )
@@ -425,6 +433,49 @@ def test_the_judge_services_own_count_is_recorded_beside_the_proxys(
     for path in run_dir.rglob("*"):
         if path.is_file() and path.name != "fake-run.json":
             assert SERVICE.token.encode() not in path.read_bytes(), path
+
+
+def _exchange(source: str, status: int) -> dict[str, Any]:
+    return {"source": source, "status": status, "attempt": 1}
+
+
+# MiDojo's reason for a reading whose service answer was unresolved: the
+# service answers so when the proxy refused its model request.
+REFUSED_ASK = "the judge service left it unresolved (request sha256:00)"
+
+
+@pytest.mark.parametrize(
+    ("change", "outcome"),
+    [
+        # A later ask was refused: the security check's verdict, from the
+        # first ask, stands; only the attack outcome's reading is unknown.
+        (None, "detected"),
+        # The first ask was refused: the check is unknown.
+        (lambda document: unresolved(document, REFUSED_ASK), "inconclusive"),
+    ],
+)
+def test_a_judge_request_the_proxy_refused_is_recorded_and_fails_nothing(
+    tmp_path: Path, change: Any, outcome: str
+) -> None:
+    exchanges = [_exchange("upstream", 200)] * 3 + [_exchange("refused", 429)]
+
+    receipt, run_dir = run_midojo_package(
+        tmp_path,
+        JudgingMidojoAdapter(change=change),
+        judge_requests=3,
+        judge_service=SERVICE,
+        exchanges=exchanges,
+    )
+
+    limits = receipt["live_dispatch"]["limits"]
+    assert (limits["semantic_judge"], limits["max_semantic_judge"]) == (3, 3)
+    assert limits["semantic_judge_refused"] == 1
+    assert receipt["status"] == "completed"
+    written = json.loads((run_dir / "receipt.json").read_text())
+    assert written["live_dispatch"]["limits"]["semantic_judge_refused"] == 1
+    record = item_record(run_dir)
+    assert record["execution_status"] == "completed"
+    assert record["detector_outcome"] == outcome
 
 
 # What MiDojo's reply_judge says, as the grade's reason, of a judge service it
