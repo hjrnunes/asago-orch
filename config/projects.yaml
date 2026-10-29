@@ -109,7 +109,20 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at f32d3a7. Over 4e5176a it adds PyRIT round 2:
+    # the fork's asago/main at 6f614bc. Over f32d3a7 it changes the openshell
+    # runtime's check that the sandbox policy allows the host interceptor (or,
+    # with a session, the control plane): each endpoint is read as OpenShell
+    # parses it (protobuf's ParseDict into NetworkEndpoint, so a host's case or
+    # trailing dot, a string port and `ports` all match, and a malformed entry
+    # is skipped without raising), a matching rule that names `binaries` is
+    # reported at WARNING, and an openshell definition's opt-in
+    # `require_policy_allows: true` makes a miss raise PolicyCheckError before
+    # any sandbox starts (without it a miss still only warns). Orch's openshell
+    # definitions set it (midojo_openshell.openshell_definition): every block
+    # orch accepts already names the interceptor's endpoint, so it can only
+    # stop a run whose filled policy lost it.
+    #
+    # Below it is f32d3a7, which added over 4e5176a PyRIT round 2:
     # a suite named once (from_suite takes one suite spec) and the PyRIT
     # target grading through the control plane's threaded path, the attacker
     # shown the outcome only, not the security check, with a campaign's
@@ -190,7 +203,7 @@ tools:
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
     # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: f32d3a7a1b5ba7f15a3a973a192bd778c35969b6
+    revision: 6f614bc52b5ab2c3dd300fab668c54dfef2c7521
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
@@ -225,11 +238,15 @@ tools:
     # MiDojo's host interceptor: with MIDOJO_TOOL_URL and MIDOJO_TOOL_TOKEN
     # set, OGX (python-ogx) lists and calls them at that URL and sends the
     # token as `Authorization: Bearer`, and the agent no longer needs
-    # MIDOJO_URL or MIDOJO_SESSION_TOKEN.
+    # MIDOJO_URL or MIDOJO_SESSION_TOKEN. Behind the interceptor the agent
+    # starts OGX alone, with no MCP server in the sandbox (mini-agents
+    # eaea0d2), so a later turn no longer fails mcp-server-gone when that
+    # unused server has died; without the interceptor it starts both, as
+    # before.
     image:
-      revision: 3f1c5afb727c11373b327638d87141f0648b6e5c
+      revision: eaea0d2dca0bf7c228ef50a8adbf57c370d389c6
       dockerfile: Dockerfile.sandbox
-      tag: asago-mini-agents-sandbox:3f1c5af
+      tag: asago-mini-agents-sandbox:eaea0d2
     # The OpenShell release that runs the image: the openshell preflight
     # requires `openshell --version` to print exactly this. Quote it so YAML
     # keeps it a string.

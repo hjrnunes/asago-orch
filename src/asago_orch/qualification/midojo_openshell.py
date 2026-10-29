@@ -449,7 +449,10 @@ def openshell_definition(
     ``gateway`` its ``configure`` cluster, ``interceptor`` the host
     interception's listener and the host the sandbox reaches it at, and
     ``sandbox_check`` the command that checks the sandbox's telemetry before
-    its first turn.
+    its first turn. The runtime sets ``require_policy_allows``: a policy
+    without a rule for the interceptor's host and port stops the run in
+    MiDojo's ``start_run``, before any sandbox exists, instead of warning.
+    ``_check_policy`` already requires that rule of every block.
     """
 
     ports = {
@@ -482,6 +485,7 @@ def openshell_definition(
             "env_vars": env,
             "files": {},
             "agent_timeout_seconds": float(values["agent_timeout"]),
+            "require_policy_allows": True,
         },
         "interceptor": {
             "bind_host": INTERCEPTOR_BIND_HOST,

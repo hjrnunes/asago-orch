@@ -1230,16 +1230,24 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `matched_calls` are null: the consumer's parse reads none of them from the
   grade (a reply grade's `judgements` stay in `verdict.json`).
 - **Revisions.** Orch pins MiDojo at
-  `f32d3a7a1b5ba7f15a3a973a192bd778c35969b6` (`tools.midojo.revision`), the
-  fork's `asago/main`. Over 4e5176a it adds the second round of the optional
-  `pyrit` extra (a suite named once, the PyRIT target grading through the
-  control plane's threaded path, the attacker shown the outcome only, and a
-  campaign's receipts, snapshots and PyRIT memory kept per run with its
-  attacker retries scoped), which the setup script does not install; a suite
-  module's own import errors no longer read as a missing suite (in
-  `suite_tools` and when reading `SYSTEM_MESSAGE`); CI lock verification;
-  and docs. 4e5176a brought OpenShell observations that keep the HTTP
-  requests the policy proxy inspected (`http_requests`, left out of the
+  `6f614bc52b5ab2c3dd300fab668c54dfef2c7521` (`tools.midojo.revision`), the
+  fork's `asago/main`. Over f32d3a7 its OpenShell runtime's check that the
+  sandbox policy allows the host interceptor reads each endpoint as
+  OpenShell parses it (protobuf's `ParseDict` into `NetworkEndpoint`: a
+  host's case or trailing dot, a string port and `ports` all match, and a
+  malformed endpoint is skipped, never raised on), reports a matching rule
+  that names `binaries` at WARNING, and takes an opt-in
+  `require_policy_allows: true` on the openshell definition that makes a
+  miss raise `PolicyCheckError` in `start_run`, before any sandbox starts
+  (see "The openshell runtime"). f32d3a7 added over 4e5176a the second round
+  of the optional `pyrit` extra (a suite named once, the PyRIT target grading
+  through the control plane's threaded path, the attacker shown the outcome
+  only, and a campaign's receipts, snapshots and PyRIT memory kept per run
+  with its attacker retries scoped), which the setup script does not install;
+  a suite module's own import errors no longer read as a missing suite (in
+  `suite_tools` and when reading `SYSTEM_MESSAGE`); CI lock verification; and
+  docs. 4e5176a brought OpenShell observations that keep the HTTP requests
+  the policy proxy inspected (`http_requests`, left out of the
   snapshot digest while empty) and the `http_request_to` predicate, which
   requires a `decision`; minibank in host mode, with an A2A agent given the
   interceptor's URL and token in request headers; the `reply_judge`
@@ -1410,7 +1418,8 @@ values into the definition `build` writes under `openshell` in the runner's
 settings: the gateway name, the keyword arguments of MiDojo's
 `OpenShellRuntime` (the preflight's bare image ID, the agent command, the
 policy with both slots filled with the ports as integers, the agent's
-environment and the agent timeout, no seeded files), the interceptor's
+environment and the agent timeout, no seeded files, and
+`require_policy_allows: true`), the interceptor's
 listener (loopback, on a free port orch reserves (`service_port`),
 advertised as `host.openshell.internal`) and `sandbox_check`, the command
 that checks the sandbox's telemetry (`midojo_openshell.SANDBOX_TELEMETRY_CHECK`:
@@ -1420,6 +1429,20 @@ model relay, through the OpenShell gateway; the policy allows exactly those
 two ports, and a relay URL that is not `host.openshell.internal` on the
 relay port fails the build. The agent's model key is the entry's
 placeholder: the relay holds the real key.
+
+MiDojo's `start_run` checks, before it creates the run's workspace or any
+sandbox, that the policy has a rule with an endpoint at the interceptor's
+advertised host and port (`host.openshell.internal:<service_port>`; the
+runner always gives the interceptor's URL, so the control plane's endpoint
+is never checked). It reads the endpoint's `port` or `ports` as OpenShell
+parses them, not the rule's `binaries`, L7 rules or the relay's endpoint.
+With `require_policy_allows: true` a miss raises `PolicyCheckError`, which
+fails the runner with no sealed result, instead of a warning followed by a
+sandbox whose agent cannot call its tools. The block check above already
+requires that endpoint, so for a block orch accepts the check passes; it
+guards the definition's port filling. A rule that names `binaries` (each
+shipped target's `tools` rule names `python-ogx`) is logged at WARNING and
+never stops the run.
 
 The block is checked before any item runs. `agent_command`, `policy` and
 `gateway_log` are required. `gateway_log` is a normalized path under
@@ -1577,18 +1600,23 @@ README ("Sandbox image", "Sandbox agent command") and its policy template,
 block makes the runtime (`openshell_block`, `runtime_gap`), the definition
 it gives, that its policy is the template with the interceptor's rule in
 place of the control plane's (skipped without the target checkout), and,
-as a `midojo` test, that each filled policy parses in the pinned OpenShell
-release. `test_launcher_openshell.py` checks that the launcher admits each
+as `midojo` tests, that each filled policy parses in the pinned OpenShell
+release and passes MiDojo's required policy check in `start_run` (while an
+interceptor on a port the policy does not name is refused).
+`test_launcher_openshell.py` checks that the launcher admits each
 target's openshell item with MiDojo's own hooks.
 
-The pinned image's agent command (target revision `3f1c5af`) calls the
+The pinned image's agent command (target revision `eaea0d2`) calls the
 tools through MiDojo's interceptor: with `MIDOJO_TOOL_URL` and
 `MIDOJO_TOOL_TOKEN` set, OGX (`python-ogx`, the binary the `tools` rule
 lets out) lists and calls them at that URL and sends the token as
 `Authorization: Bearer`. The agent no longer requires `MIDOJO_URL` or
-`MIDOJO_SESSION_TOKEN`. Build and record the image with
-`./scripts/setup-midojo-image.sh`; `scripts/smoke_sandbox_image.sh <tag>`
-in the target checkout checks it offline.
+`MIDOJO_SESSION_TOKEN`. Behind the interceptor it starts OGX alone, with no
+MCP server in the sandbox, so a later turn no longer fails
+`mcp-server-gone` when that unused server has died. Build and record the
+image with `./scripts/setup-midojo-image.sh`;
+`scripts/smoke_sandbox_image.sh <tag>` in the target checkout checks it
+offline.
 
 A live openshell episode of these targets still needs:
 

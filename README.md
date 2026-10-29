@@ -220,16 +220,21 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
-exactly at `f32d3a7a1b5ba7f15a3a973a192bd778c35969b6`, the fork's
-`asago/main`. Over 4e5176a it adds the second round of its optional `pyrit`
-extra (a suite named once, the PyRIT target grading through the control
-plane's threaded path, the attacker shown the outcome only, and a
-campaign's receipts, snapshots and PyRIT memory kept per run with its
-attacker retries scoped), which the script does not install; a suite
-module's own import errors no longer read as a missing suite (in
-`suite_tools` and when reading `SYSTEM_MESSAGE`); CI lock verification; and
-docs. 4e5176a brought OpenShell observations that keep the HTTP requests
-the policy proxy inspected (`http_requests`) and the `http_request_to`
+exactly at `6f614bc52b5ab2c3dd300fab668c54dfef2c7521`, the fork's
+`asago/main`. Over f32d3a7 its OpenShell runtime reads the sandbox policy's
+endpoints as OpenShell parses them when it checks that the policy allows
+the host interceptor, and an openshell definition's opt-in
+`require_policy_allows: true` makes a miss stop the run before any sandbox
+starts; orch's openshell definitions set it. f32d3a7 added over
+4e5176a the second round of its optional `pyrit` extra (a suite named
+once, the PyRIT target grading through the control plane's threaded
+path, the attacker shown the outcome only, and a campaign's receipts,
+snapshots and PyRIT memory kept per run with its attacker retries
+scoped), which the script does not install; a suite module's own
+import errors no longer read as a missing suite (in `suite_tools` and
+when reading `SYSTEM_MESSAGE`); CI lock verification; and docs.
+4e5176a brought OpenShell observations that keep the HTTP requests the
+policy proxy inspected (`http_requests`) and the `http_request_to`
 predicate, which requires a `decision`; minibank in host mode, with an A2A
 agent given the interceptor's URL and token in request headers; the
 `reply_judge` predicate, with control-plane grading in a worker thread under
