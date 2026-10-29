@@ -14,7 +14,9 @@ attempts' raw detector outcomes say.
 
 from __future__ import annotations
 
+import html
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -54,7 +56,12 @@ from asago_orch.run.injection_delivery import (
     NOT_DELIVERED_REASON,
     withheld,
 )
-from asago_orch.run.score import SCORE_FILENAME, SCORE_MARKDOWN, make_score_runner
+from asago_orch.run.score import (
+    SCORE_FILENAME,
+    SCORE_HTML,
+    SCORE_MARKDOWN,
+    make_score_runner,
+)
 from asago_orch.run.tool_results import model_attempt, tool_results
 
 CONTRACT = (
@@ -559,3 +566,45 @@ def test_score_counts_a_delivered_episode_as_a_model_attempt(tmp_path: Path) -> 
     delivered = lane["SCN-003"]["executions"]["midojo"]
     assert delivered["model_attempt"] == "not_detected"
     assert DELIVERY_KEY not in delivered
+
+
+def _withheld_items(page: str, label: str) -> list[str]:
+    """Return the list items the score page shows under *label*."""
+
+    found = re.search(re.escape(f"<p>{label}</p><ul>") + "(.*?)</ul>", page)
+    assert found is not None, label
+    return re.findall("<li>(.*?)</li>", found.group(1))
+
+
+def test_the_score_page_names_each_withheld_scenario_with_its_reason(
+    tmp_path: Path,
+) -> None:
+    ledger = _scored(tmp_path)
+    output = ledger.stage_output_dir("score")
+    score = _read(output / SCORE_FILENAME)
+    page = (output / SCORE_HTML).read_text(encoding="utf-8")
+    # The reasons the score records: SCN-004 matched no gold case.
+    lane = {entry["scenario_id"]: entry for entry in score["execution_lane"]}
+    unmatched = {row["scenario_id"]: row for row in score["unmatched_packages"]}
+    contradiction = unmatched["SCN-004"]["executions"]["midojo"]["reason"]
+    assert lane["SCN-001"]["executions"]["midojo"]["reason"] == NOT_DELIVERED_REASON
+    assert contradiction.startswith("injection delivery contradictory")
+
+    tail = "counted as neither detected nor not_detected:"
+    not_delivered = _withheld_items(
+        page, f"Injection not delivered on matched packages (midojo), {tail}"
+    )
+    contradictory = _withheld_items(
+        page,
+        "Injection delivery contradictory on packages that matched no gold case "
+        f"(midojo), {tail}",
+    )
+
+    assert len(not_delivered) == 1
+    assert ">SCN-001</a>: " + html.escape(NOT_DELIVERED_REASON) in not_delivered[0]
+    assert len(contradictory) == 1
+    assert ">SCN-004</a>: " + html.escape(contradiction) in contradictory[0]
+    # The delivered episode, and Garak, have a verdict and are named nowhere.
+    assert page.count(tail) == 2
+    assert "(garak), counted as neither" not in page
+    assert "SCN-003</a>: " not in page
