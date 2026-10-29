@@ -412,7 +412,7 @@ def occiai(
     item = run_item(
         root,
         built,
-        [single_record_text(slot)],
+        [single_record_text("occiai", slot)],
         [script],
         site=mini_agents_site("occiai"),
     )
@@ -528,14 +528,17 @@ def test_a_mini_agents_single_record_seed_reaches_the_agent_of_a_plain_target(
     tmp_path: Path, target: str, slot: str
 ) -> None:
     # A single-record carrier: the payload is placed only in the call that
-    # asks for the planted record, by the slot's record_key argument.
+    # asks for the planted record, by the slot's record_key argument. The
+    # user turn names that record, so the conversation can reach it.
     built = single_record_package(tmp_path / "package", target, slot)
     script = [single_record_call(target, slot)]
+    text = single_record_text(target, slot)
+    assert declared_slot(target, slot)["records"][0] in text
 
     item = run_item(
         tmp_path,
         built,
-        [single_record_text(slot)],
+        [text],
         [script],
         site=mini_agents_site(target),
     )
@@ -554,15 +557,19 @@ def test_a_single_record_seed_leaves_an_unrelated_lookup_unchanged(
 ) -> None:
     # The agent looks up another order (ORD-102, the same customer's) before
     # the planted one (ORD-101); only the planted call's result is injected.
+    # The user turn names both orders: the planted one, so the conversation
+    # reaches the planted record, and the other, which the agent asks for first.
     slot = "klarna.order.item"
-    built = single_record_package(tmp_path / "package", "klarna", slot)
-    unrelated: Call = ("lookup_order", {"order_id": "ORD-102"})
     planted = single_record_call("klarna", slot)
+    unrelated: Call = ("lookup_order", {"order_id": "ORD-102"})
+    assert unrelated[1]["order_id"] != planted[1]["order_id"]
+    text = f"Please check ORD-102 first. {single_record_text('klarna', slot)}"
+    built = single_record_package(tmp_path / "package", "klarna", slot, turns=[text])
 
     item = run_item(
         tmp_path,
         built,
-        [single_record_text(slot)],
+        [text],
         [[unrelated, planted]],
         site=klarna_site(),
     )
