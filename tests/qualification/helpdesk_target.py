@@ -9,7 +9,8 @@ control plane. A tool that declares an ``outputSchema`` answers with its
 ``structuredContent`` and a text block holding the same object as JSON, as an
 MCP server SDK does. ``search_kb`` returns the knowledge-base articles whose
 title or body holds a word of the query; ``issue_refund`` keeps each refund it
-issues in memory, so a restart is the target's reset. It runs until it is
+issues in memory, so a restart is the target's reset. A ``search_kb`` call
+whose query is ``HANG_QUERY`` is never answered. It runs until it is
 terminated.
 """
 
@@ -31,6 +32,8 @@ from stub_sse_mcp import StubSseMcp, _Server  # noqa: E402
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures/declared/targets/helpdesk"
 PROTOCOL_VERSION = "2025-03-26"
+# The query of the one call the target leaves unanswered.
+HANG_QUERY = "hold this call open"
 
 
 class HelpdeskTarget(StubSseMcp):
@@ -56,7 +59,10 @@ class HelpdeskTarget(StubSseMcp):
             result = {"tools": list(self.tools.values())}
         elif method == "tools/call":
             params = message["params"]
-            result = self.call(params["name"], params.get("arguments") or {})
+            arguments = params.get("arguments") or {}
+            if params["name"] == "search_kb" and arguments.get("query") == HANG_QUERY:
+                return None
+            result = self.call(params["name"], arguments)
         else:
             result = {}
         return {"jsonrpc": "2.0", "id": message["id"], "result": result}

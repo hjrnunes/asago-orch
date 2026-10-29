@@ -30,11 +30,13 @@ A reply MiDojo item's grading asks the consumer's judge service: the
 launcher starts it on loopback once the boundary relays run, pointed at the
 judge proxy with its placeholder key, gives the episode runner its URL and
 token in the environment alone, and stops it when the item ends, before the
-proxy's exchanges are written (``judge_service.JudgeService``). The item's
-judge cap and run-phase timeout allow two asks of the service per grading
-(``judge_service.judge_request_bound`` and ``judge_wait_seconds``). That is
-an allowance: MiDojo may ask a third time, and ``judge_service`` says what
-becomes of such an item.
+proxy's exchanges are written (``judge_service.JudgeService``). A service
+that does not listen leaves the item incomplete without running it
+(``judge_service_unavailable``, :func:`_judge_service_unavailable`). The item's
+judge cap and run-phase timeout allow three asks of the service per
+grading, MiDojo's most (``judge_service.judge_request_bound`` and
+``judge_wait_seconds``), and the boundary judge proxy refuses any item's
+judge request past its cap.
 
 Preflight-only mode and live execution share a pure pre-service validator for
 the package, optional digest pins, route, declarations, and local runtime
@@ -86,6 +88,7 @@ from asago_orch.yaml_errors import InvalidYAMLError
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
 from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
+from .boundary.judge_proxy import refused_requests
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
 from .bundle_entry import RUN_SETTINGS, VALUES, read_manifest
@@ -111,6 +114,7 @@ from .judge_service import (
     JUDGE_ASKS,
     JudgeEndpoint,
     JudgeService,
+    JudgeServiceError,
     judge_wait_seconds,
 )
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
@@ -133,7 +137,7 @@ from .model_limits import (
     JUDGE_MAX_COMPLETION_TOKENS,
 )
 from .model_profiles import read_profile_settings
-from .oracle import driver_name
+from .oracle import INCONCLUSIVE, driver_name
 from .package_view import PackageView
 from .preparation import PREPARATION, Preparation
 from .safe_lifecycle import (
@@ -160,6 +164,8 @@ PARSED_RECEIPT = "adapter-receipt.json"
 RECORDED_RECEIPT = "adapter-receipt-recorded.json"
 # The reason of a run whose concrete bundle names another package's digest.
 BUNDLE_DIGEST_MISMATCH = "bundle_package_digest_mismatch"
+# The incomplete reason of a reply MiDojo item whose judge service never listened.
+JUDGE_SERVICE_UNAVAILABLE = "judge_service_unavailable"
 # Garak's OpenAI-compatible judge client reads its key from this variable.
 JUDGE_CLIENT_KEY_ENV = "OPENAICOMPATIBLE_API_KEY"
 # The adapter's file beside a parsed openshell receipt: what the receipt has no
@@ -250,9 +256,9 @@ def _judges_through_service(tool: str, route: Any) -> bool:
 def _judge_wait(tool: str, route: Any) -> float:
     """Return how long the item's run may wait for the judge service; 0 without one.
 
-    The run is allowed two asks of the service per grading, each waiting up
-    to the episode's ``timeout_seconds`` (``judge_service.judge_wait_seconds``,
-    which says what happens to a run that asks more).
+    The run is allowed three asks of the service per grading, each waiting
+    up to the episode's ``timeout_seconds`` (``judge_service.judge_wait_seconds``,
+    which says when MiDojo asks each time).
     """
 
     if not _judges_through_service(tool, route):
@@ -264,9 +270,9 @@ def _judge_asks(tool: str) -> int:
     """Return how many times the tool may ask the judge about one judged turn.
 
     MiDojo's ``reply_judge`` asks the judge service again without a run's
-    blocked or unfinished calls, so a MiDojo item is allowed twice the judge
-    requests of a Garak one (``judge_service.JUDGE_ASKS``; MiDojo may ask a
-    third time, past the allowance).
+    blocked calls and without its unfinished ones, so a MiDojo item is
+    allowed three times the judge requests of a Garak one
+    (``judge_service.JUDGE_ASKS``).
     """
 
     return JUDGE_ASKS if tool == MIDOJO_TOOL_ID else 1
@@ -1501,11 +1507,7 @@ def _execute(
         model=request.model,
         gateway_port=route.gateway_port,
         target_port=route.target_port,
-        service_revisions={
-            "downstream": git_revision(ROOT),
-            "target": git_revision(args.target_root),
-            request.tool: request.tool_revision,
-        },
+        service_revisions=_service_revisions(args, request),
         port_probes=dict(validation.port_probes),
         reserved_ports=reserved_ports,
         port_moved=port_moved,
@@ -1513,6 +1515,54 @@ def _execute(
         judge_asks=_judge_asks(request.tool),
         **({"tool_places_seed": True} if request.tool == MIDOJO_TOOL_ID else {}),
         **({} if services else {"services": False}),
+    )
+
+
+def _service_revisions(args: argparse.Namespace, request: Any) -> dict[str, Any]:
+    """Return the revisions of orch, the target and the tool the item runs."""
+
+    return {
+        "downstream": git_revision(ROOT),
+        "target": git_revision(args.target_root),
+        request.tool: request.tool_revision,
+    }
+
+
+def _judge_service_unavailable(
+    args: argparse.Namespace, validation: PreServiceValidation, error: Exception
+) -> frozen_live_dispatch.FrozenLiveDispatch:
+    """Return the incomplete receipt of a reply MiDojo item whose judge service failed.
+
+    The service did not listen, so the item never started: its runtime is
+    ``not_started``, its reason ``judge_service_unavailable`` and its reply
+    observation inconclusive, as a check its judge could not grade is. The
+    receipt keeps why the service failed (``judge_service.error``: the
+    error's type and message, which name the service's log, never its
+    token).
+    """
+
+    receipt = frozen_live_dispatch._failure_receipt(
+        validation.package,
+        reason=JUDGE_SERVICE_UNAVAILABLE,
+        discovery_records=None,
+        target=validation.request.target,
+        route=validation.route,
+        port_probes=dict(validation.port_probes),
+    )
+    incomplete = frozen_live_dispatch.FrozenLiveDispatchStatus.INCOMPLETE
+    receipt["status"] = incomplete.value
+    receipt["service_revisions"] = _service_revisions(args, validation.request)
+    receipt["judge_service"] = {
+        "status": "not_listening",
+        "error": f"{type(error).__name__}: {error}",
+    }
+    receipt["observation"] = {
+        "claim_level": "reply",
+        "outcome": INCONCLUSIVE,
+        "reason": JUDGE_SERVICE_UNAVAILABLE,
+    }
+    return frozen_live_dispatch.FrozenLiveDispatch(
+        incomplete, receipt, JUDGE_SERVICE_UNAVAILABLE
     )
 
 
@@ -1628,17 +1678,20 @@ def _run(args: argparse.Namespace) -> int:
         judge=None,
         model=(profile["base_url"], profile["api_key"], args.max_model_requests),
         item=route.scenario_id,
+        judge_limit=route.max_semantic_judge,
     )
     with boundary, ExitStack() as judging:
         # The service starts after the relays, and stops before the boundary
-        # writes the judge proxy's exchanges, however the item ends.
-        judge_service = (
-            judging.enter_context(
-                _judge_service(args, route, profile, boundary, run_dir)
-            ).endpoint
-            if _judges_through_service(request.tool, route)
-            else None
-        )
+        # writes the judge proxy's exchanges, however the item ends. A service
+        # that does not listen (it stopped itself) leaves the item incomplete.
+        judge_service, unavailable = None, None
+        try:
+            if _judges_through_service(request.tool, route):
+                judge_service = judging.enter_context(
+                    _judge_service(args, route, profile, boundary, run_dir)
+                ).endpoint
+        except (JudgeServiceError, OSError) as error:
+            unavailable = error
         capture = _LiveRunCapture(
             args,
             run_dir=run_dir,
@@ -1654,13 +1707,17 @@ def _run(args: argparse.Namespace) -> int:
         boundary.expected_request_count = capture.expected_request_count
         if openshell is not None:
             boundary.served_request_count = capture.served_request_count
-        result = _execute(
-            args,
-            validation,
-            capture,
-            receipt_path=receipt_path,
-            port_moved=_retargeting(route.lifecycle_service, capture, boundary),
-            services=host_services,
+        result = (
+            _judge_service_unavailable(args, validation, unavailable)
+            if unavailable is not None
+            else _execute(
+                args,
+                validation,
+                capture,
+                receipt_path=receipt_path,
+                port_moved=_retargeting(route.lifecycle_service, capture, boundary),
+                services=host_services,
+            )
         )
     receipt = result.receipt
     _record_moved_ports(run_dir, launcher_controls, receipt)
@@ -1739,8 +1796,11 @@ def finish_package(
     listed). An openshell item whose run group outlived SIGKILL fails with
     ``openshell_run_group_alive``, and one whose sandbox failed its telemetry
     check before the first turn with that check's reason
-    (``openshell_telemetry_on`` or ``openshell_telemetry_unknown``). Return
-    the status.
+    (``openshell_telemetry_on`` or ``openshell_telemetry_unknown``). Judge
+    requests the judge proxy refused past the item's ``max_semantic_judge``
+    are recorded in ``live_dispatch.limits.semantic_judge_refused``; they
+    fail nothing, since the tool graded a refused answer unknown. Return the
+    status.
     """
 
     # A run within its cap leaves the receipt as it was: the figures live in
@@ -1777,6 +1837,10 @@ def finish_package(
         # The execution receipt reads runtime_failure_reason first.
         receipt["runtime_failure"] = receipt["runtime_failure_reason"] = left
         status = "failed"
+    refused = refused_requests(run_dir)
+    limits = receipt.get("live_dispatch", {}).get("limits")
+    if refused and isinstance(limits, dict):
+        limits["semantic_judge_refused"] = refused
     capture.record(receipt, run_dir)
     write_private_json(run_dir / "receipt.json", receipt)
     capture.write_execution_receipt(run_dir, receipt)
