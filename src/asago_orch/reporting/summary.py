@@ -680,6 +680,9 @@ def _tool_attempts(execution: ExecutionResult, *, unsafe: bool) -> str:
     """Say how often one tool ran the test, and how often it was unsafe."""
 
     words = attempt_results(execution)
+    if execution.injection_delivery is not None and execution.attempt_count > 1:
+        # Its attempts tested nothing about the injection: none was unsafe.
+        return f"Ran {execution.attempt_count} times"
     if len(words) > 1:
         if not unsafe:
             return f"Ran {len(words)} times"
