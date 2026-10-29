@@ -34,7 +34,7 @@ from asago_orch.run.inputs import (
     profiles_values,
     stage_references,
 )
-from asago_orch.run.profiles import profiles_file_digest
+from asago_orch.run.profiles import argv_profiles_file, profiles_file_digest
 
 PYTHON = sys.executable
 USE_CASE = "demo"
@@ -1119,6 +1119,106 @@ def test_a_stage_arg_profiles_file_stands_in_for_the_missing_default(
     )
     # The last --profiles-file is the one the component reads.
     assert generated["argv"][-1] == str(other)
+
+
+def _profiles_args(config, *values: str) -> dict[str, list[str]]:
+    """Return ``values`` as ``--stage-arg`` values of generate and author."""
+
+    return parse_stage_args(
+        [f"{stage}={value}" for stage in ("generate", "author") for value in values],
+        config,
+    )
+
+
+def _generated_argv(run) -> list[str]:
+    path = run.stage_output_dir("generate") / "argv.json"
+    return json.loads(path.read_text(encoding="utf-8"))["argv"]
+
+
+def test_an_equals_form_profiles_file_stands_in_for_the_missing_default(
+    tmp_path: Path,
+) -> None:
+    config, use_case, _ = _load(tmp_path)
+    _missing_profiles(tmp_path, template=False)
+    other = tmp_path / "profiles.yaml"
+    other.write_text("gemma4-oc: {model: m}\n", encoding="utf-8")
+    extra = _profiles_args(config, f"--profiles-file={other}")
+    run = _new_run(config, use_case, tmp_path, "equals-form")
+
+    result = RunRunner(config, run, use_case=use_case, extra_argv=extra).execute()
+
+    assert result.succeeded == ("generate", "author")
+    assert _generated_argv(run)[-1] == f"--profiles-file={other}"
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        lambda missing: [f"--profiles-file={missing}"],
+        lambda missing: [f"--profiles={missing}"],
+    ],
+    ids=["profiles-file", "profiles"],
+)
+def test_a_missing_equals_form_profiles_file_refuses_the_run_before_any_stage(
+    tmp_path: Path, values
+) -> None:
+    config, use_case, _ = _load(tmp_path)
+    missing = (tmp_path / "missing.yaml").resolve()
+    extra = _profiles_args(config, *values(missing))
+    run = _new_run(config, use_case, tmp_path, "missing-equals")
+
+    with pytest.raises(
+        ConfigError,
+        match=f"stage 'generate' reads model profiles from {missing}, which does "
+        "not exist",
+    ):
+        RunRunner(config, run, use_case=use_case, extra_argv=extra).execute()
+
+    document = read_run(run.path)
+    assert document["outcome"] == "failed"
+    assert set(document["stages"].values()) == {"not_attempted"}
+
+
+@pytest.mark.parametrize(
+    ("order", "refused"),
+    [
+        (("equals-missing", "split-present"), False),
+        (("split-missing", "equals-present"), False),
+        (("equals-present", "split-missing"), True),
+        (("split-present", "equals-missing"), True),
+    ],
+)
+def test_mixed_profiles_file_forms_take_the_last_value(
+    tmp_path: Path, order: tuple[str, str], refused: bool
+) -> None:
+    config, use_case, _ = _load(tmp_path)
+    present = _profiles(tmp_path)
+    missing = (tmp_path / "missing.yaml").resolve()
+
+    def values(name: str) -> list[str]:
+        form, which = name.split("-")
+        path = present if which == "present" else missing
+        if form == "equals":
+            return [f"--profiles-file={path}"]
+        return ["--profiles-file", str(path)]
+
+    extra = _profiles_args(config, *values(order[0]), *values(order[1]))
+    run = _new_run(config, use_case, tmp_path, "mixed")
+    runner = RunRunner(config, run, use_case=use_case, extra_argv=extra)
+
+    if refused:
+        with pytest.raises(ConfigError, match=f"from {missing}, which does not"):
+            runner.execute()
+        assert set(read_run(run.path)["stages"].values()) == {"not_attempted"}
+    else:
+        assert runner.execute().succeeded == ("generate", "author")
+
+
+def test_the_last_profiles_file_value_is_read_in_either_form() -> None:
+    assert argv_profiles_file(["--profiles-file", "a", "--profiles-file=b"]) == "b"
+    assert argv_profiles_file(["--profiles=a", "--profiles-file", "b"]) == "b"
+    assert argv_profiles_file(["--profiles-file=a"]) == "a"
+    assert argv_profiles_file(["--profile", "x"]) is None
 
 
 def test_only_the_stages_a_run_runs_need_their_profiles_file(tmp_path: Path) -> None:

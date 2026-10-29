@@ -141,7 +141,8 @@ keys), so a clean producer checkout has none. A run refuses to start, before
 any stage, when generate or author would pass a missing file as
 `--profiles-file`, and names the stage, the path, and where to name another
 file: the stage's `--profiles-file` argument in `config/projects.yaml`, or
-`--stage-arg <stage>=--profiles-file --stage-arg <stage>=<file>`. Create the
+`--stage-arg <stage>=--profiles-file --stage-arg <stage>=<file>` (or
+`--stage-arg <stage>=--profiles-file=<file>`; the last value wins). Create the
 file from the template, or point the stages at another. The in-process stages
 (discover, execute, evaluate, score) read theirs from their `profiles_file`
 settings and report a missing one when they run. A dry run and `plan` do not

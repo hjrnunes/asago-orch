@@ -532,7 +532,8 @@ can pin. A run that cannot pin its inputs when it starts, for any reason (an
 unreadable file, a profiles file that cannot be digested, any other error),
 ends `failed`, with an `inputs not pinned: ...` note and no stage attempted.
 Before pinning, a run checks the profiles file each subprocess stage it runs
-passes (its last `--profiles-file`, `--stage-arg` values included): one that
+passes (its last `--profiles-file` or `--profiles` value, as `--flag value`
+or `--flag=value`, `--stage-arg` values included): one that
 does not exist ends the run `failed` with a `model profiles missing: ...` note
 and no stage attempted, naming the stage, the path, and the argument to
 change. The default is the producer's untracked `config/model-profiles.yaml`,

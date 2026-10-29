@@ -54,14 +54,34 @@ def argv_profile_names(argv: Sequence[str]) -> dict[str, str]:
     return names
 
 
-def argv_profiles_file(argv: Sequence[str]) -> str | None:
-    """Return the last profiles-file value in ``argv``, if any."""
+def argv_profiles_files(argv: Sequence[str]) -> list[str]:
+    """Return every profiles-file value in ``argv``, in argument order.
 
-    value: str | None = None
-    for index, flag in enumerate(argv[:-1]):
-        if str(flag) in PROFILES_FILE_FLAGS:
-            value = str(argv[index + 1])
-    return value
+    Both ``--profiles-file VALUE`` and ``--profiles-file=VALUE`` count, for
+    each flag of :data:`PROFILES_FILE_FLAGS`.
+    """
+
+    found: list[str] = []
+    previous: str | None = None
+    for part in (str(value) for value in argv):
+        flag, equals, value = part.partition("=")
+        if equals and flag in PROFILES_FILE_FLAGS:
+            found.append(value)
+        elif previous in PROFILES_FILE_FLAGS:
+            found.append(part)
+        previous = part
+    return found
+
+
+def argv_profiles_file(argv: Sequence[str]) -> str | None:
+    """Return the last profiles-file value in ``argv``, in either form, if any.
+
+    The last one wins because argparse keeps the last value of a repeated
+    option, whichever form each occurrence takes.
+    """
+
+    found = argv_profiles_files(argv)
+    return found[-1] if found else None
 
 
 def _is_secret(name: Any) -> bool:
@@ -203,6 +223,7 @@ __all__ = [
     "ProfileSelection",
     "argv_profile_names",
     "argv_profiles_file",
+    "argv_profiles_files",
     "is_model_profile_flag",
     "profile_entry_fingerprint",
     "profile_fingerprint",
