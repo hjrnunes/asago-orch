@@ -38,8 +38,10 @@ unfinished call that was not blocked. So an item is allowed
 ``timeout_seconds``, ``JUDGE_SECONDS_PER_TURN`` per judged turn and
 ``JUDGE_MARGIN_SECONDS`` more, as the consumer's compile writes it.
 
-The model relay's ``max_model_requests`` stays the hard stop over every
-model request of the run. Only when grading outlasts
+The boundary judge proxy refuses a judge request past the item's
+``max_semantic_judge`` (``JudgeProxy``), and the model relay's
+``max_model_requests`` stays the hard stop over every model request of the
+run. Only when grading outlasts
 the run phase's timeout, as a judge slower than its waits does, is the item
 cut short: the phase runner stops the episode runner before it writes
 ``verdict.json``, so the consumer's parse fails the receipt with

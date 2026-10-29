@@ -57,7 +57,9 @@ class BoundaryServices:
     judge proxy forwards through the judge leg, so the provider key lives only
     in the relay. Exit then also writes ``boundary/model-requests.jsonl`` and
     ``boundary/model-accounting.json``. ``judge`` and ``model`` exclude each
-    other. ``item`` and ``attempt`` label the relay's rows.
+    other. ``item`` and ``attempt`` label the relay's rows. ``judge_limit``
+    is the item's judge cap (``max_semantic_judge``), which the judge proxy
+    enforces; None for no cap.
 
     ``target_url`` None starts no MCP recording proxy (an openshell MiDojo
     item, whose target runs in the sandbox) and writes no
@@ -78,6 +80,7 @@ class BoundaryServices:
         model_transport: httpx.BaseTransport | None = None,
         item: str | None = None,
         attempt: int = 1,
+        judge_limit: int | None = None,
     ) -> None:
         if model is not None and judge is not None:
             raise ValueError("a judge upstream and a model relay exclude each other")
@@ -85,7 +88,9 @@ class BoundaryServices:
         self.mcp = (
             McpRecordingProxy(target_url, sink=sink) if target_url is not None else None
         )
-        self.judge = JudgeProxy(upstream=judge, transport=judge_transport)
+        self.judge = JudgeProxy(
+            upstream=judge, transport=judge_transport, limit=judge_limit
+        )
         self.expected_request_count: Callable[[], int | None] = lambda: None
         self.served_request_count: Callable[[], ServedCount] | None = None
         self._judge_transport = judge_transport
@@ -154,6 +159,7 @@ class BoundaryServices:
         self.judge = JudgeProxy(
             upstream=(self.judge_relay.url, MODEL_PLACEHOLDER_KEY),
             transport=self._judge_transport,
+            limit=self.judge.limit,
         )
 
     def __exit__(self, *_exc: Any) -> None:

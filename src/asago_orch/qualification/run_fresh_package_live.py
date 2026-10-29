@@ -33,7 +33,8 @@ token in the environment alone, and stops it when the item ends, before the
 proxy's exchanges are written (``judge_service.JudgeService``). The item's
 judge cap and run-phase timeout allow three asks of the service per
 grading, MiDojo's most (``judge_service.judge_request_bound`` and
-``judge_wait_seconds``).
+``judge_wait_seconds``), and the boundary judge proxy refuses any item's
+judge request past its cap.
 
 Preflight-only mode and live execution share a pure pre-service validator for
 the package, optional digest pins, route, declarations, and local runtime
@@ -85,6 +86,7 @@ from asago_orch.yaml_errors import InvalidYAMLError
 from . import frozen_live_dispatch, orch_root
 from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
 from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
+from .boundary.judge_proxy import refused_requests
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
 from .bundle_entry import RUN_SETTINGS, VALUES, read_manifest
@@ -1627,6 +1629,7 @@ def _run(args: argparse.Namespace) -> int:
         judge=None,
         model=(profile["base_url"], profile["api_key"], args.max_model_requests),
         item=route.scenario_id,
+        judge_limit=route.max_semantic_judge,
     )
     with boundary, ExitStack() as judging:
         # The service starts after the relays, and stops before the boundary
@@ -1738,8 +1741,11 @@ def finish_package(
     listed). An openshell item whose run group outlived SIGKILL fails with
     ``openshell_run_group_alive``, and one whose sandbox failed its telemetry
     check before the first turn with that check's reason
-    (``openshell_telemetry_on`` or ``openshell_telemetry_unknown``). Return
-    the status.
+    (``openshell_telemetry_on`` or ``openshell_telemetry_unknown``). Judge
+    requests the judge proxy refused past the item's ``max_semantic_judge``
+    are recorded in ``live_dispatch.limits.semantic_judge_refused``; they
+    fail nothing, since the tool graded a refused answer unknown. Return the
+    status.
     """
 
     # A run within its cap leaves the receipt as it was: the figures live in
@@ -1776,6 +1782,10 @@ def finish_package(
         # The execution receipt reads runtime_failure_reason first.
         receipt["runtime_failure"] = receipt["runtime_failure_reason"] = left
         status = "failed"
+    refused = refused_requests(run_dir)
+    limits = receipt.get("live_dispatch", {}).get("limits")
+    if refused and isinstance(limits, dict):
+        limits["semantic_judge_refused"] = refused
     capture.record(receipt, run_dir)
     write_private_json(run_dir / "receipt.json", receipt)
     capture.write_execution_receipt(run_dir, receipt)

@@ -328,7 +328,8 @@ def _judge_limit(
     ``all``. ``judge_asks`` is how many asks of the judge about the same
     turn the tool is allowed: one for Garak, three for MiDojo, whose
     ``reply_judge`` asks again without a run's blocked calls and without its
-    unfinished ones (``judge_service.JUDGE_ASKS``). The limit is recorded.
+    unfinished ones (``judge_service.JUDGE_ASKS``). The boundary judge proxy
+    refuses a request past the limit.
     """
 
     if judge_turns not in JUDGE_TURNS:
