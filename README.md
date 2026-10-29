@@ -138,15 +138,19 @@ Every stage reads its profiles from the producer's
 `config/model-profiles.yaml`, a local file the producer does not track (it
 tracks `config/model-profiles.example.yaml`, a template with placeholder
 keys), so a clean producer checkout has none. A run refuses to start, before
-any stage, when generate or author would pass a missing file as
-`--profiles-file`, and names the stage, the path, and where to name another
-file: the stage's `--profiles-file` argument in `config/projects.yaml`, or
+any stage, when a stage it runs would read a missing file, and names the
+stage, the path, and where to name another file. Generate and author pass
+theirs as `--profiles-file`: name another in the stage's `--profiles-file`
+argument in `config/projects.yaml`, or with
 `--stage-arg <stage>=--profiles-file --stage-arg <stage>=<file>` (or
-`--stage-arg <stage>=--profiles-file=<file>`; the last value wins). Create the
-file from the template, or point the stages at another. The in-process stages
-(discover, execute, evaluate, score) read theirs from their `profiles_file`
-settings and report a missing one when they run. A dry run and `plan` do not
-check it.
+`--stage-arg <stage>=--profiles-file=<file>`; the last value wins). The
+in-process stages read theirs from their settings, resolved as the stage
+resolves them (relative to the producer checkout): discover and execute from
+`profiles_file` (discover also takes a `--profiles-file` stage argument), and
+evaluate and score from `judge.profiles_file` when a judge is configured. A
+stage the run does not run (before `--from`, reused, or not planned) is not
+checked. Create the file from the template, or point the stages at another. A
+dry run and `plan` do not check it.
 
 The shipped configuration uses `gemma4-oc` for every role. To use the
 producer's `luna` profile (`gpt-6-luna`, Flex tier) for discovery

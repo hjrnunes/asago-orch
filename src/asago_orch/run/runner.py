@@ -1422,33 +1422,60 @@ class RunRunner:
         ]
 
     def _check_profiles_files(self, stages: Sequence[Stage]) -> None:
-        """Refuse the run when a stage it runs passes a missing profiles file.
+        """Refuse the run when a stage it runs reads a missing profiles file.
 
         A subprocess stage's command passes its last profiles-file value, in
         argument order and as ``--flag VALUE`` or ``--flag=VALUE`` (the
         configured one, or a ``--stage-arg`` after it), to a component,
-        which would otherwise fail on the missing file inside the stage. The
-        configured default, ``config/model-profiles.yaml`` in the producer
-        checkout, is a local file the producer does not track, so a clean
-        checkout has none. In-process stages resolve theirs from their
-        settings and are not checked here.
+        which would otherwise fail on the missing file inside the stage. An
+        in-process stage reads the files its runner resolves from its
+        settings, as its profile fingerprint does. The configured default,
+        ``config/model-profiles.yaml`` in the producer checkout, is a local
+        file the producer does not track, so a clean checkout has none.
         """
 
         for stage in stages:
-            path = self._command_profiles_file(stage)
-            if path is None or path.is_file():
-                continue
-            template = path.with_name(f"{path.stem}.example{path.suffix}")
-            create = (
-                f"create it from {template}, " if template.is_file() else "create it, "
-            )
-            raise ConfigError(
-                f"stage '{stage.id}' reads model profiles from {path}, which does "
-                f"not exist; {create}or name another file in the --profiles-file "
-                f"argument of stage '{stage.id}' in {self.config.source.name}, or "
-                f"--stage-arg {stage.id}=--profiles-file --stage-arg "
+            for path in self._stage_profiles_files(stage):
+                if path.is_file():
+                    continue
+                raise ConfigError(self._missing_profiles_detail(stage, path))
+
+    def _missing_profiles_detail(self, stage: Stage, path: Path) -> str:
+        template = path.with_name(f"{path.stem}.example{path.suffix}")
+        create = f"create it from {template}, " if template.is_file() else "create it, "
+        source = self.config.source.name
+        if stage.mode == "in_process":
+            where = f"the settings of stage '{stage.id}' in {source}"
+        else:
+            where = (
+                f"the --profiles-file argument of stage '{stage.id}' in {source}, "
+                f"or --stage-arg {stage.id}=--profiles-file --stage-arg "
                 f"{stage.id}=<file>"
             )
+        return (
+            f"stage '{stage.id}' reads model profiles from {path}, which does "
+            f"not exist; {create}or name another file in {where}"
+        )
+
+    def _stage_profiles_files(self, stage: Stage) -> tuple[Path, ...]:
+        """Return the profiles files a stage reads, in role order.
+
+        A value that cannot be resolved before the stage runs is left to the
+        stage, as its profile fingerprint leaves it.
+        """
+
+        if stage.mode != "in_process":
+            path = self._command_profiles_file(stage)
+            return () if path is None else (path,)
+        stage_runner = self.in_process.get(stage.id)
+        if stage_runner is None:
+            return ()
+        try:
+            selections = stage_runner.fingerprint_profiles(stage)
+        except ConfigError:
+            return ()
+        paths = (Path(path).resolve() for _, path in selections.values())
+        return tuple(dict.fromkeys(paths))
 
     def _command_profiles_file(self, stage: Stage) -> Path | None:
         """Return the profiles file a subprocess stage's command passes, if any.
@@ -1457,8 +1484,6 @@ class RunRunner:
         stage, as its profile fingerprint leaves it.
         """
 
-        if stage.mode == "in_process":
-            return None
         configured_file = argv_profiles_file(self._argv_template(stage))
         if configured_file is None:
             return None
