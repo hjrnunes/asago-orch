@@ -66,7 +66,7 @@ consumer interpreter) as `<adapter> compile <package> --out
 stages/adapt/output/<tool>/<SCN-ID>`, in directory-name order, with a per-item
 timeout (`item_timeout_s`, default 120 s). Exit 0 must leave `bundle.json`
 and the template files it names, or, for MiDojo, `episode.json`
-(`midojo-episode-v2`) with the verifier modules it names. MiDojo's compile
+(`midojo-episode-v2`), which names no verifier. MiDojo's compile
 reads the target's config: adapt copies its `target.yaml`, `tools-list.json`
 and `runtime-spec.yaml` into `stages/adapt/compile-inputs/<tool>/<SCN-ID>`,
 outside `output/`, right before the compile, and passes that `target.yaml`
