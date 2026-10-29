@@ -7,9 +7,10 @@ code an openshell run checks it with (``openshell_block``,
 ``runtime_gap``, ``openshell_definition``); the launcher's admission is in
 ``test_launcher_openshell``. The policy follows the checkout's own sandbox
 policy template, with the template's control-plane rule replaced by the
-interceptor's, and its ``midojo`` test parses each filled policy with the
-pinned OpenShell release's ``ParseDict``. Nothing here runs OpenShell, a
-target, or a model.
+interceptor's, and its ``midojo`` tests parse each filled policy with the
+pinned OpenShell release's ``ParseDict`` and pass it through MiDojo's own
+policy check, which ``require_policy_allows`` makes fatal. Nothing here runs
+OpenShell, a target, or a model.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from test_openshell_policy import PARSE
 
 from asago_orch.config import load_config
 from asago_orch.qualification.boundary.loopback import SANDBOX_HOST
-from asago_orch.qualification.midojo_entry import KEY_PLACEHOLDER, runtime_gap
+from asago_orch.qualification.midojo_entry import KEY_PLACEHOLDER, RUNNER, runtime_gap
 from asago_orch.qualification.midojo_openshell import (
     INTERCEPTOR_PORT_SLOT,
     openshell_block,
@@ -179,3 +180,68 @@ def test_every_mini_agents_targets_policy_parses_in_the_pinned_openshell() -> No
 
     assert completed.returncode == 0, completed.stderr
     assert json.loads(completed.stdout) == [None] * len(MINI_AGENTS_TARGETS)
+
+
+# Runs in MiDojo's interpreter: build each definition's runtime with the
+# runner's own function and start its run against a gateway connection that
+# raises, so only the policy check MiDojo makes first can end it otherwise.
+START_RUN = """
+import importlib.util, json, sys
+import midojo.runtimes.openshell as openshell
+spec = importlib.util.spec_from_file_location("runner", sys.argv[1])
+runner = importlib.util.module_from_spec(spec)
+sys.modules[spec.name] = runner
+spec.loader.exec_module(runner)
+
+class Connecting(Exception):
+    pass
+
+def connect(*args, **kwargs):
+    raise Connecting
+
+openshell.SandboxClient.from_active_cluster = connect
+outcomes = []
+for definition in json.load(sys.stdin):
+    runtime = runner.openshell_runtime(definition, "episode")
+    try:
+        runtime.start_run("run")
+    except Connecting:
+        outcomes.append("allowed")
+    except openshell.PolicyCheckError:
+        outcomes.append("refused")
+print(json.dumps(outcomes))
+"""
+
+
+@pytest.mark.midojo
+@pytest.mark.skipif(
+    not MIDOJO_PYTHON.is_file(),
+    reason="the pinned MiDojo interpreter (scripts/setup-midojo.sh) is absent",
+)
+def test_midojos_required_policy_check_admits_every_mini_agents_target() -> None:
+    definitions = [
+        openshell_definition(
+            openshell_block(CONFIG.target(target).runtime),
+            sandbox_item_values(),
+            model_key=KEY_PLACEHOLDER,
+        )
+        for target in MINI_AGENTS_TARGETS
+    ]
+    # The control: an interceptor on a port the policy does not name.
+    moved = json.loads(json.dumps(definitions[0]))
+    moved["interceptor"]["port"] = INTERCEPTOR_PORT + 1
+
+    completed = subprocess.run(  # noqa: S603 - argv, never a shell
+        [str(MIDOJO_PYTHON), "-I", "-B", "-c", START_RUN, str(RUNNER)],
+        input=json.dumps([*definitions, moved]),
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+
+    assert completed.returncode == 0, completed.stderr
+    assert all(d["runtime"]["require_policy_allows"] for d in definitions)
+    assert json.loads(completed.stdout) == ["allowed"] * len(MINI_AGENTS_TARGETS) + [
+        "refused"
+    ]

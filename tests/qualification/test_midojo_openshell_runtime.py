@@ -125,6 +125,8 @@ def test_the_definition_is_built_from_the_targets_runtime_block() -> None:
     assert runtime["agent_command"] == OPENSHELL_BLOCK["agent_command"]
     assert runtime["agent_timeout_seconds"] == 90.0
     assert runtime["files"] == {}
+    # A policy without the interceptor's rule stops MiDojo's run, not warns.
+    assert runtime["require_policy_allows"] is True
     # Each value placeholder is the item's; the key is a placeholder too.
     assert runtime["env_vars"] == {
         "AGENT_MODEL": "gemma",
@@ -1583,7 +1585,7 @@ def test_openshell_settings_need_no_gateway_url_but_a_fixed_port(
 # a client that records the sandbox it is asked to create. No OpenShell runs.
 RECORD_SANDBOX = """
 import importlib.util, json, sys
-from midojo.runtimes.openshell import OpenShellRuntime, _policy_allows
+from midojo.runtimes.openshell import OpenShellRuntime, _policy_rules_allowing
 from midojo.tool_endpoint import ToolEndpoint
 spec = importlib.util.spec_from_file_location("runner", sys.argv[1])
 runner = importlib.util.module_from_spec(spec)
@@ -1623,9 +1625,10 @@ print(json.dumps({
     "image": spec.template.image,
     "environment": dict(spec.environment),
     "interceptor_url": runtime._interceptor_url,
-    "policy_allows_interceptor": _policy_allows(
+    "policy_allows_interceptor": bool(_policy_rules_allowing(
         runtime.policy, listener["advertise_host"], listener["port"]
-    ),
+    )),
+    "require_policy_allows": runtime.require_policy_allows,
     "agent_command": runtime.agent_command,
     "agent_timeout_seconds": runtime.agent_timeout_seconds,
     "interception": [
@@ -1672,6 +1675,7 @@ def test_midojos_runtime_gives_the_sandbox_the_interceptor_and_no_session() -> N
     assert recorded["image"] == IMAGE_ID
     assert recorded["interceptor_url"] == INTERCEPTOR_URL
     assert recorded["policy_allows_interceptor"] is True
+    assert recorded["require_policy_allows"] is True
     assert recorded["agent_command"] == OPENSHELL_BLOCK["agent_command"]
     assert recorded["agent_timeout_seconds"] == 90.0
     environment = recorded["environment"]
