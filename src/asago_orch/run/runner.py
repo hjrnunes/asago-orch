@@ -648,6 +648,12 @@ class RunRunner:
                 f"--from {from_stage} requires --reuse to supply earlier outputs"
             )
         if not self.dry_run and self.ledger.persist:
+            try:
+                self._check_profiles_files(stages)
+            except ConfigError as exc:
+                self.ledger.notes.append(f"model profiles missing: {exc}")
+                self.ledger.finish("failed")
+                raise
             # Before the first stage, so no checkout change can reach a stage.
             try:
                 pin_run_inputs(
@@ -1414,6 +1420,58 @@ class RunRunner:
             *stage.argv,
             *(str(value) for value in self.extra_argv.get(stage.id, ())),
         ]
+
+    def _check_profiles_files(self, stages: Sequence[Stage]) -> None:
+        """Refuse the run when a stage it runs passes a missing profiles file.
+
+        A subprocess stage's command passes its last profiles-file value, in
+        argument order and as ``--flag VALUE`` or ``--flag=VALUE`` (the
+        configured one, or a ``--stage-arg`` after it), to a component,
+        which would otherwise fail on the missing file inside the stage. The
+        configured default, ``config/model-profiles.yaml`` in the producer
+        checkout, is a local file the producer does not track, so a clean
+        checkout has none. In-process stages resolve theirs from their
+        settings and are not checked here.
+        """
+
+        for stage in stages:
+            path = self._command_profiles_file(stage)
+            if path is None or path.is_file():
+                continue
+            template = path.with_name(f"{path.stem}.example{path.suffix}")
+            create = (
+                f"create it from {template}, " if template.is_file() else "create it, "
+            )
+            raise ConfigError(
+                f"stage '{stage.id}' reads model profiles from {path}, which does "
+                f"not exist; {create}or name another file in the --profiles-file "
+                f"argument of stage '{stage.id}' in {self.config.source.name}, or "
+                f"--stage-arg {stage.id}=--profiles-file --stage-arg "
+                f"{stage.id}=<file>"
+            )
+
+    def _command_profiles_file(self, stage: Stage) -> Path | None:
+        """Return the profiles file a subprocess stage's command passes, if any.
+
+        A value that cannot be resolved before the stage runs is left to the
+        stage, as its profile fingerprint leaves it.
+        """
+
+        if stage.mode == "in_process":
+            return None
+        configured_file = argv_profiles_file(self._argv_template(stage))
+        if configured_file is None:
+            return None
+        try:
+            value = stage.resolve_value(
+                configured_file, self.config, use_case=self.use_case
+            )
+        except ConfigError:
+            return None
+        resolved = Path(value)
+        if not resolved.is_absolute():
+            resolved = self._cwd(stage) / resolved
+        return resolved.resolve()
 
     def _in_process_profile_fingerprint(self, stage: Stage) -> dict[str, Any]:
         stage_runner = self.in_process.get(stage.id)

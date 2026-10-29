@@ -1891,7 +1891,9 @@ as evidence. The marked profile is the stage output
 `execution-target-profile.json`, which capture and the handoff read. The stage
 also writes `carrier-marking.json`: the `target`, `source: runtime_spec`,
 `status: applied`, and the carrier operation names under `marked`,
-`unmapped`, `ambiguous`, and `kept`. A target whose discover start lists a
+`unmapped`, `ambiguous`, and `kept`. A run refuses to reuse a discover output
+without that file or with another `status`: its profile was published
+unmarked. A target whose discover start lists a
 tool no other stage's start lists (the mini-agents' state summary, listed
 with `start_stage.discover: [--state-summary]`) names it in the endpoint's
 `discover_only_tools`; stage arguments alone say nothing about which tools a

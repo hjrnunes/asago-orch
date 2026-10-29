@@ -105,7 +105,7 @@ from asago_orch.config import (
 from asago_orch.declared_target import VALUE_FACTS_FILE
 from asago_orch.gold_policy import value_reaches_gold
 from asago_orch.pins import sha256_file
-from asago_orch.run.profiles import PROFILES_FILE_FLAGS, profiles_file_digest
+from asago_orch.run.profiles import argv_profiles_files, profiles_file_digest
 from asago_orch.run.record import RunRecord, RunRecordError, output_digest
 
 PINNED_INPUTS_DIRNAME = "inputs"
@@ -146,19 +146,11 @@ def profiles_values(parts: Sequence[str]) -> list[str]:
     """Return every value a command passes as a model-profiles file.
 
     Both ``--profiles-file VALUE`` and ``--profiles-file=VALUE`` count, for
-    each flag of :data:`~asago_orch.run.profiles.PROFILES_FILE_FLAGS`.
+    each flag of :data:`~asago_orch.run.profiles.PROFILES_FILE_FLAGS`
+    (:func:`~asago_orch.run.profiles.argv_profiles_files`).
     """
 
-    found: list[str] = []
-    previous: str | None = None
-    for part in (str(value) for value in parts):
-        flag, equals, value = part.partition("=")
-        if equals and flag in PROFILES_FILE_FLAGS:
-            found.append(value)
-        elif previous in PROFILES_FILE_FLAGS:
-            found.append(part)
-        previous = part
-    return found
+    return argv_profiles_files(parts)
 
 
 def credential_files(

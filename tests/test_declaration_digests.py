@@ -19,10 +19,15 @@ from test_discover import _config
 from test_execute import TARGET
 from test_reuse_target import ScoredPipeline, _refuse, _saved
 
-from asago_orch.config import load_config
+from asago_orch.config import ConfigError, load_config
 from asago_orch.run.discover import make_discover_runner
 from asago_orch.run.record import recorded_declarations
-from asago_orch.run.reuse_policy import check_reuse_declarations
+from asago_orch.run.reuse_policy import (
+    check_reuse_carrier_marking,
+    check_reuse_declarations,
+)
+
+APPLIED_MARKING = {"source": "runtime_spec", "status": "applied"}
 
 
 def _fingerprint_inputs(config, key: str = "demo") -> dict:
@@ -35,10 +40,18 @@ def _edit(path: Path, text: str) -> None:
 
 
 class DiscoverReusePipeline(ScoredPipeline):
-    """The scored pipeline with a stand-in discover stage before author."""
+    """The scored pipeline with a stand-in discover stage before author.
 
-    def __init__(self, tmp_path: Path) -> None:
+    The stand-in writes ``marking`` as its ``carrier-marking.json``, the
+    evidence real discover leaves of an applied marking, or nothing when it is
+    None, as discover did before it marked carriers.
+    """
+
+    def __init__(
+        self, tmp_path: Path, *, marking: dict | None = APPLIED_MARKING
+    ) -> None:
         super().__init__(tmp_path)
+        self.marking = marking
         document = yaml.safe_load(self.config.source.read_text(encoding="utf-8"))
         document["stages"].insert(
             0,
@@ -54,8 +67,15 @@ class DiscoverReusePipeline(ScoredPipeline):
 
     def registry(self, config, bundle, **options):
         registry = super().registry(config, bundle, **options)
-        registry["discover"] = FunctionStage(plan=lambda _stage, _ledger: ())
+        registry["discover"] = FunctionStage(
+            self._discover, plan=lambda _stage, _ledger: ()
+        )
         return registry
+
+    def _discover(self, stage, ledger) -> None:
+        if self.marking is not None:
+            path = ledger.stage_output_dir(stage.id) / "carrier-marking.json"
+            path.write_text(json.dumps(self.marking), encoding="utf-8")
 
 
 # --- discover's fingerprint -----------------------------------------------
@@ -205,17 +225,150 @@ def test_a_legacy_record_s_declaration_copies_are_compared_too(
 
 
 def test_only_a_copied_target_reader_is_checked() -> None:
+    for source_digests in ({"tools-list.json": "b"}, None):
+        check_reuse_declarations(
+            run_digests={"tools-list.json": "a"},
+            source_digests=source_digests,
+            source_id="src",
+            reused=["generate"],
+            readers=frozenset({"discover"}),
+        )
+
+
+def test_a_source_that_recorded_no_declarations_is_refused_for_a_reader() -> None:
+    with pytest.raises(
+        ConfigError,
+        match=(
+            "cannot reuse run 'src': it records no declaration digests, so its "
+            "discover output may predate carrier marking; run discover again"
+        ),
+    ):
+        check_reuse_declarations(
+            run_digests={"tools-list.json": "a"},
+            source_digests=None,
+            source_id="src",
+            reused=["discover"],
+            readers=frozenset({"discover"}),
+        )
+
+
+def test_a_run_without_a_use_case_does_not_check_declarations() -> None:
     check_reuse_declarations(
-        run_digests={"tools-list.json": "a"},
-        source_digests={"tools-list.json": "b"},
-        source_id="src",
-        reused=["generate"],
-        readers=frozenset({"discover"}),
-    )
-    check_reuse_declarations(
-        run_digests={"tools-list.json": "a"},
+        run_digests=None,
         source_digests=None,
         source_id="src",
         reused=["discover"],
         readers=frozenset({"discover"}),
     )
+
+
+def test_a_reuse_refuses_a_source_that_recorded_no_declarations(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipeline = _saved(DiscoverReusePipeline(tmp_path), monkeypatch)
+    document = pipeline.document("src")
+    # A record from before the key, whose target kept no declaration copies.
+    target = document["target"]
+    del target["declarations"]
+    target["files"] = {
+        name: entry
+        for name, entry in target["files"].items()
+        if Path(name).name not in {"tools-list.json", "runtime-spec.yaml"}
+    }
+    (pipeline.runs / "src" / "run.json").write_text(json.dumps(document), "utf-8")
+    assert recorded_declarations(document) is None
+
+    _refuse(
+        pipeline,
+        "cannot reuse run 'src': it records no declaration digests, so its "
+        r"discover output may predate carrier marking; run discover again: start "
+        r"the run from discover \(--from discover\) or without --reuse",
+        "--from",
+        "author",
+        "--reuse",
+        "src",
+        use_case=TARGET,
+    )
+
+
+@pytest.mark.parametrize(
+    ("marking", "reason"),
+    [
+        (None, "its discover output has no carrier-marking.json"),
+        (
+            {"status": "no_manifest_entry"},
+            "its carrier-marking.json status is 'no_manifest_entry', not 'applied'",
+        ),
+        ([], "its carrier-marking.json status is None, not 'applied'"),
+    ],
+    ids=["before-marking", "unmarked", "malformed"],
+)
+def test_a_reuse_refuses_a_discover_output_published_without_marking(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    marking: dict | list | None,
+    reason: str,
+) -> None:
+    # The source records this run's declaration digests, as a run that copied
+    # its discover output from one made before carrier marking does.
+    pipeline = _saved(DiscoverReusePipeline(tmp_path, marking=marking), monkeypatch)
+
+    _refuse(
+        pipeline,
+        f"cannot reuse run 'src': {reason}, so its target profile was published "
+        "without carrier marking; run discover again",
+        "--from",
+        "author",
+        "--reuse",
+        "src",
+        use_case=TARGET,
+    )
+
+
+def test_a_reuse_of_a_marked_discover_output_is_allowed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    pipeline = _saved(DiscoverReusePipeline(tmp_path), monkeypatch)
+
+    assert (
+        pipeline.run_for(TARGET, "resumed", "--from", "author", "--reuse", "src") == 0
+    )
+    copied = pipeline.runs / "resumed" / "stages" / "discover" / "output"
+    assert json.loads((copied / "carrier-marking.json").read_text("utf-8")) == (
+        APPLIED_MARKING
+    )
+
+
+def _check_marking(root: Path, **changes) -> None:
+    arguments = {
+        "source_root": root,
+        "source": {"stages": {"discover": {}}},
+        "source_id": "src",
+        "reused": ["discover"],
+        "readers": frozenset({"discover"}),
+        "run_use_case": TARGET,
+        **changes,
+    }
+    check_reuse_carrier_marking(**arguments)
+
+
+def test_only_a_copied_discover_output_is_checked_for_marking(tmp_path: Path) -> None:
+    # No evidence lies under tmp_path, so each call passes only by its skip.
+    _check_marking(tmp_path, reused=["generate"])
+    _check_marking(tmp_path, readers=frozenset({"generate"}))
+    _check_marking(tmp_path, source={"stages": {}})
+    _check_marking(tmp_path, source_id=None)
+    _check_marking(tmp_path, run_use_case=None)
+    with pytest.raises(ConfigError, match="has no carrier-marking.json"):
+        _check_marking(tmp_path)
+
+
+def test_an_unreadable_marking_record_is_refused(tmp_path: Path) -> None:
+    output = tmp_path / "stages" / "discover" / "output"
+    output.mkdir(parents=True)
+    (output / "carrier-marking.json").write_text("{", encoding="utf-8")
+
+    with pytest.raises(
+        ConfigError, match=r"its carrier-marking.json is unreadable \(JSONDecodeError\)"
+    ):
+        _check_marking(tmp_path)

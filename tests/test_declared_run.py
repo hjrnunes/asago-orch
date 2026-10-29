@@ -523,8 +523,9 @@ PROFILE_DIGEST = "0" * 64
 def _declared_discover(use_case):
     """Return a fake declared discover for ``use_case``'s target.
 
-    It writes the profile and the runtime contract, and the declared state as
-    runtime-context.json when the target declares state.
+    It writes the profile, its carrier-marking evidence and the runtime
+    contract, and the declared state as runtime-context.json when the target
+    declares state.
     """
 
     def write(output: Path) -> None:
@@ -532,6 +533,7 @@ def _declared_discover(use_case):
             output / "execution-target-profile.json",
             {"inventory": {"tools": []}, "semantic_digest": PROFILE_DIGEST},
         )
+        _write_json(output / "carrier-marking.json", {"status": "applied"})
         _write_json(output / "runtime-contract.json", {"seed_slots": []})
         state = use_case.target.declared.state
         if state is not None:

@@ -24,6 +24,8 @@ from asago_orch.config import (
 )
 from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO
 from asago_orch.run.adapt import SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME
+from asago_orch.run.carrier_marking import APPLIED as MARKING_APPLIED
+from asago_orch.run.carrier_marking import EVIDENCE_FILENAME as MARKING_EVIDENCE
 from asago_orch.run.record import (
     STAGE_FILENAME,
     UNRECORDED_STATE,
@@ -32,11 +34,12 @@ from asago_orch.run.record import (
 )
 
 _ADAPT = "adapt"
+_DISCOVER = "discover"
 _EXECUTE = "execute"
 # Hub stages whose output depends on the target whatever their configuration:
 # discover and execute run against it, and score's leakage scan reads the
 # target's files (the use case's ``used_files()`` include them).
-TARGET_STAGES = frozenset({"discover", _EXECUTE, "score"})
+TARGET_STAGES = frozenset({_DISCOVER, _EXECUTE, "score"})
 _MANIFEST = "target.yaml"
 
 
@@ -348,18 +351,28 @@ def check_reuse_declarations(
     read the target is reused only when each file either side recorded has the
     same digest on the other. A file only one side names differs: a source
     from before value facts was scanned without them, so it is refused when
-    this run's target has them. A source that recorded no declarations is not
-    checked. The target checkout's commit (``target.revision``) is not
+    this run's target has them. A source that recorded no declarations is
+    refused too: nothing shows which files its discover scanned, and a run
+    from before the record named them may have published its profile before
+    discover marked the carriers, every ``attacker_influence`` left
+    ``unknown``. The target checkout's commit (``target.revision``) is not
     compared: a source made at another commit, or from a dirty checkout, is
     reused when every digest matches. ``reused`` and ``readers`` are as for
-    :func:`check_reuse_use_case`.
+    :func:`check_reuse_use_case`; ``run_digests`` is None for a run without a
+    use case, which is not checked.
     """
 
-    if source_id is None or run_digests is None or source_digests is None:
+    if source_id is None or run_digests is None:
         return
     copied = [stage for stage in reused if stage in readers]
     if not copied:
         return
+    if source_digests is None:
+        raise ConfigError(
+            f"cannot reuse run '{source_id}': it records no declaration digests, "
+            f"so its {copied[0]} output may predate carrier marking; "
+            f"{_RERUN_DISCOVER}"
+        )
     for name in sorted(source_digests.keys() | run_digests.keys()):
         then, now = source_digests.get(name), run_digests.get(name)
         if then != now:
@@ -368,6 +381,61 @@ def check_reuse_declarations(
                 f"{_digest(then)} and this run's is {_digest(now)}; its {copied[0]} "
                 "output was made from the other declaration"
             )
+
+
+def check_reuse_carrier_marking(
+    *,
+    source_root: Path,
+    source: Mapping[str, Any],
+    source_id: str | None,
+    reused: Sequence[str],
+    readers: frozenset[str],
+    run_use_case: str | None,
+) -> None:
+    """Raise when the copied discover output holds an unmarked profile.
+
+    Discover marks the resources each seed slot's carrier reads as
+    ``attacker_influence: indirect`` and writes ``carrier-marking.json``
+    beside the profile it publishes. Reuse copies that profile byte for byte
+    into generate's input, so a source discover output without the evidence,
+    or whose status is not ``applied``, is refused: its profile was published
+    before discover marked carriers, or unmarked, and generate would read
+    every influence as ``unknown``. The copied output holds the evidence of
+    the run that produced it, so a reuse chain is checked at its end. Re-marking
+    the copy instead would change an output its source's digest records and
+    unpair the runtime context bound to the profile's digest. A run without a
+    use case (``run_use_case`` None) is not checked; ``reused`` and
+    ``readers`` are as for :func:`check_reuse_use_case`.
+    """
+
+    if source_id is None or run_use_case is None:
+        return
+    if _DISCOVER not in reused or _DISCOVER not in readers:
+        return
+    if _DISCOVER not in (source.get("stages") or {}):
+        return
+    path = source_root / "stages" / _DISCOVER / "output" / MARKING_EVIDENCE
+    try:
+        evidence = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        reason = f"its {_DISCOVER} output has no {MARKING_EVIDENCE}"
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        reason = f"its {MARKING_EVIDENCE} is unreadable ({type(error).__name__})"
+    else:
+        status = evidence.get("status") if isinstance(evidence, Mapping) else None
+        if status == MARKING_APPLIED:
+            return
+        reason = f"its {MARKING_EVIDENCE} status is {status!r}, not {MARKING_APPLIED!r}"
+    raise ConfigError(
+        f"cannot reuse run '{source_id}': {reason}, so its target profile was "
+        f"published without carrier marking; {_RERUN_DISCOVER}"
+    )
+
+
+_RERUN_DISCOVER = (
+    "run discover again: start the run from discover (--from discover) or "
+    "without --reuse"
+)
 
 
 def _digest(value: str | None) -> str:
