@@ -18,6 +18,11 @@ from asago_orch.qualification.target_profile import with_semantic_digest
 
 UNKNOWN = "unknown"
 INDIRECT = "indirect"
+# Discover's evidence of the marking, beside the profile it published; a
+# discover output without it, or whose status is not ``applied``, was published
+# unmarked.
+EVIDENCE_FILENAME = "carrier-marking.json"
+APPLIED = "applied"
 
 
 @dataclass(frozen=True)
