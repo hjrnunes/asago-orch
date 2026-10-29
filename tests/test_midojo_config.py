@@ -14,7 +14,7 @@ from asago_orch.config import ConfigError, ToolImage
 from asago_orch.doctor import Finding, check_tool, check_tool_image
 from asago_orch.sandbox_image import check_image_record, write_image_record
 
-REVISION = "4e5176a04412f781e67cfe218149426406b2fb0c"
+REVISION = "f32d3a7a1b5ba7f15a3a973a192bd778c35969b6"
 
 MIDOJO = f"""tools:
   garak:

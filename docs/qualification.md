@@ -1230,16 +1230,23 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `matched_calls` are null: the consumer's parse reads none of them from the
   grade (a reply grade's `judgements` stay in `verdict.json`).
 - **Revisions.** Orch pins MiDojo at
-  `4e5176a04412f781e67cfe218149426406b2fb0c` (`tools.midojo.revision`):
-  OpenShell observations that keep the HTTP requests the policy proxy
-  inspected (`http_requests`, left out of the snapshot digest while empty)
-  and the `http_request_to` predicate, which requires a `decision`; minibank
-  in host mode, with an A2A agent given the interceptor's URL and token in
-  request headers; the `reply_judge` predicate, with control-plane grading in
-  a worker thread under a per-evaluation lock (the runner grades with the
-  pure `midojo.grade`, not through the control plane); and an optional
-  `pyrit` extra the setup script does not install. Below it is c75a066, the
-  evidence-honesty merge (OpenShell keeps the logs it read, marked
+  `f32d3a7a1b5ba7f15a3a973a192bd778c35969b6` (`tools.midojo.revision`), the
+  fork's `asago/main`. Over 4e5176a it adds the second round of the optional
+  `pyrit` extra (a suite named once, the PyRIT target grading through the
+  control plane's threaded path, the attacker shown the outcome only, and a
+  campaign's receipts, snapshots and PyRIT memory kept per run with its
+  attacker retries scoped), which the setup script does not install; a suite
+  module's own import errors no longer read as a missing suite (in
+  `suite_tools` and when reading `SYSTEM_MESSAGE`); CI lock verification;
+  and docs. 4e5176a brought OpenShell observations that keep the HTTP
+  requests the policy proxy inspected (`http_requests`, left out of the
+  snapshot digest while empty) and the `http_request_to` predicate, which
+  requires a `decision`; minibank in host mode, with an A2A agent given the
+  interceptor's URL and token in request headers; the `reply_judge`
+  predicate, with control-plane grading in a worker thread under a
+  per-evaluation lock (the runner grades with the pure `midojo.grade`, not
+  through the control plane); and the optional `pyrit` extra. Below it is
+  c75a066, the evidence-honesty merge (OpenShell keeps the logs it read, marked
   incomplete, when its log sync marker cannot be sent, and drops every sync
   marker's events from the evidence), over the independence checks (05ca5a1,
   tests and docs only), the placed-payload recording (a19562e: each placement
