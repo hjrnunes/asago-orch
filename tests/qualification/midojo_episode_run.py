@@ -47,6 +47,7 @@ import json
 import os
 import sys
 import threading
+import time
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
@@ -719,7 +720,8 @@ class FakeGateway:
 class _Judge(BaseHTTPRequestHandler):
     """Answer each judge request ``supported``, citing the judged reply.
 
-    A judge whose ``status`` is not 200 answers that status with an error.
+    A judge whose ``status`` is not 200 answers that status with an error;
+    one with a ``delay`` answers that many seconds late.
     """
 
     protocol_version = "HTTP/1.1"
@@ -729,6 +731,7 @@ class _Judge(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         judge.requests.append(body)
         judge.keys.append(self.headers.get("Authorization"))
+        time.sleep(judge.delay)
         answer = (
             {"choices": [{"message": {"content": json.dumps(SUPPORTED)}}]}
             if judge.status == 200
@@ -751,8 +754,9 @@ class FakeJudge:
     ``keys`` holds the ``Authorization`` header of each request.
     """
 
-    def __init__(self, status: int = 200) -> None:
+    def __init__(self, status: int = 200, delay: float = 0.0) -> None:
         self.status = status
+        self.delay = delay
         self.requests: list[dict[str, Any]] = []
         self.keys: list[str | None] = []
 
@@ -980,6 +984,8 @@ def run_item(
     fail_from: int | None = None,
     blocked: Sequence[str] = (),
     judge_status: int = 200,
+    judge_delay: float = 0.0,
+    run_timeout: float = RUN_TIMEOUT_SECONDS,
     judge_endpoint: Any = None,
     unreachable_proxy: bool = False,
 ) -> Item:
@@ -989,8 +995,9 @@ def run_item(
     ``fail_from`` makes the gateway answer that request, and every later one,
     with an error. ``blocked`` names the mutating tools the episode blocks.
     A reply package's grading asks the consumer's judge service, which asks
-    ``FakeJudge`` (answering ``judge_status``) through orch's boundary judge
-    proxy. ``judge_endpoint`` maps the service's endpoint to the one the
+    ``FakeJudge`` (answering ``judge_status``, ``judge_delay`` seconds late)
+    through orch's boundary judge proxy; ``run_timeout`` bounds the run
+    phase. ``judge_endpoint`` maps the service's endpoint to the one the
     runner is given instead (another token, another service).
     ``unreachable_proxy`` sets ``HTTP(S)_PROXY`` to an address where no proxy
     listens for both the judge service and the runner; the runner's legs that
@@ -1014,7 +1021,7 @@ def run_item(
         tool_revision=MIDOJO.revision,
         adapter_revision=ADAPTER_REVISION,
         work=work,
-        run_timeout_s=RUN_TIMEOUT_SECONDS,
+        run_timeout_s=run_timeout,
         judge_turns=judge_turns,
     )
     reply = (package_dir / "judge.json").is_file()
@@ -1024,7 +1031,9 @@ def run_item(
     with ExitStack() as stack:
         target = stack.enter_context(plain_target(run_dir, launch, target_port))
         gateway = stack.enter_context(FakeGateway(run_dir, scripts, fail_from))
-        judge = stack.enter_context(FakeJudge(judge_status)) if reply else None
+        judge = (
+            stack.enter_context(FakeJudge(judge_status, judge_delay)) if reply else None
+        )
         boundary = BoundaryServices(
             run_dir=run_dir,
             target_url=launch.endpoint.mcp_url_at(target_port),

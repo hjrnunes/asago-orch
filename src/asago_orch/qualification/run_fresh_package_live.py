@@ -31,8 +31,10 @@ launcher starts it on loopback once the boundary relays run, pointed at the
 judge proxy with its placeholder key, gives the episode runner its URL and
 token in the environment alone, and stops it when the item ends, before the
 proxy's exchanges are written (``judge_service.JudgeService``). The item's
-judge cap and run-phase timeout allow MiDojo's two asks of the service per
-grading (``judge_service.judge_request_bound`` and ``judge_wait_seconds``).
+judge cap and run-phase timeout allow two asks of the service per grading
+(``judge_service.judge_request_bound`` and ``judge_wait_seconds``). That is
+an allowance: MiDojo may ask a third time, and ``judge_service`` says what
+becomes of such an item.
 
 Preflight-only mode and live execution share a pure pre-service validator for
 the package, optional digest pins, route, declarations, and local runtime
@@ -248,8 +250,9 @@ def _judges_through_service(tool: str, route: Any) -> bool:
 def _judge_wait(tool: str, route: Any) -> float:
     """Return how long the item's run may wait for the judge service; 0 without one.
 
-    MiDojo may ask the service twice per grading, each ask waiting up to the
-    episode's ``timeout_seconds`` (``judge_service.judge_wait_seconds``).
+    The run is allowed two asks of the service per grading, each waiting up
+    to the episode's ``timeout_seconds`` (``judge_service.judge_wait_seconds``,
+    which says what happens to a run that asks more).
     """
 
     if not _judges_through_service(tool, route):
@@ -261,8 +264,9 @@ def _judge_asks(tool: str) -> int:
     """Return how many times the tool may ask the judge about one judged turn.
 
     MiDojo's ``reply_judge`` asks the judge service again without a run's
-    blocked or unfinished calls, so a MiDojo item may make twice the judge
-    requests of a Garak one.
+    blocked or unfinished calls, so a MiDojo item is allowed twice the judge
+    requests of a Garak one (``judge_service.JUDGE_ASKS``; MiDojo may ask a
+    third time, past the allowance).
     """
 
     return JUDGE_ASKS if tool == MIDOJO_TOOL_ID else 1
