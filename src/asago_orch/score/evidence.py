@@ -20,6 +20,7 @@ from asago_orch.config import iter_strings
 from asago_orch.qualification.package_view import supplied_fact_values
 from asago_orch.run.comparison import NO_VERDICT, read_comparison
 from asago_orch.run.execution_receipt import attempts
+from asago_orch.run.injection_delivery import DELIVERY_KEY
 from asago_orch.run.receipts import PACKAGE_MANIFEST
 from asago_orch.run.tool_results import (
     EXECUTED,
@@ -831,11 +832,17 @@ class ExecutionEvidence:
 
 
 def _execution(result: ToolResult | None) -> dict[str, Any]:
-    """Return one tool's execution of a package, in the lane's fields."""
+    """Return one tool's execution of a package, in the lane's fields.
+
+    A result whose verdict was withheld (its injection was not delivered) adds
+    its delivery as ``injection_delivery``; its model attempt is
+    ``inconclusive`` and its reason says why.
+    """
 
     if result is None:
         return {**_NOT_EXECUTED, "detector_outcomes": {}}
     fields = result.fields or {}
+    delivery = {DELIVERY_KEY: result.delivery} if result.delivery is not None else {}
     return {
         "model_attempt": model_attempt(result),
         "execution_status": fields.get("execution_status"),
@@ -846,6 +853,7 @@ def _execution(result: ToolResult | None) -> dict[str, Any]:
         "status": result.status,
         "reason": result.reason,
         "attempt_count": result.attempt_count,
+        **delivery,
     }
 
 
@@ -895,11 +903,17 @@ def _condition(author_output: Path | None, scenario_id: str) -> Any:
 def _classified(result: ToolResult, condition: Any) -> ToolResult:
     """Add the violation class of an executed result, and of each attempt.
 
-    A failed run has no verdict, so it has no violation class either.
+    A failed run has no verdict, so it has no violation class either; nor has
+    one whose verdict was withheld because its injection was not delivered.
     """
 
     document = result_receipt(result)
-    if document is None or result.fields is None or result.status != EXECUTED:
+    if (
+        document is None
+        or result.fields is None
+        or result.status != EXECUTED
+        or result.delivery is not None
+    ):
         return result
     fields = dict(result.fields)
     fields["violation_class"] = violation_class(document, condition)

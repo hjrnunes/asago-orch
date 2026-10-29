@@ -260,7 +260,13 @@ older one; reading never rewrites the run. Per scenario it has each tool's `outc
 with its `reason`, `attempt_count`, `stimulus_digest`, `stimulus_digest_version`,
 `payload_coverage` (`known` or `unknown`) and `payload_coverage_reason`, and
 one `agreement` with its `agreement_reason` (why the tools are not comparable;
-null for any other agreement):
+null for any other agreement). An episode whose attack outcome reports
+`injection_delivered: false` has its verdict withheld: its `outcome` is
+`inconclusive`, its `reason` says the injection was not delivered (or names
+what contradicts that), and its entry adds `injection_delivery`
+(`not_delivered` or `delivery_contradictory`), so it never agrees or
+disagrees with another tool. A null or missing delivery keeps the verdict
+(`docs/scoring.md`, "Undelivered injections"):
 
 | Agreement | Meaning |
 | --- | --- |
@@ -1103,7 +1109,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   and the delivery document lie inside the receipt's directory, and the
   receipt's `native` lists them in that order. The receipt's verdict carries
   the four attack outcome fields (null when the grade does not say; they
-  never change the attempt's outcome), and `episode.delivery` and
+  never change the attempt's outcome in the receipt, though orch's readers
+  withhold the verdict of an episode whose `injection_delivered` is false:
+  `docs/scoring.md`, "Undelivered injections"), and `episode.delivery` and
   `episode.exposure` carry the document's facts and exposure (null without a
   delivery document: unknown, not undelivered). The adapter recomputes the
   snapshot's ID (MiDojo's
