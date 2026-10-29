@@ -531,6 +531,13 @@ a `--stage-arg` value when the run is planned: each names live files no run
 can pin. A run that cannot pin its inputs when it starts, for any reason (an
 unreadable file, a profiles file that cannot be digested, any other error),
 ends `failed`, with an `inputs not pinned: ...` note and no stage attempted.
+Before pinning, a run checks the profiles file each subprocess stage it runs
+passes (its last `--profiles-file`, `--stage-arg` values included): one that
+does not exist ends the run `failed` with a `model profiles missing: ...` note
+and no stage attempted, naming the stage, the path, and the argument to
+change. The default is the producer's untracked `config/model-profiles.yaml`,
+which a clean producer checkout lacks. In-process stages read theirs from
+their settings and are not checked.
 
 `run.json` lists each pinned reference under `pinned_inputs`, keyed by the
 reference as the command writes it (`{target:runtime_contract}`,

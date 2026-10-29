@@ -1038,3 +1038,128 @@ def test_a_nested_api_key_profile_changed_while_a_stage_runs_fails_it(
     failure = run.stage("author").failure
     assert failure["kind"] == INPUT_CHANGED
     assert [item["reference"] for item in failure["changed_inputs"]] == [PROFILES]
+
+
+# --- a missing profiles file ----------------------------------------------
+
+
+def _profiles(tmp_path: Path) -> Path:
+    return (tmp_path / "producer" / "config" / "model-profiles.yaml").resolve()
+
+
+def _missing_profiles(tmp_path: Path, *, template: bool) -> Path:
+    """Remove the producer's profiles file, as a clean checkout lacks it.
+
+    With ``template``, leave the tracked example the producer ships beside it.
+    """
+
+    profiles = _profiles(tmp_path)
+    if template:
+        profiles.with_name("model-profiles.example.yaml").write_text(
+            profiles.read_text(encoding="utf-8"), encoding="utf-8"
+        )
+    profiles.unlink()
+    return profiles
+
+
+@pytest.mark.parametrize("template", [True, False], ids=["template", "no-template"])
+def test_a_missing_profiles_file_refuses_the_run_before_any_stage(
+    tmp_path: Path, template: bool
+) -> None:
+    config, use_case, _ = _load(tmp_path)
+    profiles = _missing_profiles(tmp_path, template=template)
+    run = _new_run(config, use_case, tmp_path, "no-profiles")
+    create = (
+        f"create it from {profiles.with_name('model-profiles.example.yaml')}, "
+        if template
+        else "create it, "
+    )
+    message = (
+        f"stage 'generate' reads model profiles from {profiles}, which does not "
+        f"exist; {create}or name another file in the --profiles-file argument of "
+        "stage 'generate' in projects.yaml, or --stage-arg "
+        "generate=--profiles-file --stage-arg generate=<file>"
+    )
+
+    with pytest.raises(ConfigError) as raised:
+        RunRunner(config, run, use_case=use_case).execute()
+
+    assert str(raised.value) == message
+    document = read_run(run.path)
+    assert document["outcome"] == "failed"
+    assert document["notes"][-1] == f"model profiles missing: {message}"
+    assert set(document["stages"].values()) == {"not_attempted"}
+    assert not (run.stage_output_dir("generate") / "argv.json").exists()
+
+
+def test_a_stage_arg_profiles_file_stands_in_for_the_missing_default(
+    tmp_path: Path,
+) -> None:
+    config, use_case, _ = _load(tmp_path)
+    profiles = _missing_profiles(tmp_path, template=True)
+    other = tmp_path / "profiles.yaml"
+    other.write_text(
+        profiles.with_name("model-profiles.example.yaml").read_text("utf-8"), "utf-8"
+    )
+    extra = parse_stage_args(
+        [
+            f"{stage}={value}"
+            for stage in ("generate", "author")
+            for value in ("--profiles-file", str(other))
+        ],
+        config,
+    )
+    run = _new_run(config, use_case, tmp_path, "other-profiles")
+
+    result = RunRunner(config, run, use_case=use_case, extra_argv=extra).execute()
+
+    assert result.succeeded == ("generate", "author")
+    generated = json.loads(
+        (run.stage_output_dir("generate") / "argv.json").read_text(encoding="utf-8")
+    )
+    # The last --profiles-file is the one the component reads.
+    assert generated["argv"][-1] == str(other)
+
+
+def test_only_the_stages_a_run_runs_need_their_profiles_file(tmp_path: Path) -> None:
+    config, use_case, _ = _load(tmp_path)
+    _missing_profiles(tmp_path, template=False)
+    other = tmp_path / "profiles.yaml"
+    other.write_text("gemma4-oc: {model: m}\n", encoding="utf-8")
+    extra = {"generate": ["--profiles-file", str(other)]}
+    run = _new_run(config, use_case, tmp_path, "generate-only")
+
+    result = RunRunner(config, run, use_case=use_case, extra_argv=extra).execute(
+        to_stage="generate"
+    )
+
+    assert result.succeeded == ("generate",)
+
+
+def test_an_in_process_stage_s_profiles_setting_is_left_to_the_stage(
+    tmp_path: Path,
+) -> None:
+    config, use_case, _ = _load(tmp_path, with_evaluate=True)
+    missing = (tmp_path / "missing" / "profiles.yaml").resolve()
+
+    class Evaluate(FunctionStage):
+        def fingerprint_profiles(self, stage):
+            return {"judge": ("gemma4-oc", missing)}
+
+    run = _new_run(config, use_case, tmp_path, "in-process")
+
+    result = RunRunner(
+        config, run, use_case=use_case, in_process={"evaluate": Evaluate()}
+    ).execute()
+
+    assert result.succeeded == ("generate", "author", "evaluate")
+
+
+def test_a_dry_run_does_not_need_the_profiles_file(tmp_path: Path) -> None:
+    config, use_case, _ = _load(tmp_path)
+    _missing_profiles(tmp_path, template=False)
+    run = _new_run(config, use_case, tmp_path, "dry")
+
+    result = RunRunner(config, run, use_case=use_case, dry_run=True).execute()
+
+    assert result.failed == ()
