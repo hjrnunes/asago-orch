@@ -16,6 +16,7 @@ from typing import Any
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS
+from profiles_fixture import assert_refused_before_any_stage, missing_profiles_message
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
 from use_case_fixtures import RUNTIME_CONTRACT_FILE, write_use_case_with_target
@@ -1236,17 +1237,39 @@ def test_only_the_stages_a_run_runs_need_their_profiles_file(tmp_path: Path) -> 
     assert result.succeeded == ("generate",)
 
 
-def test_an_in_process_stage_s_profiles_setting_is_left_to_the_stage(
+def test_an_in_process_stage_s_missing_profiles_file_refuses_the_run(
     tmp_path: Path,
 ) -> None:
     config, use_case, _ = _load(tmp_path, with_evaluate=True)
-    missing = (tmp_path / "missing" / "profiles.yaml").resolve()
+    missing = tmp_path / "missing" / "profiles.yaml"
 
     class Evaluate(FunctionStage):
         def fingerprint_profiles(self, stage):
             return {"judge": ("gemma4-oc", missing)}
 
     run = _new_run(config, use_case, tmp_path, "in-process")
+
+    with pytest.raises(ConfigError) as raised:
+        RunRunner(
+            config, run, use_case=use_case, in_process={"evaluate": Evaluate()}
+        ).execute()
+
+    message = missing_profiles_message("evaluate", missing)
+    assert str(raised.value) == message
+    assert_refused_before_any_stage(run, message)
+    assert not (run.stage_output_dir("generate") / "argv.json").exists()
+
+
+def test_an_in_process_profiles_file_that_does_not_resolve_is_left_to_the_stage(
+    tmp_path: Path,
+) -> None:
+    config, use_case, _ = _load(tmp_path, with_evaluate=True)
+
+    class Evaluate(FunctionStage):
+        def fingerprint_profiles(self, stage):
+            raise ConfigError("evaluate judge must be a mapping")
+
+    run = _new_run(config, use_case, tmp_path, "unresolved")
 
     result = RunRunner(
         config, run, use_case=use_case, in_process={"evaluate": Evaluate()}

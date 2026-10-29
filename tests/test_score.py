@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS
+from profiles_fixture import assert_refused_before_any_stage, missing_profiles_message
 from reporting_support import V2, coverage_document
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
@@ -3549,6 +3550,37 @@ def _run_score(
     assert "score" in result.succeeded
     output = ledger.stage_output_dir("score")
     return ledger, json.loads((output / SCORE_FILENAME).read_text(encoding="utf-8"))
+
+
+def test_a_missing_score_judge_profiles_file_refuses_the_run_before_any_stage(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path, score_settings=_judge_settings())
+    _write_gold(config.gold_dir, cases=_reply_cases())
+    profiles = config.repository("producer").path / "config" / "profiles.yaml"
+    calls: list[tuple[str, ...]] = []
+    ledger, runner = _score_pipeline(tmp_path, config, "run-missing", calls)
+
+    with pytest.raises(ConfigError) as raised:
+        runner.execute()
+
+    message = missing_profiles_message("score", profiles)
+    assert str(raised.value) == message
+    assert_refused_before_any_stage(ledger, message)
+    assert calls == []
+
+
+def test_a_run_that_stops_before_score_does_not_need_its_judge_profiles(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path, score_settings=_judge_settings())
+    _write_gold(config.gold_dir, cases=_reply_cases())
+    _, runner = _score_pipeline(tmp_path, config, "run-before", [])
+
+    result = runner.execute(to_stage="evaluate")
+
+    assert "evaluate" in result.succeeded
+    assert "score" not in result.succeeded
 
 
 def test_score_stage_judges_reply_probes_and_reuses_saved_replies(

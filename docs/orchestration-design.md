@@ -531,14 +531,17 @@ a `--stage-arg` value when the run is planned: each names live files no run
 can pin. A run that cannot pin its inputs when it starts, for any reason (an
 unreadable file, a profiles file that cannot be digested, any other error),
 ends `failed`, with an `inputs not pinned: ...` note and no stage attempted.
-Before pinning, a run checks the profiles file each subprocess stage it runs
-passes (its last `--profiles-file` or `--profiles` value, as `--flag value`
-or `--flag=value`, `--stage-arg` values included): one that
-does not exist ends the run `failed` with a `model profiles missing: ...` note
-and no stage attempted, naming the stage, the path, and the argument to
-change. The default is the producer's untracked `config/model-profiles.yaml`,
-which a clean producer checkout lacks. In-process stages read theirs from
-their settings and are not checked.
+Before pinning, a run checks the profiles file each stage it runs reads: the
+one a subprocess stage passes (its last `--profiles-file` or `--profiles`
+value, as `--flag value` or `--flag=value`, `--stage-arg` values included),
+and each one an in-process stage's runner resolves from its settings, as its
+profile fingerprint does (discover's and execute's `profiles_file`, evaluate's
+and score's `judge.profiles_file` when a judge is configured). One that does
+not exist ends the run `failed` with a `model profiles missing: ...` note and
+no stage attempted, naming the stage, the path, and where to change it. A
+value the stage cannot resolve is left to the stage, which reports it when it
+runs. The default is the producer's untracked `config/model-profiles.yaml`,
+which a clean producer checkout lacks.
 
 `run.json` lists each pinned reference under `pinned_inputs`, keyed by the
 reference as the command writes it (`{target:runtime_contract}`,

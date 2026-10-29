@@ -14,6 +14,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from profiles_fixture import with_profiles, write_profiles
 from stage_doubles import FunctionStage
 from test_discover import _config
 from test_execute import TARGET
@@ -107,8 +108,10 @@ def test_a_changed_declaration_file_changes_discover_s_fingerprint(
     assert after != before
 
 
-def test_the_shipped_targets_fingerprint_the_target_checkout_s_files() -> None:
-    config = load_config()
+def test_the_shipped_targets_fingerprint_the_target_checkout_s_files(
+    tmp_path: Path,
+) -> None:
+    config = with_profiles(load_config(), write_profiles(tmp_path / "producer"))
     target = config.target("klarna")
     use_case = config.use_case("klarna")
 

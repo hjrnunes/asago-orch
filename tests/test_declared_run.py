@@ -20,6 +20,7 @@ import pytest
 import yaml
 from declared_support import DECLARED, FIXTURE, install_declared, producer_build
 from evaluate_support import read_json, write_generate
+from profiles_fixture import PROFILES_FILE, with_profiles, write_profiles
 from reporting_support import write_component_tree
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
@@ -115,6 +116,7 @@ def _shipped(tmp_path: Path, *, state: bool = True):
             if source.is_dir() and not (data / kind / source.name).exists():
                 _copy(source, data / kind / source.name)
     config = load_config(ROOT / "config" / "projects.yaml", os.environ)
+    config = with_profiles(config, write_profiles(tmp_path / "producer"))
     return dataclasses.replace(
         config, target_root=data / "targets", use_case_root=data / "use-cases"
     )
@@ -175,7 +177,7 @@ def test_the_shipped_plan_for_a_declared_use_case(tmp_path: Path) -> None:
         "--profile",
         "gemma4-oc",
         "--profiles-file",
-        str((producer.path / "config" / "model-profiles.yaml").resolve()),
+        str((tmp_path / "producer" / PROFILES_FILE).resolve()),
         "--mode",
         "schema_only",
         "--interpretation-batch-size",
@@ -227,7 +229,13 @@ def test_generate_and_author_fingerprint_the_declared_state_file(
     use_case = config.use_case(DECLARED)
     state = config.target_root.resolve() / DECLARED / "state.yaml"
     ledger = create_run_record(config, tmp_path / "runs", "inputs", persist=False)
-    runner = RunRunner(config, ledger, use_case=use_case)
+    # The shipped commands name the producer's own profiles file; the last
+    # --profiles-file wins, so the stages fingerprint the fixture's instead.
+    profiles = str(tmp_path / "producer" / PROFILES_FILE)
+    extra = {
+        stage_id: ["--profiles-file", profiles] for stage_id in ("generate", "author")
+    }
+    runner = RunRunner(config, ledger, use_case=use_case, extra_argv=extra)
 
     def bundle(stage_id: str) -> dict[str, str]:
         stage = config.stage(stage_id)
@@ -259,7 +267,7 @@ def test_generate_and_author_fingerprint_the_declared_state_file(
         encoding="utf-8",
     )
     changed = config.use_case(DECLARED)
-    runner = RunRunner(config, ledger, use_case=changed)
+    runner = RunRunner(config, ledger, use_case=changed, extra_argv=extra)
     for stage_id, value in before.items():
         assert fingerprint(stage_id) != value
 

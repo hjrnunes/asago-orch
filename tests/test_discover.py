@@ -11,6 +11,12 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS
 from jsonschema import Draft202012Validator
+from profiles_fixture import (
+    PROFILES_FILE,
+    assert_refused_before_any_stage,
+    missing_profiles_message,
+    write_profiles,
+)
 from repository_presence import skip_unless_present
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
@@ -46,6 +52,7 @@ def _config(
     target_repo = tmp_path / "target"
     for path in (repo, producer, consumer, target_repo):
         path.mkdir(exist_ok=True)
+    write_profiles(producer)
     write_use_case_with_target(
         tmp_path / "data",
         key,
@@ -490,6 +497,79 @@ def test_reuse_of_discover_output_skips_lifecycle(tmp_path: Path) -> None:
         "stop",
     ]
     assert len(resumed.stage("discover").subprocesses) == 5
+
+
+def test_a_missing_discover_profiles_file_refuses_the_run_before_any_stage(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    profiles = tmp_path / "producer" / PROFILES_FILE
+    profiles.unlink()
+    ledger = _run(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    runner = make_discover_runner(
+        config, config.use_case("demo"), command_runner=_fake_commands(calls)
+    )
+
+    with pytest.raises(ConfigError) as raised:
+        RunRunner(
+            config,
+            ledger,
+            use_case=config.use_case("demo"),
+            in_process={"discover": runner, "generate": FunctionStage()},
+        ).execute()
+
+    message = missing_profiles_message("discover", profiles)
+    assert str(raised.value) == message
+    assert_refused_before_any_stage(ledger, message)
+    assert calls == []
+
+
+def test_the_run_checks_the_profiles_file_a_discover_override_names(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    (tmp_path / "producer" / PROFILES_FILE).unlink()
+    other = write_profiles(tmp_path / "elsewhere")
+    calls: list[tuple[str, ...]] = []
+    runner = make_discover_runner(
+        config,
+        config.use_case("demo"),
+        extra_argv=("--profiles-file", str(other)),
+        command_runner=_fake_commands(calls),
+    )
+
+    result = RunRunner(
+        config,
+        _run(config, tmp_path),
+        use_case=config.use_case("demo"),
+        in_process={"discover": runner},
+    ).execute(to_stage="discover")
+
+    assert result.succeeded == ("discover",)
+    scan = next(argv for argv in calls if "--profiles-file" in argv)
+    assert _argument(scan, "--profiles-file") == other.resolve()
+
+
+def test_a_reused_discover_does_not_need_its_profiles_file(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    target = config.use_case("demo")
+    source = _run(config, tmp_path, run_id="source")
+    runner = make_discover_runner(config, target, command_runner=_fake_commands([]))
+    RunRunner(config, source, use_case=target, in_process={"discover": runner}).execute(
+        to_stage="discover"
+    )
+    (tmp_path / "producer" / PROFILES_FILE).unlink()
+
+    result = RunRunner(
+        config,
+        _run(config, tmp_path, run_id="resumed"),
+        use_case=target,
+        in_process={"discover": runner, "generate": FunctionStage()},
+    ).execute(from_stage="generate", to_stage="generate", reuse=source.path)
+
+    assert result.reused == ("discover",)
+    assert result.succeeded == ("generate",)
 
 
 def test_discover_fingerprint_profiles_follow_overrides(tmp_path: Path) -> None:
