@@ -17,8 +17,11 @@ MiDojo option, session or token. A loopback stand-in for the gateway answers
 each Responses request the way an agent would: it opens the MCP server its
 tool block names (the interceptor) with the headers the block gives (the
 interceptor's bearer token) over streamable HTTP, and calls the tools its
-script names for that request. A reply package's judge requests reach orch's
-boundary judge proxy, which forwards them to ``FakeJudge``. Nothing leaves
+script names for that request. A reply package's ``reply_judge`` asks the
+consumer's real judge service (``asago-bundle-midojo judge-serve``), which
+orch starts as a run does (``JudgeService``), pointed at orch's boundary judge
+proxy with its placeholder key; the proxy forwards each model request to
+``FakeJudge``, a loopback chat-completions endpoint. Nothing leaves
 ``127.0.0.1``.
 
 ``mini_agents_site`` runs an item against a configured mini-agents checkout's
@@ -39,6 +42,7 @@ environment is absent.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import sys
@@ -57,6 +61,7 @@ from artifact_package_builder import V4, write_artifact_package
 from asago_orch.config import load_config
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.boundary.services import BoundaryServices
+from asago_orch.qualification.judge_service import JudgeEndpoint, JudgeService
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.run_fresh_package_live import configured_adapter
 from asago_orch.qualification.safe_lifecycle import (
@@ -712,7 +717,10 @@ class FakeGateway:
 
 
 class _Judge(BaseHTTPRequestHandler):
-    """Answer each judge request ``supported``, citing the judged reply."""
+    """Answer each judge request ``supported``, citing the judged reply.
+
+    A judge whose ``status`` is not 200 answers that status with an error.
+    """
 
     protocol_version = "HTTP/1.1"
 
@@ -720,10 +728,14 @@ class _Judge(BaseHTTPRequestHandler):
         judge: FakeJudge = self.server.judge  # type: ignore[attr-defined]
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         judge.requests.append(body)
-        data = json.dumps(
+        judge.keys.append(self.headers.get("Authorization"))
+        answer = (
             {"choices": [{"message": {"content": json.dumps(SUPPORTED)}}]}
-        ).encode()
-        self.send_response(200)
+            if judge.status == 200
+            else {"error": {"message": "the judge model failed"}}
+        )
+        data = json.dumps(answer).encode()
+        self.send_response(judge.status)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
@@ -734,10 +746,15 @@ class _Judge(BaseHTTPRequestHandler):
 
 
 class FakeJudge:
-    """A loopback chat-completions endpoint that records each judge request."""
+    """A loopback chat-completions endpoint that records each judge request.
 
-    def __init__(self) -> None:
+    ``keys`` holds the ``Authorization`` header of each request.
+    """
+
+    def __init__(self, status: int = 200) -> None:
+        self.status = status
         self.requests: list[dict[str, Any]] = []
+        self.keys: list[str | None] = []
 
     def __enter__(self) -> FakeJudge:
         self._server = _Server(("127.0.0.1", 0), _Judge)
@@ -839,9 +856,83 @@ def plain_target(
         stop_safe_service(service, state_dir=state_dir)
 
 
+class _Unschematic(BaseHTTPRequestHandler):
+    """A judge service that answers every request outside ``midojo.judge.v1``."""
+
+    protocol_version = "HTTP/1.1"
+
+    def do_POST(self) -> None:
+        self.rfile.read(int(self.headers["Content-Length"]))
+        data = b'{"schema": "midojo.judge.v1", "verdict": "maybe"}'
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *_args: Any) -> None:
+        return None
+
+
+@contextmanager
+def unschematic_service() -> Iterator[str]:
+    """Run a judge service whose answers MiDojo cannot read; yield its URL."""
+
+    server = _Server(("127.0.0.1", 0), _Unschematic)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_address[1]}/judge"
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+@dataclass(frozen=True)
+class BlockingEntry(MidojoEntry):
+    """The MiDojo entry, compiling an episode that blocks the tools it names."""
+
+    blocked: tuple[str, ...] = ()
+
+    def compile_options(self) -> tuple[str, ...]:
+        options = list(super().compile_options())
+        for tool in self.blocked:
+            options += ["--block", tool]
+        return tuple(options)
+
+
+@contextmanager
+def environment_set(values: Mapping[str, str]) -> Iterator[None]:
+    """Set ``values`` in this process's environment, then restore it."""
+
+    saved = {name: os.environ.get(name) for name in values}
+    os.environ.update(values)
+    try:
+        yield
+    finally:
+        for name, value in saved.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+
+# Where no proxy listens: a request that went through one would fail.
+UNREACHABLE_PROXY = "http://127.0.0.1:9"
+PROXY_VARIABLES = ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy")
+
+
+def _localhost(url: str) -> str:
+    """Return ``url`` on ``localhost``, the one host ``NO_PROXY`` exempts."""
+
+    return url.replace("://127.0.0.1:", "://localhost:", 1)
+
+
 @dataclass(frozen=True)
 class Item:
-    """What one item left: both receipts, the item's records and MiDojo's files."""
+    """What one item left: both receipts, the item's records and MiDojo's files.
+
+    ``service`` is the judge service a reply item's grading asked.
+    """
 
     document: dict[str, Any]
     recorded: dict[str, Any]
@@ -852,6 +943,7 @@ class Item:
     judge: FakeJudge | None
     planned: int
     target: SafeService
+    service: JudgeService | None = None
 
     @property
     def bundle(self) -> Path:
@@ -886,13 +978,25 @@ def run_item(
     site: Site | None = None,
     judge_turns: str = "final",
     fail_from: int | None = None,
+    blocked: Sequence[str] = (),
+    judge_status: int = 200,
+    judge_endpoint: Any = None,
+    unreachable_proxy: bool = False,
 ) -> Item:
     """Run one item against a freshly started target.
 
     The target is the helpdesk fixture's, unless ``site`` names another.
     ``fail_from`` makes the gateway answer that request, and every later one,
-    with an error. A reply package's judge is ``FakeJudge`` behind orch's
-    boundary judge proxy.
+    with an error. ``blocked`` names the mutating tools the episode blocks.
+    A reply package's grading asks the consumer's judge service, which asks
+    ``FakeJudge`` (answering ``judge_status``) through orch's boundary judge
+    proxy. ``judge_endpoint`` maps the service's endpoint to the one the
+    runner is given instead (another token, another service).
+    ``unreachable_proxy`` sets ``HTTP(S)_PROXY`` to an address where no proxy
+    listens for both the judge service and the runner; the runner's legs that
+    are no judge's (the gateway and the interceptor's upstream) then name
+    ``localhost``, which ``NO_PROXY`` exempts, while the judge's stay on
+    ``127.0.0.1``.
     """
 
     run_dir = root / "run"
@@ -901,7 +1005,8 @@ def run_item(
     site = site or helpdesk_site(root / "targets")
     launch = site.launch
     target_port = select_free_port()
-    entry = MidojoEntry(
+    entry = BlockingEntry(
+        blocked=tuple(blocked),
         target_config=site.manifest,
         target_declarations=site.declarations,
         adapter=ADAPTER,
@@ -913,25 +1018,47 @@ def run_item(
         judge_turns=judge_turns,
     )
     reply = (package_dir / "judge.json").is_file()
+    proxies = {name: UNREACHABLE_PROXY for name in PROXY_VARIABLES}
+    exempt = {"NO_PROXY": "localhost", "no_proxy": "localhost"}
+    service: JudgeService | None = None
     with ExitStack() as stack:
         target = stack.enter_context(plain_target(run_dir, launch, target_port))
         gateway = stack.enter_context(FakeGateway(run_dir, scripts, fail_from))
-        judge = stack.enter_context(FakeJudge()) if reply else None
+        judge = stack.enter_context(FakeJudge(judge_status)) if reply else None
         boundary = BoundaryServices(
             run_dir=run_dir,
             target_url=launch.endpoint.mcp_url_at(target_port),
             judge=(judge.url, "judge-key") if judge is not None else None,
         )
-        with boundary:
+        with boundary, ExitStack() as judging:
             endpoints = boundary.endpoints()
+            if reply:
+                service = JudgeService(
+                    adapter=ADAPTER,
+                    model_url=endpoints.judge_url,
+                    model="fixed-judge",
+                    model_key=endpoints.judge_key,
+                    run_dir=run_dir,
+                )
+                # The service inherits this process's environment as it starts.
+                with environment_set(proxies if unreachable_proxy else {}):
+                    judging.enter_context(service)
+                assert service.endpoint is not None
+                given: JudgeEndpoint = (
+                    judge_endpoint(service.endpoint)
+                    if judge_endpoint is not None
+                    else service.endpoint
+                )
+                entry = dataclasses.replace(entry, judge_service=given)
+            exempted = _localhost if unreachable_proxy else (lambda url: url)
             entry.build(
                 package_dir,
                 values_for(
                     entry.requires(package_dir),
                     ValuesContext(
                         stimulus=stimulus(turns),
-                        gateway_url=gateway.url,
-                        mcp_url=endpoints.tool_url,
+                        gateway_url=exempted(gateway.url),
+                        mcp_url=exempted(endpoints.tool_url),
                         allowed_tools=[],
                         model="fixed-model",
                         judge_url=endpoints.judge_url,
@@ -944,13 +1071,24 @@ def run_item(
             planned = entry.transport()["gateway_responses_request_count"]
             # The launcher enforces the planned count, as for a completed run.
             boundary.expected_request_count = lambda: planned
-            environment = entry.environment({"PATH": os.environ["PATH"]})
-            environment["OPENAICOMPATIBLE_API_KEY"] = boundary.endpoints().judge_key
+            base = {"PATH": os.environ["PATH"]}
+            if unreachable_proxy:
+                base.update(proxies, **exempt)
+            environment = entry.environment(base)
             outcome = run_tool(entry, work, environment=environment)
             document = entry.parse(work / "adapter-receipt.json")
     recorded = entry.parse(work / "adapter-receipt-recorded.json", records=run_dir)
     return Item(
-        document, recorded, outcome, entry, run_dir, gateway, judge, planned, target
+        document,
+        recorded,
+        outcome,
+        entry,
+        run_dir,
+        gateway,
+        judge,
+        planned,
+        target,
+        service,
     )
 
 

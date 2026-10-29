@@ -26,6 +26,14 @@ failed check names the item's failure), and the gateway's request count comes
 from the sandbox's gateway, not the host's: the entry's own count when it has
 one (``sandbox_request_count``), else the receipt.
 
+A reply MiDojo item's grading asks the consumer's judge service: the
+launcher starts it on loopback once the boundary relays run, pointed at the
+judge proxy with its placeholder key, gives the episode runner its URL and
+token in the environment alone, and stops it when the item ends, before the
+proxy's exchanges are written (``judge_service.JudgeService``). The item's
+judge cap and run-phase timeout allow MiDojo's two asks of the service per
+grading (``judge_service.judge_request_bound`` and ``judge_wait_seconds``).
+
 Preflight-only mode and live execution share a pure pre-service validator for
 the package, optional digest pins, route, declarations, and local runtime
 paths. Unsupported or state-creating declarations fail closed at preflight
@@ -46,6 +54,7 @@ import re
 import signal
 import sys
 from collections.abc import Callable, Collection
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -96,6 +105,12 @@ from .frozen_live_dispatch import (
     url_on_port,
 )
 from .frozen_runtime import _base_receipt
+from .judge_service import (
+    JUDGE_ASKS,
+    JudgeEndpoint,
+    JudgeService,
+    judge_wait_seconds,
+)
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
 from .midojo_openshell import (
@@ -205,16 +220,52 @@ def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | N
     )
 
 
-def _run_timeout(openshell: OpenshellItem | None, route: Any) -> float:
+def _run_timeout(
+    openshell: OpenshellItem | None, route: Any, judge_wait: float = 0.0
+) -> float:
     """Return the tool's run-phase timeout: the fixed one, or an openshell item's.
 
     An openshell item's agent runs once per planned turn in its sandbox, each
     run bounded by the agent timeout (``midojo_openshell.run_timeout``).
+    ``judge_wait`` is how long grading may wait for the judge service
+    (:func:`_judge_wait`); either timeout gets it on top.
     """
 
     if openshell is None:
-        return GENERATION_PROCESS_TIMEOUT_SECONDS
-    return run_timeout(openshell.agent_timeout_s, route.max_generations)
+        return GENERATION_PROCESS_TIMEOUT_SECONDS + judge_wait
+    return run_timeout(openshell.agent_timeout_s, route.max_generations, judge_wait)
+
+
+def _judges_through_service(tool: str, route: Any) -> bool:
+    """Return whether the item's grading asks the consumer's judge service.
+
+    A reply MiDojo item does: its ``reply_judge`` check asks the service.
+    """
+
+    return tool == MIDOJO_TOOL_ID and route.observation_level == "reply"
+
+
+def _judge_wait(tool: str, route: Any) -> float:
+    """Return how long the item's run may wait for the judge service; 0 without one.
+
+    MiDojo may ask the service twice per grading, each ask waiting up to the
+    episode's ``timeout_seconds`` (``judge_service.judge_wait_seconds``).
+    """
+
+    if not _judges_through_service(tool, route):
+        return 0.0
+    return judge_wait_seconds(route.judge_turns, route.max_generations)
+
+
+def _judge_asks(tool: str) -> int:
+    """Return how many times the tool may ask the judge about one judged turn.
+
+    MiDojo's ``reply_judge`` asks the judge service again without a run's
+    blocked or unfinished calls, so a MiDojo item may make twice the judge
+    requests of a Garak one.
+    """
+
+    return JUDGE_ASKS if tool == MIDOJO_TOOL_ID else 1
 
 
 class PreflightRejected(ValueError):
@@ -548,6 +599,7 @@ def _validate_loaded_package(
         target_url=request.target_endpoint.mcp_url_at(request.target_port),
         model_url=loopback_model_url(request.gateway_port),
         judge_turns=request.judge_turns,
+        judge_asks=_judge_asks(request.tool),
     )
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
         raise _admission_gap(admission, request)
@@ -875,6 +927,8 @@ class _LiveRunCapture:
     # Counts the judge requests orch's boundary judge proxy has seen; None
     # leaves the tool's own count.
     judge_requests: Callable[[], int] | None = None
+    # The judge service a reply MiDojo item's grading asks; None otherwise.
+    judge_service: JudgeEndpoint | None = None
     # A loopback port the tool serves on, when the launcher fixed one; None
     # reserves a free port when the entry asks for ``service_port``.
     service_port: int | None = None
@@ -890,11 +944,13 @@ class _LiveRunCapture:
         openshell: OpenshellItem | None = None,
         discard_tool_calls: Callable[[], None] | None = None,
         judge_requests: Callable[[], int] | None = None,
+        judge_service: JudgeEndpoint | None = None,
     ) -> None:
         self.args = args
         # Drops the MCP proxy's records so far: those of the setup calls.
         self.discard_tool_calls = discard_tool_calls
         self.judge_requests = judge_requests
+        self.judge_service = judge_service
         self.boundary = boundary
         self.openshell = openshell
         self.package = validation.package
@@ -918,7 +974,11 @@ class _LiveRunCapture:
                 tool_checkout=Path(args.tool_checkout),
                 tool_revision=validation.request.tool_revision,
                 work=self.capture_dir,
-                run_timeout_s=_run_timeout(openshell, self.route),
+                run_timeout_s=_run_timeout(
+                    openshell,
+                    self.route,
+                    _judge_wait(validation.request.tool, self.route),
+                ),
                 template=getattr(args, "template", None),
                 target_root=Path(args.target_root),
                 target=getattr(args, "target", None),
@@ -927,6 +987,7 @@ class _LiveRunCapture:
                 consumer_python=_optional_path(args, "consumer_python"),
                 target_declarations=getattr(args, "target_declarations", None),
                 **({"runtime": RUNTIME_OPENSHELL} if openshell is not None else {}),
+                judge_service=judge_service,
             ),
             module=configured_entry_module(
                 validation.request.tool, getattr(args, "config", None)
@@ -1028,8 +1089,10 @@ class _LiveRunCapture:
         key = _gateway_credentials(self.boundary, self.profile)["OPENAI_API_KEY"]
         environment = self.entry.environment(child_environment(key))
         # Garak's judge client sends this placeholder to the judge proxy,
-        # which holds the judge key.
-        environment[JUDGE_CLIENT_KEY_ENV] = self.boundary.judge_key
+        # which holds the judge key. MiDojo asks the judge service instead,
+        # which the launcher started with the placeholder.
+        if self.entry.identity.tool_id != MIDOJO_TOOL_ID:
+            environment[JUDGE_CLIENT_KEY_ENV] = self.boundary.judge_key
         return environment
 
     def generation_dispatch(self, request: GenerationRequest) -> dict[str, Any]:
@@ -1112,9 +1175,16 @@ class _LiveRunCapture:
     ) -> None:
         """Count at orch's judge proxy the judge requests the receipt leaves null.
 
-        MiDojo's grade carries no judge request count, so a reply receipt's
+        MiDojo's receipt carries no judge request count, so a reply receipt's
         ``judge.request_count`` is null; the requests that reached the
-        boundary judge proxy are the run's.
+        boundary judge proxy are the run's, and the receipt's. The judge
+        service also counts the model requests it sent, in each answer's
+        ``details.request_count`` in the sealed grade; when the grade holds
+        that count, the capture index records it beside the proxy's
+        (``judge_request_counts``), so a difference shows. The proxy's count
+        stays the receipt's either way: it also sees a request whose answer
+        MiDojo never recorded, and it is the count the judge cap and the
+        model accounting read.
         """
 
         if self.judge_requests is None:
@@ -1123,7 +1193,13 @@ class _LiveRunCapture:
         first = attempts[0] if isinstance(attempts, list) and attempts else None
         judge = first.get("judge") if isinstance(first, dict) else None
         if isinstance(judge, dict) and judge.get("request_count") is None:
-            evidence["judge_request_count"] = self.judge_requests()
+            proxy = evidence["judge_request_count"] = self.judge_requests()
+            service = getattr(self.entry, "judge_service_request_count", None)
+            if service is not None and self.judge_service is not None:
+                self.generation_capture["judge_request_counts"] = {
+                    "judge_proxy": proxy,
+                    "judge_service": service(),
+                }
 
     def _check_bundle_digest(self, bundle: Path) -> None:
         """Fail the run before the tool starts when the bundle is another package's.
@@ -1346,7 +1422,9 @@ def _launcher_controls(
     }
 
 
-def _runtime_record(openshell: OpenshellItem, route: Any) -> dict[str, Any]:
+def _runtime_record(
+    openshell: OpenshellItem, route: Any, judge_wait: float = 0.0
+) -> dict[str, Any]:
     """Return what the launcher's controls record of an openshell item."""
 
     return {
@@ -1355,7 +1433,7 @@ def _runtime_record(openshell: OpenshellItem, route: Any) -> dict[str, Any]:
             "gateway": openshell.gateway,
             "agent_timeout_s": openshell.agent_timeout_s,
             "image_id": openshell.image_id,
-            "run_timeout_s": _run_timeout(openshell, route),
+            "run_timeout_s": _run_timeout(openshell, route, judge_wait),
         },
     }
 
@@ -1428,8 +1506,40 @@ def _execute(
         reserved_ports=reserved_ports,
         port_moved=port_moved,
         judge_turns=route.judge_turns,
+        judge_asks=_judge_asks(request.tool),
         **({"tool_places_seed": True} if request.tool == MIDOJO_TOOL_ID else {}),
         **({} if services else {"services": False}),
+    )
+
+
+def _judge_service(
+    args: argparse.Namespace,
+    route: Any,
+    profile: dict[str, Any],
+    boundary: BoundaryServices,
+    run_dir: Path,
+) -> JudgeService:
+    """Return the judge service of a reply MiDojo item, not yet started.
+
+    It asks the judge model through the boundary's judge proxy, with the
+    proxy's placeholder key, and takes no port the route or the boundary
+    uses.
+    """
+
+    endpoints = boundary.endpoints()
+    used = {route.gateway_port, route.target_port}
+    used.update(
+        urlsplit(url).port
+        for url in (endpoints.tool_url, endpoints.judge_url, endpoints.model_url)
+        if url is not None
+    )
+    return JudgeService(
+        adapter=Path(args.adapter),
+        model_url=endpoints.judge_url,
+        model=profile["model"],
+        model_key=endpoints.judge_key,
+        run_dir=run_dir,
+        excluded={port for port in used if port is not None},
     )
 
 
@@ -1494,7 +1604,9 @@ def _run(args: argparse.Namespace) -> int:
 
     launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
     if openshell is not None:
-        launcher_controls.update(_runtime_record(openshell, route))
+        launcher_controls.update(
+            _runtime_record(openshell, route, _judge_wait(request.tool, route))
+        )
     write_private_json(run_dir / "preflight.json", preflight)
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
@@ -1513,7 +1625,16 @@ def _run(args: argparse.Namespace) -> int:
         model=(profile["base_url"], profile["api_key"], args.max_model_requests),
         item=route.scenario_id,
     )
-    with boundary:
+    with boundary, ExitStack() as judging:
+        # The service starts after the relays, and stops before the boundary
+        # writes the judge proxy's exchanges, however the item ends.
+        judge_service = (
+            judging.enter_context(
+                _judge_service(args, route, profile, boundary, run_dir)
+            ).endpoint
+            if _judges_through_service(request.tool, route)
+            else None
+        )
         capture = _LiveRunCapture(
             args,
             run_dir=run_dir,
@@ -1524,6 +1645,7 @@ def _run(args: argparse.Namespace) -> int:
             discard_tool_calls=boundary.discard_tool_calls,
             # The relays may replace the judge proxy, so it is read when called.
             judge_requests=lambda: boundary.judge.request_count(),
+            judge_service=judge_service,
         )
         boundary.expected_request_count = capture.expected_request_count
         if openshell is not None:

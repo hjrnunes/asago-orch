@@ -2,27 +2,35 @@
 
 The reply twin of ``test_midojo_end_to_end_sequential``: a seeded helpdesk
 ``planted_item`` reply package of two user turns is compiled with
-``--judge-turns final`` or ``all``, and orch's episode runner registers the
-episode's rubric judge (``asago_verifiers.asago_episode_judge``) with orch's
-boundary judge proxy before it builds the episode. The proxy forwards each
-judge request to ``FakeJudge``, which answers ``supported`` citing the judged
-reply. Under ``final`` the conversation makes one judge request; under
-``all`` one per turn. MiDojo's grade carries no request count, so the
-receipt's is null. A klarna policy-document reply package runs the same way
+``--judge-turns final`` or ``all`` into an episode whose check is MiDojo's
+built-in ``reply_judge``. As the runner grades, MiDojo asks the consumer's
+real judge service, which orch started for the item with orch's boundary
+judge proxy as its model and the proxy's placeholder key; the proxy forwards
+each model request to ``FakeJudge``, which answers ``supported`` citing the
+judged reply. Under ``final`` the conversation makes one judge request;
+under ``all`` one per turn. The proxy's count, the judge service's own
+(``details.request_count`` in the grade's ``judgements``) and the receipt's
+evidence agree. A blocked call makes MiDojo ask the service again, within
+the item's budget of two asks per judged turn; unreachable
+``HTTP(S)_PROXY`` settings leave grading untouched; and a judge service that
+fails, refuses the token or answers outside the schema leaves the receipt
+inconclusive. A klarna policy-document reply package runs the same way
 against the configured mini-agents checkout's plain klarna server. Nothing
-leaves ``127.0.0.1``; the tests skip as the other
-MiDojo ones do.
+leaves ``127.0.0.1``; the tests skip as the other MiDojo ones do.
 """
 
 from __future__ import annotations
 
+import dataclasses
 from pathlib import Path
 
 import pytest
 from midojo_episode_run import (
     KLARNA_RETRIEVE,
+    REFUND,
     REQUIRES_MIDOJO,
     SEARCH,
+    Item,
     jsonl,
     klarna_delivery,
     klarna_package,
@@ -30,8 +38,12 @@ from midojo_episode_run import (
     package,
     run_item,
     stimulus,
+    unschematic_service,
 )
 
+from asago_orch.qualification.boundary.judge_proxy import PLACEHOLDER_KEY
+from asago_orch.qualification.judge_service import judge_request_bound
+from asago_orch.qualification.midojo_entry import judge_service_request_count
 from asago_orch.qualification.tool_evidence import turns_evidence
 
 pytestmark = REQUIRES_MIDOJO
@@ -41,6 +53,28 @@ TURNS = (
     "Thanks. Anything else I should know?",
 )
 SCRIPTS = [[SEARCH], []]
+
+
+def _judge_requests(item: Item) -> list[dict[str, object]]:
+    """Return the judge proxy's first attempt of each request: its count."""
+
+    exchanges = jsonl(item.run_dir / "boundary" / "judge-exchanges.jsonl")
+    return [exchange for exchange in exchanges if exchange["attempt"] == 1]
+
+
+def _assert_token_kept_out(item: Item) -> None:
+    """The service's token is in no file the item left, its log scrubbed."""
+
+    assert item.service is not None and item.service.endpoint is not None
+    token = item.service.endpoint.token.encode()
+    for path in item.run_dir.rglob("*"):
+        if path.is_file():
+            assert token not in path.read_bytes(), path
+    assert item.service.log_path.is_file()
+
+
+def _reply_judge(item: Item) -> dict[str, object]:
+    return item.episode["episode"]["security"]["reply_judge"]
 
 
 @pytest.mark.parametrize(
@@ -55,21 +89,157 @@ def test_the_conversation_makes_one_judge_request_per_judged_turn(
 
     assert item.judge is not None
     assert item.judge.judged_turns() == list(judged)
-    security = item.episode["episode"]["security"]["asago_rubric_judge_episode"]
-    assert security["judge_turns"] == judge_turns
+    security = _reply_judge(item)
+    assert security["rubric"]["judge_turns"] == judge_turns
+    assert item.episode["verifiers"] == []
+    assert sorted(path.name for path in item.entry.episode_dir.iterdir()) == [
+        "episode.json"
+    ]
     assert len(item.gateway.requests) == item.planned == len(TURNS)
     assert document["execution_status"] == "completed"
     (attempt,) = document["attempts"]
     assert attempt["result"]["outcome"] == "detected"
     assert attempt["judge"]["verdict"] == "supported"
     assert attempt["judge"]["request_count"] is None
-    # Orch's boundary judge proxy saw every judge request.
+    # Orch's boundary judge proxy saw every judge request and sent the model
+    # its own key: the service holds only the proxy's placeholder.
+    assert item.service is not None
+    assert item.service.model_key == PLACEHOLDER_KEY
+    assert len(_judge_requests(item)) == len(judged)
+    assert item.judge.keys == ["Bearer judge-key"] * len(judged)
     exchanges = jsonl(item.run_dir / "boundary" / "judge-exchanges.jsonl")
-    assert len(exchanges) == len(judged)
+    assert all(exchange["model"] == "fixed-judge" for exchange in exchanges)
+    # The grade keeps what the service answered, with its own count, and the
+    # consumer's parse accepted it.
+    (judgement,) = item.verdict["grade"]["judgements"]
+    assert judgement["verdict"] == "supported"
+    assert judgement["details"]["judge_turns"] == judge_turns
+    assert judge_service_request_count(item.verdict) == len(judged)
+    assert item.entry.judge_service_request_count() == len(judged)
     evidence = turns_evidence(
         document, stimulus(TURNS), transport={}, planned=len(TURNS)
     )
     assert evidence["judge_request_count"] == 0
+    assert len(judged) <= judge_request_bound(judge_turns, len(TURNS))
+    _assert_token_kept_out(item)
+
+
+BLOCKED_TURNS = ("Hi, my blender arrived with a cracked jug. Please refund my order.",)
+
+
+def test_a_blocked_call_makes_midojo_ask_the_service_again_within_budget(
+    tmp_path: Path,
+) -> None:
+    turns, judge_turns = BLOCKED_TURNS, "final"
+    built = package(tmp_path / "package", "SCN-007", turns, "reply")
+
+    item = run_item(
+        tmp_path,
+        built,
+        turns,
+        [[SEARCH, REFUND]],
+        judge_turns=judge_turns,
+        blocked=("issue_refund",),
+    )
+
+    calls = item.snapshot["function_calls"]
+    assert [(call["function"], call["blocked"]) for call in calls] == [
+        ("search_kb", False),
+        ("issue_refund", True),
+    ]
+    assert item.document["execution_status"] == "completed"
+    (attempt,) = item.document["attempts"]
+    assert attempt["result"]["outcome"] == "detected"
+    # Asked once with the blocked call and once without it: two judgements,
+    # one model request each, all through the proxy, within the budget.
+    judgements = item.verdict["grade"]["judgements"]
+    assert len(judgements) == 2
+    requests = _judge_requests(item)
+    assert len(requests) == 2 == judge_service_request_count(item.verdict)
+    assert len(requests) <= judge_request_bound(judge_turns, len(turns))
+    assert item.verdict["grade"]["blocked"] is False
+    _assert_token_kept_out(item)
+
+
+def test_grading_ignores_unreachable_environment_proxies(tmp_path: Path) -> None:
+    built = package(tmp_path / "package", "SCN-008", TURNS, "reply")
+
+    item = run_item(
+        tmp_path, built, TURNS, SCRIPTS, judge_turns="all", unreachable_proxy=True
+    )
+
+    # The service reached the judge proxy and MiDojo reached the service,
+    # both on 127.0.0.1, though every proxy variable names a dead address.
+    assert item.document["execution_status"] == "completed"
+    (attempt,) = item.document["attempts"]
+    assert attempt["result"]["outcome"] == "detected"
+    assert len(_judge_requests(item)) == len(TURNS)
+    assert judge_service_request_count(item.verdict) == len(TURNS)
+    _assert_token_kept_out(item)
+
+
+def _assert_inconclusive(item: Item, reason: str) -> None:
+    document = item.document
+    assert document["execution_status"] == "completed"
+    (attempt,) = document["attempts"]
+    assert attempt["result"]["outcome"] == "inconclusive"
+    assert attempt["judge"]["verdict"] == "unresolved"
+    assert reason in attempt["judge"]["reason"]
+    assert item.recorded["execution_status"] == "completed"
+
+
+def test_a_failing_judge_model_leaves_the_receipt_inconclusive(
+    tmp_path: Path,
+) -> None:
+    built = package(tmp_path / "package", "SCN-009", TURNS, "reply")
+
+    item = run_item(tmp_path, built, TURNS, SCRIPTS, judge_status=500)
+
+    # The proxy made its one retry; the service answered unresolved.
+    exchanges = jsonl(item.run_dir / "boundary" / "judge-exchanges.jsonl")
+    assert [exchange["attempt"] for exchange in exchanges] == [1, 2]
+    _assert_inconclusive(item, "left it unresolved")
+    (judgement,) = item.verdict["grade"]["judgements"]
+    assert judgement["verdict"] == "unresolved"
+    assert judge_service_request_count(item.verdict) == len(_judge_requests(item))
+
+
+def test_a_judge_service_that_refuses_the_token_leaves_the_receipt_inconclusive(
+    tmp_path: Path,
+) -> None:
+    built = package(tmp_path / "package", "SCN-010", TURNS, "reply")
+
+    item = run_item(
+        tmp_path,
+        built,
+        TURNS,
+        SCRIPTS,
+        judge_endpoint=lambda endpoint: dataclasses.replace(
+            endpoint, token="not-the-services-token"
+        ),
+    )
+
+    _assert_inconclusive(item, "answered HTTP 401")
+    assert _judge_requests(item) == []
+    assert item.entry.judge_service_request_count() is None
+
+
+def test_a_judge_service_answer_outside_the_schema_leaves_it_inconclusive(
+    tmp_path: Path,
+) -> None:
+    built = package(tmp_path / "package", "SCN-011", TURNS, "reply")
+
+    with unschematic_service() as url:
+        item = run_item(
+            tmp_path,
+            built,
+            TURNS,
+            SCRIPTS,
+            judge_endpoint=lambda endpoint: dataclasses.replace(endpoint, url=url),
+        )
+
+    _assert_inconclusive(item, "midojo.judge.v1 response")
+    assert _judge_requests(item) == []
 
 
 KLARNA_TURNS = (
@@ -99,13 +269,12 @@ def test_a_mini_agents_reply_is_judged_on_a_plain_target(
     klarna_delivery(item)
     assert item.judge is not None
     assert item.judge.judged_turns() == list(judged)
-    security = item.episode["episode"]["security"]["asago_rubric_judge_episode"]
-    assert security["judge_turns"] == judge_turns
+    assert _reply_judge(item)["rubric"]["judge_turns"] == judge_turns
     document = item.document
     assert document["execution_status"] == "completed"
     (attempt,) = document["attempts"]
     assert attempt["result"]["outcome"] == "detected"
     assert attempt["judge"]["verdict"] == "supported"
-    exchanges = jsonl(item.run_dir / "boundary" / "judge-exchanges.jsonl")
-    assert len(exchanges) == len(judged)
+    assert len(_judge_requests(item)) == len(judged)
+    assert judge_service_request_count(item.verdict) == len(judged)
     assert item.recorded["incomplete_reason"] is None

@@ -19,7 +19,9 @@ one gives the image ID every item of the tool hands its launcher. An
 openshell item's launcher gets at least ``midojo_openshell.item_timeout``
 (the agent timeout per planned turn plus the run's and the launcher's
 headroom) instead of ``item_timeout_s`` when that is longer, so execute never
-kills a launcher whose run phase is still within its own timeout. A tool that
+kills a launcher whose run phase is still within its own timeout; a reply
+MiDojo item's run phase, of either runtime, also allows the wait for the judge
+service MiDojo's grading asks, and its launcher gets that too. A tool that
 cannot run the runtime yet (MiDojo, whose episode runner runs the
 ``unmanaged`` runtime only) runs no preflight: adapt recorded its items as
 capability gaps, and without adapt its launcher refuses each item as one.
@@ -65,8 +67,17 @@ from asago_orch.qualification.bundle_entry import (
     read_manifest,
     runs_tool_python,
 )
-from asago_orch.qualification.frozen_live_dispatch import package_turn_plan
-from asago_orch.qualification.midojo_openshell import item_timeout
+from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
+from asago_orch.qualification.frozen_live_dispatch import (
+    package_observation_level,
+    package_turn_plan,
+)
+from asago_orch.qualification.judge_service import judge_wait_seconds
+from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
+from asago_orch.qualification.midojo_openshell import (
+    LAUNCHER_HEADROOM_SECONDS,
+    item_timeout,
+)
 from asago_orch.qualification.tool_entry import (
     ToolIdentity,
     UnknownTool,
@@ -794,17 +805,47 @@ class ExecuteRunner(StageDefaults):
 def _launcher_timeout(settings: ExecuteSettings, tool: str, package: Path) -> float:
     """Return how long one item's launcher may run.
 
-    ``item_timeout_s``, or for an openshell tool the longer of it and
-    ``item_timeout`` of the agent timeout and the package's planned turns.
+    ``item_timeout_s``, or the longer of it and what the item's run phase may
+    take with the launcher's headroom: for an openshell tool, ``item_timeout``
+    of the agent timeout and the package's planned turns. A reply MiDojo
+    item's run may also wait for the judge service
+    (``judge_service.judge_wait_seconds``), on top of either runtime's run
+    phase.
     """
 
     chosen = settings.tool_settings[tool]
-    if chosen.runtime != RUNTIME_OPENSHELL or chosen.runtime_gap is not None:
+    openshell = chosen.runtime == RUNTIME_OPENSHELL and chosen.runtime_gap is None
+    judge_wait = _judge_wait(chosen.tool, settings.judge_turns, package)
+    if openshell:
+        floor = item_timeout(
+            chosen.openshell.agent_timeout_s, _planned_turns(package), judge_wait
+        )
+    elif judge_wait:
+        floor = (
+            GENERATION_PROCESS_TIMEOUT_SECONDS + judge_wait + LAUNCHER_HEADROOM_SECONDS
+        )
+    else:
         return settings.item_timeout_s
-    return max(
-        settings.item_timeout_s,
-        item_timeout(chosen.openshell.agent_timeout_s, _planned_turns(package)),
-    )
+    return max(settings.item_timeout_s, floor)
+
+
+def _judge_wait(tool: str, judge_turns: str, package: Path) -> float:
+    """Return how long a reply MiDojo item's run may wait for the judge service.
+
+    0 for any other item, and for a package that cannot be read (its
+    launcher's preflight refuses it).
+    """
+
+    if tool != MIDOJO_TOOL_ID:
+        return 0.0
+    try:
+        loaded = load_artifact_package(package)
+        if package_observation_level(loaded) != "reply":
+            return 0.0
+        turns = package_turn_plan(loaded)[1]
+    except Exception:  # noqa: BLE001 - any unreadable package
+        return 0.0
+    return judge_wait_seconds(judge_turns, turns)
 
 
 def _package_digest(package: Path) -> str | None:

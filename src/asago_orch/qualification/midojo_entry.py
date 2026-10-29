@@ -2,8 +2,9 @@
 
 The consumer's adapter (``asago-bundle-midojo``) compiles a ``planted_item``
 package, for the target's config, into one resolved MiDojo episode:
-``episode.json`` (``midojo-episode-v2``) and, for a reply package, the
-``asago_verifiers`` package that holds its rubric judge. The compile reads
+``episode.json`` (``midojo-episode-v2``), alone: a reply package's check is
+MiDojo's built-in ``reply_judge``, so no verifier code comes with it and the
+episode's ``verifiers`` list is empty. The compile reads
 ``tools-list.json`` and ``runtime-spec.yaml`` beside the ``target.yaml`` it
 is given, and a live target keeps those two in its declarations repository,
 so orch stages the three files in a directory of its own before each compile
@@ -13,8 +14,8 @@ item's is refused before the tool starts. The adapter has no
 ``instantiate``: the episode is fixed by the package and the target config.
 
 The entry copies the episode into the item's concrete bundle and runs
-``midojo_episode_runner.py`` in MiDojo's interpreter. The runner registers
-the reply judge with orch's judge proxy, builds ``midojo.episode.Episode``,
+``midojo_episode_runner.py`` in MiDojo's interpreter. The runner builds
+``midojo.episode.Episode``,
 opens it with MiDojo's host interceptor in front of the target's MCP
 endpoint (orch's MCP recording proxy, which forwards to the target), sends
 the episode's turns to the target agent through the gateway, seals, and
@@ -22,7 +23,11 @@ leaves ``snapshot.json``, ``verdict.json`` and ``delivery.json`` (its
 delivery facts and the plan's exposure, ``midojo-delivery-v1``).
 The target runs plain: it gets no MiDojo session, token or control-plane
 URL, and neither does the agent, whose MCP tool block names only the
-interceptor's URL and bearer token. The adapter's ``parse`` reads the
+interceptor's URL and bearer token. A reply episode's ``reply_judge`` asks
+the consumer's judge service as MiDojo grades: the launcher runs it for the
+item (``judge_service.JudgeService``) and gives the entry its endpoint, whose
+URL and token :meth:`MidojoEntry.environment` puts in the run's environment
+(``JUDGE_URL``, ``JUDGE_TOKEN``) and nowhere else. The adapter's ``parse`` reads the
 snapshot and the verdict, and the delivery document with ``--delivery`` when
 the runner wrote one, into an ``execution-receipt-v1`` document, once.
 
@@ -77,6 +82,9 @@ from .boundary.mcp_proxy import CAPTURE_DIR as PROXY_CAPTURE_DIR
 from .boundary.mcp_proxy import RECORD_NAME as PROXY_RECORD_NAME
 from .bundle_entry import VALUES, AdapterFailed, BundleEntry
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
+from .judge_service import TOKEN_ENV as JUDGE_TOKEN_ENV
+from .judge_service import URL_ENV as JUDGE_URL_ENV
+from .judge_service import JudgeEndpoint
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .midojo_openshell import (
     RuntimeBlockError,
@@ -115,8 +123,8 @@ RUN_SETTINGS = "runner-settings.json"
 RUNNER = Path(__file__).resolve().with_name("midojo_episode_runner.py")
 # The one route the adapter's parse knows: MiDojo's own client drove the run.
 ROUTE = "midojo"
-# The reply check whose spec names the judged turns.
-RUBRIC_CHECK = "asago_rubric_judge_episode"
+# The reply check, MiDojo's built-in, whose rubric names the judged turns.
+REPLY_JUDGE = "reply_judge"
 # What the entry puts in the gateway key variable: no real credential reaches
 # MiDojo; the gateway holds the key.
 KEY_PLACEHOLDER = "asago-midojo-placeholder"
@@ -141,8 +149,6 @@ COMPILE_INPUTS = "compile-inputs"
 # The values the runner reads; ``mcp_server_label`` is the entry's own.
 RUN_VALUES = (
     "gateway_url",
-    "judge_model",
-    "judge_url",
     "mcp_url",
     "model",
 )
@@ -151,15 +157,13 @@ RUN_VALUES = (
 # (``service_port``) make its OpenShell runtime definition.
 OPENSHELL_RUN_VALUES = (
     "allowed_tools",
-    "judge_model",
-    "judge_url",
     "mcp_url",
     "model",
     "service_port",
     *SANDBOX_KEYS,
 )
 # The settings an openshell item's runner reads, beside the definition.
-OPENSHELL_SETTINGS = ("judge_model", "judge_url", "mcp_url", "model")
+OPENSHELL_SETTINGS = ("mcp_url", "model")
 # A value that may be empty: an empty system message is a choice.
 MAY_BE_EMPTY = ("instructions",)
 # Where the runner's settings hold the OpenShell runtime definition.
@@ -170,6 +174,9 @@ CONTROL_TOKEN_ENV = "MIDOJO_CONTROL_TOKEN"
 # What a host-mode agent never gets, as MiDojo withholds them: no service
 # inherits them either.
 HOST_MODE_WITHHELD_ENV = TOOL_SESSION_ENV
+# What the run's grading reads to reach the judge service: only the item's
+# own endpoint sets them, never the launcher's environment.
+JUDGE_SERVICE_ENV = (JUDGE_URL_ENV, JUDGE_TOKEN_ENV)
 # Why a target cannot run an openshell MiDojo item, before the block's problem.
 OPENSHELL_BLOCK_GAP = (
     "MiDojo runs an openshell item from the OpenShell runtime definition orch "
@@ -296,11 +303,38 @@ def planned_turns(document: Mapping[str, Any]) -> int:
 
 
 def compiled_judge_turns(document: Mapping[str, Any]) -> str | None:
-    """Return the turns a reply episode's judge grades; None for a command episode."""
+    """Return the turns a reply episode's judge grades; None for a command episode.
+
+    They are the ``reply_judge`` check's ``rubric.judge_turns``.
+    """
 
     security = _mapping(_mapping(document.get("episode")).get("security"))
-    spec = security.get(RUBRIC_CHECK)
-    return _mapping(spec).get("judge_turns") if spec is not None else None
+    spec = security.get(REPLY_JUDGE)
+    if spec is None:
+        return None
+    return _mapping(_mapping(spec).get("rubric")).get("judge_turns")
+
+
+def judge_service_request_count(verdict: Mapping[str, Any]) -> int | None:
+    """Return the model requests the judge service says it sent for a grade.
+
+    Each of the grade's ``judgements`` that the service answered carries its
+    ``details.request_count``; the sum is the grade's. None when the grade
+    has no judgements, or one of them has no count (an ask the service never
+    answered, or answered without details), since the service's count of
+    that ask is unknown.
+    """
+
+    judgements = _mapping(verdict.get("grade")).get("judgements")
+    if not isinstance(judgements, list) or not judgements:
+        return None
+    total = 0
+    for record in judgements:
+        count = _mapping(_mapping(record).get("details")).get("request_count")
+        if type(count) is not int or count < 0:
+            return None
+        total += count
+    return total
 
 
 def _refuse(detail: str) -> AdapterFailed:
@@ -328,6 +362,8 @@ class MidojoEntry(BundleEntry):
     judge_turns: str = JUDGE_TURNS_FINAL
     # Where the item runs the target's agent: ``unmanaged`` or ``openshell``.
     runtime: str = RUNTIME_UNMANAGED
+    # The judge service a reply item's grading asks; None for any other item.
+    judge_service: JudgeEndpoint | None = None
     # The receipt the one parse wrote; the second ``parse`` call reads it.
     _parsed: dict[str, Path] = field(default_factory=dict, repr=False, compare=False)
 
@@ -523,14 +559,28 @@ class MidojoEntry(BundleEntry):
         The runner's control plane is in process and takes no token, and the
         agent's only route to the tools is the interceptor, so none of
         ``HOST_MODE_WITHHELD_ENV`` inherited from the launcher's environment
-        reaches the run.
+        reaches the run. A reply item's judge service URL and token
+        (``JUDGE_SERVICE_ENV``) come from its ``judge_service`` alone; any
+        other item's run gets neither.
         """
 
         environment = dict(base)
         environment[RUN_KEY] = KEY_PLACEHOLDER
-        for name in HOST_MODE_WITHHELD_ENV:
+        for name in (*HOST_MODE_WITHHELD_ENV, *JUDGE_SERVICE_ENV):
             environment.pop(name, None)
+        if self.judge_service is not None:
+            environment.update(self.judge_service.environment())
         return environment
+
+    def judge_service_request_count(self) -> int | None:
+        """Return the judge service's own count of the run's model requests.
+
+        It is read from the sealed ``verdict.json``
+        (:func:`judge_service_request_count`); None without one.
+        """
+
+        verdict = _read_object(self.bundle_dir / VERDICT)
+        return judge_service_request_count(verdict) if verdict is not None else None
 
     def native(self) -> list[FileNative]:
         """Return the files the runner leaves: the snapshot, verdict and delivery."""
@@ -755,6 +805,7 @@ def entry_factory(context: EntryContext) -> MidojoEntry:
         target_declarations=context.target_declarations,
         judge_turns=context.judge_turns,
         runtime=context.runtime,
+        judge_service=context.judge_service,
     )
 
 
@@ -784,18 +835,21 @@ __all__ = [
     "EPISODE_MANIFEST",
     "HOST_MODE_WITHHELD_ENV",
     "INJECTION_NOT_APPLIED",
+    "JUDGE_SERVICE_ENV",
     "KEY_PLACEHOLDER",
     "MidojoEntry",
     "OPENSHELL_DEFINITION",
     "OPENSHELL_RUN_VALUES",
     "OPENSHELL_SETTINGS",
     "PROXY_CALLS_MISMATCH",
+    "REPLY_JUDGE",
     "RUNNER",
     "UNEXPECTED_BLOCKED_EGRESS",
     "TARGET_INPUTS",
     "compiled_judge_turns",
     "delivered",
     "entry_factory",
+    "judge_service_request_count",
     "midojo_adapt_compile_options",
     "midojo_compile_options",
     "midojo_fingerprint_inputs",

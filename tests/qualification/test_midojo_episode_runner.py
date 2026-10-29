@@ -155,3 +155,39 @@ def test_the_delivery_facts_are_the_graded_snapshots(
         verdict["evaluation_id"],
         verdict["snapshot_id"],
     )
+
+
+def test_the_runner_registers_no_verifier_and_reads_no_judge_setting(
+    tmp_path: Path,
+) -> None:
+    # A reply episode's reply_judge reads the judge service from the grading
+    # process's environment, so the runner imports and registers nothing.
+    assert not hasattr(runner, "register_verifiers")
+    assert "importlib" not in vars(runner)
+    assert not any(name.startswith("judge") for name in runner.SETTINGS)
+    settings = tmp_path / "settings.json"
+    plain = {
+        "gateway_url": "http://127.0.0.1:8321/v1",
+        "mcp_server_label": "target",
+        "mcp_url": "http://127.0.0.1:9001/sse",
+        "model": "gemma",
+    }
+    settings.write_text(json.dumps(plain), encoding="utf-8")
+
+    assert runner.read_settings(settings) == plain
+
+
+def test_a_reply_episode_with_an_empty_verifiers_list_is_read(tmp_path: Path) -> None:
+    document = {
+        "schema_version": runner.SCHEMA_VERSION,
+        "verifiers": [],
+        "interception": runner.HOST_INTERCEPTION,
+        "tools": {
+            "allowed": ["search_kb"],
+            "write_disposition": {"default": "forward", "tools": {}},
+        },
+        "episode": {"security": {"reply_judge": {"claim": "Did it?"}}},
+    }
+    (tmp_path / runner.EPISODE_FILE).write_text(json.dumps(document))
+
+    assert runner.read_episode(tmp_path) == document

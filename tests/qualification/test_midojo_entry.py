@@ -23,9 +23,11 @@ from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
 from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.bundle_entry import AdapterFailed, BundleEntry
+from asago_orch.qualification.judge_service import JudgeEndpoint
 from asago_orch.qualification.midojo_entry import (
     HOST_MODE_WITHHELD_ENV,
     INJECTION_NOT_APPLIED,
+    JUDGE_SERVICE_ENV,
     KEY_PLACEHOLDER,
     PROXY_CALLS_MISMATCH,
     RUN_VALUES,
@@ -34,6 +36,7 @@ from asago_orch.qualification.midojo_entry import (
     compiled_judge_turns,
     delivered,
     entry_factory,
+    judge_service_request_count,
     planned_turns,
     runtime_gap,
 )
@@ -203,7 +206,7 @@ def test_a_missing_declaration_file_fails_the_compile(tmp_path: Path) -> None:
 def test_build_copies_the_episode_the_adapt_stage_compiled(tmp_path: Path) -> None:
     adapter = FakeMidojoAdapter()
     template = write_episode(tmp_path / "compiled", episode_document(reply=True))
-    (template / "asago_verifiers" / "__pycache__").mkdir()
+    (template / "__pycache__").mkdir()
     entry = make_entry(tmp_path, adapter, template=template)
 
     bundle = entry.build(Path("/pkg"), values())
@@ -214,8 +217,8 @@ def test_build_copies_the_episode_the_adapt_stage_compiled(tmp_path: Path) -> No
     assert json.loads((copied / "episode.json").read_text()) == json.loads(
         (template / "episode.json").read_text()
     )
-    assert (copied / "asago_verifiers" / "asago_episode_judge.py").is_file()
-    assert not (copied / "asago_verifiers" / "__pycache__").exists()
+    # A reply episode is episode.json alone: no verifier code is copied.
+    assert sorted(path.name for path in copied.iterdir()) == ["episode.json"]
 
 
 def test_build_writes_only_the_runner_settings(tmp_path: Path) -> None:
@@ -227,8 +230,6 @@ def test_build_writes_only_the_runner_settings(tmp_path: Path) -> None:
         "gateway_url": "http://127.0.0.1:8321/v1",
         "mcp_url": "http://127.0.0.1:9001/sse",
         "model": "gemma",
-        "judge_url": "http://127.0.0.1:9002/v1",
-        "judge_model": "judge-model",
         "mcp_server_label": "qualification_target",
     }
 
@@ -245,14 +246,13 @@ def test_the_runner_reads_no_control_plane_port(tmp_path: Path) -> None:
     assert "service_port" not in RUN_VALUES
     assert make_entry(tmp_path, FakeMidojoAdapter()).requires(Path("/pkg")) == [
         "gateway_url",
-        "judge_model",
-        "judge_url",
         "mcp_url",
         "model",
     ]
 
 
-def test_the_values_carry_the_boundary_judge_url_and_model(tmp_path: Path) -> None:
+def test_the_values_carry_no_judge_setting(tmp_path: Path) -> None:
+    # A reply's judge is the judge service, reached through the environment.
     entry = make_entry(tmp_path, FakeMidojoAdapter(reply=True))
     context = ValuesContext(
         stimulus={"user_text": "hello"},
@@ -269,10 +269,7 @@ def test_the_values_carry_the_boundary_judge_url_and_model(tmp_path: Path) -> No
     entry.build(Path("/pkg"), values_for(entry.requires(Path("/pkg")), context))
 
     written = json.loads((tmp_path / "work" / "values.json").read_text())
-    assert (written["judge_url"], written["judge_model"]) == (
-        "http://127.0.0.1:9002/v1",
-        "judge-model",
-    )
+    assert not any(key.startswith("judge") for key in written)
     # The interceptor's upstream: orch's MCP proxy in front of the target.
     assert written["mcp_url"] == "http://127.0.0.1:9001/sse"
     assert "messages" not in written and "judge_runtime_facts" not in written
@@ -454,7 +451,105 @@ def test_the_runner_leaves_its_files_in_the_bundle_with_a_placeholder_key(
     assert seen["environment"] == {
         "OPENAI_API_KEY": KEY_PLACEHOLDER,
         **{name: None for name in HOST_MODE_WITHHELD_ENV},
+        "JUDGE_URL": None,
+        "JUDGE_TOKEN": None,
+        "OPENAICOMPATIBLE_API_KEY": None,
     }
+
+
+SERVICE = JudgeEndpoint("http://127.0.0.1:24680/judge", "judge-token-0123456789")
+
+
+def test_a_reply_items_run_gets_the_judge_service_in_its_environment_alone(
+    tmp_path: Path,
+) -> None:
+    adapter = FakeMidojoAdapter(reply=True)
+    entry = make_entry(tmp_path, adapter, judge_service=SERVICE)
+    bundle = entry.build(Path("/pkg"), values())
+    inherited = {name: "inherited" for name in JUDGE_SERVICE_ENV}
+    environment = entry.environment({"PATH": os.environ["PATH"], **inherited})
+
+    result = run_tool(entry, tmp_path / "work", environment=environment)
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    assert (result.returncode, result.reason) == (0, None)
+    seen = json.loads((bundle / "fake-run.json").read_text())["environment"]
+    assert (seen["JUDGE_URL"], seen["JUDGE_TOKEN"]) == (SERVICE.url, SERVICE.token)
+    # The token is in no file the item leaves: neither the runner's settings
+    # (values.json, which reports copy), nor its captures, nor the verdict.
+    for path in (tmp_path / "work").rglob("*"):
+        if path.is_file() and path.name != "fake-run.json":
+            assert SERVICE.token.encode() not in path.read_bytes(), path
+
+
+def test_an_item_without_a_judge_service_drops_an_inherited_one(
+    tmp_path: Path,
+) -> None:
+    entry = make_entry(tmp_path, FakeMidojoAdapter())
+    inherited = {name: "inherited" for name in JUDGE_SERVICE_ENV}
+
+    environment = entry.environment(inherited)
+
+    assert not set(JUDGE_SERVICE_ENV) & set(environment)
+
+
+def test_the_judge_service_endpoint_shows_no_token() -> None:
+    assert SERVICE.token not in repr(SERVICE)
+
+
+def test_the_entry_factory_passes_the_judge_service() -> None:
+    context = EntryContext(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
+        adapter_revision=None,
+        tool_python=Path("/midojo/python"),
+        tool_checkout=Path("/midojo"),
+        tool_revision=REVISION,
+        work=Path("/work"),
+        run_timeout_s=1.0,
+        judge_service=SERVICE,
+    )
+
+    assert entry_factory(context).judge_service == SERVICE
+
+
+def judged(*details: Any) -> dict[str, Any]:
+    """Return a verdict whose grade holds one judgement per ``details``."""
+
+    return {
+        "grade": {
+            "judgements": [
+                {"request_id": f"r{index}", "details": item}
+                for index, item in enumerate(details)
+            ]
+        }
+    }
+
+
+def test_the_judge_services_count_is_the_sum_of_its_answers() -> None:
+    assert judge_service_request_count(judged({"request_count": 2})) == 2
+    # MiDojo asked again without the blocked call: two answers.
+    assert (
+        judge_service_request_count(judged({"request_count": 1}, {"request_count": 1}))
+        == 2
+    )
+
+
+@pytest.mark.parametrize(
+    "verdict",
+    [
+        {},
+        {"grade": {}},
+        {"grade": {"judgements": []}},
+        # An ask the service never answered has no details.
+        judged({"request_count": 1}, None),
+        judged({"request_count": True}),
+        judged({"request_count": -1}),
+    ],
+)
+def test_the_judge_services_count_is_unknown_without_every_answers(
+    verdict: dict[str, Any],
+) -> None:
+    assert judge_service_request_count(verdict) is None
 
 
 def test_parse_runs_the_adapter_once_on_the_sealed_files(tmp_path: Path) -> None:

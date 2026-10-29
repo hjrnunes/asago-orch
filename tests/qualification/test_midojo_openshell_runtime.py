@@ -651,8 +651,6 @@ def test_an_openshell_build_passes_the_runner_the_definition_beside_its_settings
 
     settings = json.loads((tmp_path / "work" / VALUES).read_text(encoding="utf-8"))
     assert set(settings) == {
-        "judge_model",
-        "judge_url",
         "mcp_server_label",
         "mcp_url",
         "model",
@@ -1163,8 +1161,6 @@ def _openshell_settings(check: list[str] | None = None) -> dict[str, Any]:
     # Orch's own check would run docker; the stand-in passes unless told not to.
     definition["sandbox_check"] = check or _check_command(None)
     return {
-        "judge_model": "judge-model",
-        "judge_url": "http://127.0.0.1:9002/v1",
         "mcp_server_label": "target",
         "mcp_url": MCP_URL,
         "model": "gemma",
@@ -1413,7 +1409,6 @@ def test_a_telemetry_refusal_fails_the_runner_without_a_sealed_result(
 ) -> None:
     monkeypatch.setattr(runner, "read_episode", lambda directory: _document())
     monkeypatch.setattr(runner, "episode", lambda data: _episode(("only",)))
-    monkeypatch.setattr(runner, "register_verifiers", lambda *args: None)
     settings = tmp_path / "settings.json"
     check = _check_command("openshell_telemetry_on", 1)
     settings.write_text(json.dumps(_openshell_settings(check)), encoding="utf-8")
@@ -1507,7 +1502,6 @@ def test_a_failed_start_fails_the_runner_without_a_sealed_result(
     fake_midojo.start_error = RuntimeError("workspace quota")
     monkeypatch.setattr(runner, "read_episode", lambda directory: _document())
     monkeypatch.setattr(runner, "episode", lambda data: _episode(("only",)))
-    monkeypatch.setattr(runner, "register_verifiers", lambda *args: None)
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps(_openshell_settings()), encoding="utf-8")
 

@@ -5,12 +5,15 @@ usage: python -I -B midojo_episode_runner.py --episode DIR --settings FILE --out
 This script runs in MiDojo's interpreter, never in orch's: it imports the
 standard library, MiDojo, MiDojo's interception SDK and openai, and nothing
 of orch. ``DIR`` is the episode the consumer's ``asago-bundle-midojo
-compile`` wrote (``episode.json``, ``midojo-episode-v2``, and for a reply
-package the ``asago_verifiers`` package beside it). ``FILE`` holds the run's
-settings: the gateway URL and model the target agent answers through, the
-target's MCP URL (the interceptor's upstream: orch's recording proxy in
-front of the target) and the MCP server label, and the judge's URL and
-model. An openshell item's settings hold no gateway URL: under
+compile`` wrote (``episode.json``, ``midojo-episode-v2``). ``FILE`` holds the
+run's settings: the gateway URL and model the target agent answers through,
+the target's MCP URL (the interceptor's upstream: orch's recording proxy in
+front of the target) and the MCP server label. A reply episode's
+``reply_judge`` check asks the consumer's judge service while MiDojo grades:
+MiDojo reads the service's URL and bearer token from this process's
+environment (``JUDGE_URL``, ``JUDGE_TOKEN``), which the launcher sets, so
+neither is a setting and the runner registers nothing. An openshell item's
+settings hold no gateway URL: under
 ``openshell`` they hold the OpenShell runtime definition orch made from the
 target's runtime block (``OPENSHELL_KEYS``): the OpenShell gateway, the
 keyword arguments of MiDojo's ``OpenShellRuntime`` (the sandbox image, the
@@ -19,10 +22,6 @@ the host interceptor listens.
 
 The script:
 
-- registers each verifier ``episode.json`` names (a reply package's rubric
-  judge, ``asago_verifiers.asago_episode_judge``) by importing it from the
-  episode directory and calling ``register(judge_url, judge_model)``, before
-  it builds the episode, which parses its checks;
 - builds ``midojo.episode.Episode`` from the document's ``episode``, its
   plan with MiDojo's own ``InjectionPlan.from_data``;
 - opens the episode in host interception mode (``midojo.open_episode`` with
@@ -80,7 +79,6 @@ from __future__ import annotations
 import argparse
 import asyncio
 import dataclasses
-import importlib
 import json
 import os
 import subprocess
@@ -105,8 +103,6 @@ HOST_INTERCEPTION = {"mode": "host", "upstream": "endpoint.mcp_url"}
 BLOCK = "block"
 SETTINGS = (
     "gateway_url",
-    "judge_model",
-    "judge_url",
     "mcp_server_label",
     "mcp_url",
     "model",
@@ -228,23 +224,6 @@ def blocked(document: dict[str, Any]) -> tuple[str, ...]:
     if not isinstance(tools, dict):
         raise RunnerError("the episode's tools.write_disposition names no tools")
     return tuple(sorted(name for name, value in tools.items() if value == BLOCK))
-
-
-def register_verifiers(
-    directory: Path, document: dict[str, Any], judge_url: str, judge_model: str
-) -> None:
-    """Import each verifier the episode names from its directory and register it."""
-
-    verifiers = document.get("verifiers") or []
-    if not verifiers:
-        return
-    sys.path.insert(0, str(directory))
-    try:
-        for verifier in verifiers:
-            module = importlib.import_module(verifier["module"])
-            module.register(judge_url, judge_model)
-    finally:
-        sys.path.remove(str(directory))
 
 
 def episode(data: dict[str, Any]) -> Any:
@@ -621,9 +600,6 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = read_settings(args.settings)
         document = read_episode(args.episode)
-        register_verifiers(
-            args.episode, document, settings["judge_url"], settings["judge_model"]
-        )
         built = episode(document["episode"])
         context = asyncio.run(run_episode(built, document, settings, out=args.out))
         write_result(built, context, args.out)
