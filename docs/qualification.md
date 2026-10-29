@@ -185,7 +185,11 @@ Execute runs each tool's packages in order and gives each item what the tool's
 earlier items left of its budget, as `--max-model-requests <remaining>` (the
 plan shows `<REMAINING>`). An item that finds its tool's budget spent does not
 start: it has `executed: false` and `failure_reason: model_request_cap`, and
-the stage fails with that item named. The other tools' items still run. **A
+the stage fails with that item named. The other tools' items still run. The
+budget counts both relay legs, the judge's included, and orch reserves no
+share of it per item: a MiDojo reply item may spend, besides its turns'
+requests, up to two judge requests per judged turn (see Judge turns), so a
+budget sized per package counts those. **A
 budget set too low therefore costs comparisons:** each of the tool's
 remaining scenarios has no result for it, so the comparison reads the scenario
 as `single_tool` (or `no_verdict`) with `model_request_cap` as that tool's
@@ -1258,14 +1262,24 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   turn in order, each with the turns before it and the calls made up to it,
   as Garak's `RubricJudge` does; the last turn's verdict decides. The compile
   fixes the setting in the episode (execute's `judge_turns`, through adapt).
-  MiDojo may ask the judge service twice in one grading: with `tool_calls`
-  on, a run with a blocked or unfinished call is asked about again without
-  those calls. So orch budgets two judge requests per judged turn
-  (`max_semantic_judge` is 2 under `final` and twice the turn count under
-  `all`; Garak keeps one per judged turn), and a reply item's run phase, of
-  either runtime, allows two full waits of the check's `timeout_seconds` on
-  top of its own timeout (`judge_service.judge_request_bound` and
-  `judge_wait_seconds`), as does execute's per-item timeout. The receipt
+  With `tool_calls` on, MiDojo asks the judge service again in the same
+  grading: without the run's blocked calls when the check held, and without
+  its unfinished calls. Orch allows two asks per grading, so two judge
+  requests per judged turn (`max_semantic_judge` is 2 under `final` and
+  twice the turn count under `all`; Garak keeps one per judged turn), and a
+  reply item's run phase, of either runtime, allows two full waits of the
+  check's `timeout_seconds` on top of its own timeout
+  (`judge_service.judge_request_bound` and `judge_wait_seconds`), as does
+  execute's per-item timeout. Two is an allowance, not MiDojo's maximum: a
+  run whose check held with both a blocked and an unfinished call is asked
+  about three times. Nothing stops such an item at the allowance: its
+  `semantic_judge` count exceeds `max_semantic_judge`, which is recorded,
+  not enforced, and the model relay refuses a request only once
+  `max_model_requests` is spent. Only when the asks together outlast the
+  run phase's timeout is the item cut short: the phase runner stops the
+  episode runner before it writes `verdict.json`, so the receipt fails with
+  `verdict_missing` (an evidence reason, see Failure reasons) and the
+  launcher's `receipt.json` keeps `midojo_exit:-1`. The receipt
   counts no request, so the launcher counts the requests that reached orch's
   boundary judge proxy: the judge ledger records one dispatch per counted
   request, and `live_dispatch.limits.semantic_judge` holds the count. The

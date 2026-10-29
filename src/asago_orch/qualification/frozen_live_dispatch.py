@@ -325,9 +325,11 @@ def _judge_limit(
     """Allow one judge request per judged turn and ask.
 
     The judged turns are the final one, or each turn when ``judge_turns`` is
-    ``all``. ``judge_asks`` is how many times the tool may ask the judge
-    about the same turn: once for Garak, twice for MiDojo, whose
-    ``reply_judge`` asks again without a run's blocked or unfinished calls.
+    ``all``. ``judge_asks`` is how many asks of the judge about the same
+    turn the tool is allowed: one for Garak, two for MiDojo, whose
+    ``reply_judge`` asks again without a run's blocked or unfinished calls
+    (and may ask a third time, past the allowance). The limit is recorded;
+    nothing stops a run that exceeds it.
     """
 
     if judge_turns not in JUDGE_TURNS:

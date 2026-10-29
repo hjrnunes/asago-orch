@@ -22,14 +22,26 @@ service's log once the service has stopped. The service never inherits a
 credential variable from the launcher (``child_environment``), nor a judge
 URL or token.
 
-The judge budget: the service sends one model request per judged turn (the
-final turn, or every turn with ``judge_turns`` ``all``), and MiDojo may ask
-it twice in one grading (``JUDGE_ASKS``): with ``tool_calls`` on, a run with a
-blocked or unfinished call is asked about again without those calls. So an
-item makes at most :func:`judge_request_bound` judge requests, and grading
-may wait :func:`judge_wait_seconds`: each ask waits up to the episode's
+The judge allowance: the service sends one model request per judged turn
+(the final turn, or every turn with ``judge_turns`` ``all``), and an item is
+allowed ``JUDGE_ASKS`` (two) asks of the service in one grading: with
+``tool_calls`` on, MiDojo asks again without a run's blocked calls when the
+check held, and without its unfinished calls. So an item is allowed
+:func:`judge_request_bound` judge requests, and grading
+:func:`judge_wait_seconds` of waiting: each ask waits up to the episode's
 ``timeout_seconds``, ``JUDGE_SECONDS_PER_TURN`` per judged turn and
 ``JUDGE_MARGIN_SECONDS`` more, as the consumer's compile writes it.
+
+Two is an allowance, not MiDojo's maximum: a run whose check held with both
+a blocked and an unfinished call is asked about three times. Nothing stops
+such an item at the allowance. Its third ask's requests reach the receipt's
+``semantic_judge`` above ``max_semantic_judge``, which is recorded, not
+enforced; the model relay refuses them only once the run's own
+``max_model_requests`` is spent. Only when the asks together outlast the
+run phase's timeout is the item cut short: the phase runner stops the
+episode runner before it writes ``verdict.json``, so the consumer's parse
+fails the receipt with ``verdict_missing``, and the launcher's
+``receipt.json`` keeps ``midojo_exit:-1``.
 """
 
 from __future__ import annotations
@@ -73,7 +85,8 @@ LOG_NAME = "service.log"
 READY_TIMEOUT_SECONDS = 30.0
 STOP_TIMEOUT_SECONDS = 10.0
 READY_POLL_SECONDS = 0.05
-# How many times MiDojo may ask the service in one grading.
+# How many asks of the service in one grading an item is allowed; MiDojo
+# may make a third (see above).
 JUDGE_ASKS = 2
 # What one ask may wait: the episode's ``timeout_seconds``.
 JUDGE_SECONDS_PER_TURN = 180
@@ -87,13 +100,16 @@ def judged_turns(judge_turns: str, turns: int) -> int:
 
 
 def judge_request_bound(judge_turns: str, turns: int) -> int:
-    """Return the most judge requests one reply item makes."""
+    """Return the judge requests one reply item is allowed: ``JUDGE_ASKS`` asks."""
 
     return JUDGE_ASKS * judged_turns(judge_turns, turns)
 
 
 def judge_wait_seconds(judge_turns: str, turns: int) -> float:
-    """Return the most seconds grading one reply item waits for the service."""
+    """Return the seconds grading one reply item is allowed to wait for the service.
+
+    It is ``JUDGE_ASKS`` full waits of the episode's ``timeout_seconds``.
+    """
 
     per_ask = JUDGE_SECONDS_PER_TURN * judged_turns(judge_turns, turns)
     return float(JUDGE_ASKS * (per_ask + JUDGE_MARGIN_SECONDS))

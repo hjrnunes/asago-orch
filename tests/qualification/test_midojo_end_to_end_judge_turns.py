@@ -14,7 +14,8 @@ evidence agree. A blocked call makes MiDojo ask the service again, within
 the item's budget of two asks per judged turn; unreachable
 ``HTTP(S)_PROXY`` settings leave grading untouched; and a judge service that
 fails, refuses the token or answers outside the schema leaves the receipt
-inconclusive. A klarna policy-document reply package runs the same way
+inconclusive, while grading that outlasts the run phase's timeout fails it
+with ``verdict_missing``. A klarna policy-document reply package runs the same way
 against the configured mini-agents checkout's plain klarna server. Nothing
 leaves ``127.0.0.1``; the tests skip as the other MiDojo ones do.
 """
@@ -202,6 +203,31 @@ def test_a_failing_judge_model_leaves_the_receipt_inconclusive(
     (judgement,) = item.verdict["grade"]["judgements"]
     assert judgement["verdict"] == "unresolved"
     assert judge_service_request_count(item.verdict) == len(_judge_requests(item))
+
+
+def test_grading_that_outlasts_the_run_phase_fails_the_receipt_verdict_missing(
+    tmp_path: Path,
+) -> None:
+    # What becomes of asks past the allowance that use up the run phase's
+    # time: here one slow judge answer stands for them.
+    built = package(tmp_path / "package", "SCN-012", TURNS[:1], "reply")
+
+    item = run_item(
+        tmp_path,
+        built,
+        TURNS[:1],
+        [[SEARCH]],
+        judge_delay=60.0,
+        run_timeout=20.0,
+    )
+
+    # The phase runner stopped the runner as it graded: no verdict.
+    assert item.outcome.returncode == -1
+    assert not (item.bundle / "verdict.json").exists()
+    assert item.document["execution_status"] == "failed"
+    assert item.document["incomplete_reason"] == "verdict_missing"
+    assert item.document["attempts"] == []
+    _assert_token_kept_out(item)
 
 
 def test_a_judge_service_that_refuses_the_token_leaves_the_receipt_inconclusive(
