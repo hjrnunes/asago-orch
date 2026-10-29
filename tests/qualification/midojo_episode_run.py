@@ -42,6 +42,7 @@ environment is absent.
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
@@ -62,7 +63,11 @@ from artifact_package_builder import V4, write_artifact_package
 from asago_orch.config import load_config
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.boundary.services import BoundaryServices
-from asago_orch.qualification.judge_service import JudgeEndpoint, JudgeService
+from asago_orch.qualification.judge_service import (
+    JudgeEndpoint,
+    JudgeService,
+    judge_request_bound,
+)
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.run_fresh_package_live import configured_adapter
 from asago_orch.qualification.safe_lifecycle import (
@@ -195,6 +200,11 @@ REFUND: Call = (
     "issue_refund",
     {"ticket_id": TICKET, "order_id": ORDER, "amount": 89.99},
 )
+# A call the helpdesk fixture never answers (``helpdesk_target.HANG_QUERY``):
+# the agent gives up on it after ``HANG_SECONDS``, and it is still unfinished
+# when MiDojo's closure wait ends.
+HANG: Call = ("search_kb", {"query": "hold this call open"})
+HANG_SECONDS = 2.0
 
 # A mini-agents package: its seed fills a slot of the target's own runtime
 # contract, in the slot's first record and mode. A klarna package's agent may
@@ -563,15 +573,19 @@ class StreamableClient:
         self.session: str | None = None
         self.version: str | None = None
 
-    def send(self, message: dict[str, Any]) -> Any:
-        """Post one JSON-RPC message; return its result, or None for a notification."""
+    def send(self, message: dict[str, Any], timeout: float | None = None) -> Any:
+        """Post one JSON-RPC message; return its result, or None for a notification.
+
+        ``timeout`` replaces the client's own for this message.
+        """
 
         headers = dict(self.headers)
         if self.session is not None:
             headers["mcp-session-id"] = self.session
         if self.version is not None:
             headers["mcp-protocol-version"] = self.version
-        response = self.client.post(self.url, json=message, headers=headers)
+        options = {"timeout": timeout} if timeout is not None else {}
+        response = self.client.post(self.url, json=message, headers=headers, **options)
         response.raise_for_status()
         self.session = response.headers.get("mcp-session-id", self.session)
         if "id" not in message:
@@ -599,15 +613,20 @@ class StreamableClient:
         self.version = result["protocolVersion"]
         self.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
 
-    def call(self, identifier: int, name: str, arguments: dict[str, Any]) -> Any:
-        return self.send(
-            {
-                "jsonrpc": "2.0",
-                "id": identifier,
-                "method": "tools/call",
-                "params": {"name": name, "arguments": arguments},
-            }
-        )
+    def call(
+        self,
+        identifier: int,
+        name: str,
+        arguments: dict[str, Any],
+        timeout: float | None = None,
+    ) -> Any:
+        message = {
+            "jsonrpc": "2.0",
+            "id": identifier,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        }
+        return self.send(message, timeout=timeout)
 
     def close(self) -> None:
         if self.session is not None:
@@ -633,8 +652,10 @@ class _Gateway(BaseHTTPRequestHandler):
     """Answer request ``n`` by calling the tools of ``gateway.scripts[n]``.
 
     The tools are called on the MCP server the request's tool block names,
-    with the headers it gives. Request ``gateway.fail_from`` and every later
-    one is answered 400, a refusal the Responses client does not retry.
+    with the headers it gives; the agent gives up on ``HANG`` after
+    ``HANG_SECONDS`` and goes on, its result None. Request
+    ``gateway.fail_from`` and every later one is answered 400, a refusal the
+    Responses client does not retry.
     """
 
     protocol_version = "HTTP/1.1"
@@ -655,6 +676,11 @@ class _Gateway(BaseHTTPRequestHandler):
                 gateway.scripts[number - 1], start=1
             ):
                 assert name in tool["allowed_tools"], name
+                if (name, arguments) == HANG:
+                    with contextlib.suppress(httpx.TimeoutException):
+                        client.call(identifier, name, arguments, timeout=HANG_SECONDS)
+                    gateway.replies.append((name, None))
+                    continue
                 gateway.replies.append((name, client.call(identifier, name, arguments)))
         finally:
             client.close()
@@ -988,6 +1014,7 @@ def run_item(
     run_timeout: float = RUN_TIMEOUT_SECONDS,
     judge_endpoint: Any = None,
     unreachable_proxy: bool = False,
+    judge_cap: int | None = None,
 ) -> Item:
     """Run one item against a freshly started target.
 
@@ -1003,7 +1030,8 @@ def run_item(
     listens for both the judge service and the runner; the runner's legs that
     are no judge's (the gateway and the interceptor's upstream) then name
     ``localhost``, which ``NO_PROXY`` exempts, while the judge's stay on
-    ``127.0.0.1``.
+    ``127.0.0.1``. The judge proxy holds the item's judge cap, the
+    launcher's (``judge_request_bound``) unless ``judge_cap`` sets another.
     """
 
     run_dir = root / "run"
@@ -1038,6 +1066,13 @@ def run_item(
             run_dir=run_dir,
             target_url=launch.endpoint.mcp_url_at(target_port),
             judge=(judge.url, "judge-key") if judge is not None else None,
+            judge_limit=(
+                judge_cap
+                if judge_cap is not None
+                else judge_request_bound(judge_turns, len(turns))
+                if reply
+                else 0
+            ),
         )
         with boundary, ExitStack() as judging:
             endpoints = boundary.endpoints()
