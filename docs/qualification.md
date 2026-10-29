@@ -1341,14 +1341,21 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   still fails the run when it refuses a request the judge cap admitted (see
   Model requests).
 - **Ungraded conversations.** When the conversation MiDojo recorded is not
-  the planned one, the judge grades no turn, sends no request, and leaves the
-  check unknown, naming why: `judge_turns_missing` (no turns),
+  the planned one, the consumer's judge service grades no turn, sends no
+  model request, and answers `unresolved`, naming why in its answer's
+  `rationale`: `judge_turns_missing` (no turns),
   `judge_turn_count_mismatch`, `judge_turn_message_mismatch`,
   `judge_turn_reply_missing` (a turn without reply text), or, under `all`
   with more than one turn, `judge_call_turn_invalid` (a call without a turn
-  the judge can place). The run still completes. Execute records the item as
-  `detector_outcome: inconclusive` with the reason, and the launcher
-  receipt's `observation.reason` is the reason.
+  the judge can place). MiDojo keeps that answer, the reason with it, in the
+  grade's `judgements` in `verdict.json`, and puts none of the service's text
+  in its own reasons: it leaves the check unknown with its own reason, the
+  check's label and `the judge service left it unresolved (request
+  sha256:<id>)`, as `security_reason`. The run still completes. Execute
+  records the item as `detector_outcome: inconclusive` with MiDojo's reason
+  as the judge's reason, and the launcher receipt's `observation.reason` is
+  MiDojo's reason too, so the `judge_turn_*` name is read from the grade's
+  `judgements`, not from the receipt.
 
 #### The openshell runtime
 
@@ -1752,9 +1759,10 @@ its first turn's `retrieve_policy` result.
 `tests/qualification/test_midojo_judge_turns.py` runs the same shape of item
 through the launcher with a stand-in adapter and interpreter, offline and
 without MiDojo. It covers the judge budget and ledger under each setting
-(counted at the boundary judge, two asks per judged turn allowed), the five
-ungraded reasons, a judge service that failed, a failed turn, and the
-evidence-integrity reasons, which leave no runtime status and no attempt.
+(counted at the boundary judge, three asks per judged turn allowed), the five
+ungraded reasons (each given as the grade's reason by the stand-in adapter),
+a judge service that failed, a failed turn, and the evidence-integrity
+reasons, which leave no runtime status and no attempt.
 `tests/qualification/test_judge_service.py` covers the service's lifecycle
 with a stand-in executable: its port, environment and token, its stop after
 a run that succeeded or failed and before the proxy's exchanges are written,
