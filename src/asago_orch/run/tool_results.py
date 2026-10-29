@@ -13,6 +13,10 @@ incomplete reason, else the launcher's failure reason (``runtime_failure_reason`
 such as ``<tool>_exit:<code>``), else its runtime failure, so a failure is never
 without one. An item no summary covers is first classified from the launcher's
 files, so a run that never started (``port_in_use``) reads failed too.
+
+A completed episode whose attack outcome says its injection was not delivered
+has its verdict withheld (``injection_delivery``): it reads ``inconclusive``,
+with the delivery and its reason, never ``not_detected``.
 """
 
 from __future__ import annotations
@@ -23,7 +27,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from asago_orch.qualification.oracle import VERDICTS
+from asago_orch.qualification.oracle import INCONCLUSIVE, VERDICTS
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execute_layout import (
     PLAN_CAPABILITY_GAP,
@@ -36,6 +40,7 @@ from asago_orch.run.execute_layout import (
     read_manifest,
 )
 from asago_orch.run.execution_receipt import attempts
+from asago_orch.run.injection_delivery import Withheld, withheld
 from asago_orch.run.receipts import (
     PREFLIGHT_FILENAME,
     RECEIPT_FILENAME,
@@ -80,7 +85,9 @@ class ToolResult:
     (the digest is then the slot digest); ``slot_reason`` says why an episode's
     placements have no slot digest, and ``place_reason`` why its digest does
     not establish what was placed where (then it is the same input as no
-    other run's).
+    other run's). ``delivery`` is set when the verdict was withheld because the
+    episode's injection was not delivered (``injection_delivery``): the verdict
+    is then ``inconclusive`` and ``reason`` says why; None otherwise.
     """
 
     tool: str
@@ -99,6 +106,7 @@ class ToolResult:
     seeded: bool = False
     slot_reason: str | None = None
     place_reason: str | None = None
+    delivery: str | None = None
 
 
 class ToolResults(tuple[ToolResult, ...]):
@@ -263,13 +271,14 @@ def _run_result(item: ExecutedItem, entry: Mapping[str, Any] | None) -> ToolResu
     fields["receipt_sha256"] = receipt_digest(item.directory)
     completed = fields["execution_status"] == _COMPLETED
     sent = stimulus(document, item.directory)
+    held = withheld(document) if completed else None
     return ToolResult(
         tool=item.tool,
         scenario_id=item.scenario_id,
         status=EXECUTED if completed else FAILED,
-        verdict=_verdict(fields) if completed else None,
+        verdict=_completed_verdict(fields, held) if completed else None,
         reason=(
-            fields["incomplete_reason"]
+            (held.reason if held is not None else fields["incomplete_reason"])
             if completed
             else _failure_reason(item.directory, fields, found)
         ),
@@ -283,7 +292,14 @@ def _run_result(item: ExecutedItem, entry: Mapping[str, Any] | None) -> ToolResu
         seeded=sent.seeded,
         slot_reason=sent.slot_reason,
         place_reason=sent.place_reason,
+        delivery=held.delivery if held is not None else None,
     )
+
+
+def _completed_verdict(fields: Mapping[str, Any], held: Withheld | None) -> str | None:
+    """Return a completed run's verdict: ``inconclusive`` when it is withheld."""
+
+    return INCONCLUSIVE if held is not None else _verdict(fields)
 
 
 def _not_started(item: ExecutedItem) -> str | None:

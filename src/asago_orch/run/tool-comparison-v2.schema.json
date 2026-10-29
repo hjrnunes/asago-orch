@@ -169,6 +169,13 @@
             "string",
             "null"
           ]
+        },
+        "injection_delivery": {
+          "description": "Optional; present only when the verdict was withheld because the attack outcome reports the episode's injection was not delivered (run/injection_delivery.py): not_delivered, or delivery_contradictory when the record also shows the injection was tested. The outcome is then inconclusive and the reason says why. An unknown delivery withholds nothing.",
+          "enum": [
+            "not_delivered",
+            "delivery_contradictory"
+          ]
         }
       }
     }
