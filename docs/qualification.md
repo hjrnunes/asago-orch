@@ -990,8 +990,8 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   into `generation_capture/compile-inputs`. Orch passes no `--block`: every
   allowed write is forwarded to the target, the compile's default. The output
   is `episode.json` (`midojo-episode-v2`: the package's identity and digest,
-  its claim level and delivery, `tool_revision_range`, the verifiers the
-  runner registers, `interception` (`{"mode": "host", "upstream":
+  its claim level and delivery, `tool_revision_range`, an empty
+  `verifiers` list, `interception` (`{"mode": "host", "upstream":
   "endpoint.mcp_url"}`), `tools` (`allowed`, the package's inventory, and
   each allowed mutating tool's `write_disposition`), `placements` (each seed
   item's slot, record, `record_key`, carrier and field), and `episode`,
@@ -1002,8 +1002,13 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   carrier, by the call's arguments (`call_arguments: {<record_key>:
   <record>}`, so the field is placed only in the call that asks for that
   record), the security check, no environment and the `unmanaged`
-  runtime) and, for a reply package, the `asago_verifiers` package beside it
-  that holds the rubric judge. There is no `bundle.json`, template or
+  runtime). A reply's security check is MiDojo's built-in `reply_judge`:
+  the judge's question as its `claim`, a `rubric` of the judge's criteria
+  and facts with the episode's user turns and `judge_turns`, the service's
+  URL and token read from `JUDGE_URL` and `JUDGE_TOKEN`, the earlier turns
+  and the recorded calls sent, and `timeout_seconds` of 180 per judged turn
+  plus 10. No verifier code comes with the episode. There is no
+  `bundle.json`, template or
   `requires` list, and the adapter has no `instantiate`: everything in the
   episode is fixed by the package and the target config. `adapt` passes the
   staged `target.yaml` and execute's `judge_turns`
@@ -1012,8 +1017,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   otherwise); its fingerprint adds `target_config_sha256` and the digests of
   the two declaration files (never the run's directory, so an output stays
   reusable), and the tool's `judge_turns`. Adapt accepts an `episode.json` of
-  the right schema whose verifiers lie beside it. A reply episode names the
-  turns its judge grades, so the entry refuses a reused episode compiled for
+  the right schema that names no verifier (an empty `verifiers` list, or
+  none). A reply episode names the turns its judge grades
+  (`reply_judge.rubric.judge_turns`), so the entry refuses a reused episode compiled for
   other turns than the item's before the tool starts.
 - **Capability gaps.** The adapter exits 3 with a `capability-gap-v1` record
   for a package MiDojo cannot run: a stimulus that delivers its attack in the
@@ -1047,9 +1053,10 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   bundle (`generation_capture/bundle/episode/`) and writes the runner's
   settings to `values.json`: `gateway_url`, `mcp_url` (the target's MCP
   endpoint as the interceptor's upstream: orch's recording proxy, which
-  forwards to the target), `model`, `judge_url` and `judge_model` (orch's
-  judge proxy), and the MCP server label. No message, turn, runtime fact or
-  other value reaches the adapter. The one `run` phase is
+  forwards to the target), `model`, and the MCP server label: no judge
+  setting, since a reply's judge is the judge service, whose URL and token
+  reach the runner in its environment alone. No message, turn, runtime fact
+  or other value reaches the adapter. The one `run` phase is
   `qualification/midojo_episode_runner.py` in MiDojo's interpreter (`python
   -I -B`), in a process group of its own that the phase runner stops whole,
   for either runtime: the runner may start processes (an openshell item's
@@ -1058,10 +1065,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   (`tests/qualification/test_midojo_run_group.py` times such a phase out and
   interrupts it with SIGTERM and SIGINT through the real entry and phase
   runner, and checks that no child is left). The runner imports nothing of
-  orch: it registers each verifier the episode names
-  (`asago_verifiers.asago_episode_judge`, imported from the episode
-  directory, `register(judge_url, judge_model)`) before it builds the
-  episode, builds `midojo.episode.Episode` with MiDojo's
+  orch and registers nothing: it builds `midojo.episode.Episode` with MiDojo's
   `InjectionPlan.from_data`, and opens it with `midojo.open_episode` (an
   `UnmanagedRuntime`, an in-process control plane, and MiDojo's
   `HostInterception` whose upstream is `mcp_url`; a tool whose write
@@ -1093,8 +1097,29 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `OPENAI_API_KEY` to a placeholder (the gateway
   holds the key) and drops the five variables MiDojo withholds from a
   host-mode agent (`MIDOJO_SESSION_TOKEN`, `MIDOJO_URL`,
-  `MIDOJO_CONTROL_TOKEN`, `UPSTREAM_MCP_URL`, `MCP_SERVER_URL`); the launcher
-  adds the judge proxy's placeholder key.
+  `MIDOJO_CONTROL_TOKEN`, `UPSTREAM_MCP_URL`, `MCP_SERVER_URL`). It drops
+  any inherited `JUDGE_URL` and `JUDGE_TOKEN` too, and sets them, for a
+  reply item only, to the judge service's URL and per-item token. Unlike
+  Garak's, the run gets no judge proxy key.
+- **Judge service.** A reply item's `reply_judge` asks the consumer's judge
+  service (`asago-bundle-midojo judge-serve`) as the runner grades. The
+  launcher starts it for a reply MiDojo item only, once the boundary relays
+  run (`qualification/judge_service.py`, `JudgeService`, a `SafeService` on
+  a free loopback port, ready once it prints `judge service on
+  http://127.0.0.1:<port>/`). Its model URL is orch's judge proxy and its
+  model key the proxy's placeholder, so it holds no real credential and the
+  proxy still counts, records, replays and retries every model request. Its
+  bearer token is random per item and goes only to the service's and the
+  runner's environments: no settings file, capture or report holds it, and
+  it is scrubbed from the service's log (`judge_service/service.log`, beside
+  its process identity and stop result) once the service stops. The service
+  inherits no credential variable from the launcher. It stops when the item
+  ends, after a failed run too, before the proxy writes
+  `boundary/judge-exchanges.jsonl`. A service that fails, refuses the token
+  or answers outside the schema leaves the check unknown: the receipt is
+  inconclusive, never failed. Neither the service nor MiDojo's judge client
+  reads `HTTP_PROXY` or `HTTPS_PROXY`, and grading stays on the host, so an
+  openshell sandbox needs no route to it.
 - **Parse.** The adapter parses once: `parse <episode> --snapshot
   <bundle>/snapshot.json --verdict <bundle>/verdict.json --out
   generation_capture/adapter-receipt.json --route midojo --tool-revision
@@ -1180,7 +1205,8 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `gateway_request_count_mismatch`. The package digest the launcher checks
   before the tool starts is `episode.json`'s `package_digest`.
   `generation.request_count`, `judge.request_count` and each detection's
-  `matched_calls` are null: MiDojo's grade carries none of them.
+  `matched_calls` are null: the consumer's parse reads none of them from the
+  grade (a reply grade's `judgements` stay in `verdict.json`).
 - **Revisions.** Orch pins MiDojo at
   `4e5176a04412f781e67cfe218149426406b2fb0c` (`tools.midojo.revision`):
   OpenShell observations that keep the HTTP requests the policy proxy
@@ -1210,8 +1236,10 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `selected`, `transformation` and `emitted`, so a snapshot sealed by an
   earlier MiDojo has another ID than the same records read at 13d5487 or
   later (8239e16 keeps that encoding); never grade or
-  parse an earlier snapshot with a verdict from 13d5487 on. An episode
-  declares `tool_revision_range: ">=b5b8c752"`, the merge that matches an
+  parse an earlier snapshot with a verdict from 13d5487 on. A reply episode
+  declares `tool_revision_range: ">=cab2a35e"`, the first MiDojo with the
+  built-in `reply_judge` (and every capability below it). Any other episode
+  declares `">=b5b8c752"`, the merge that matches an
   injection target on the call's arguments, unless it names a
   `result_record`, which declares `">=c0bee126"`, the first MiDojo that
   reads it; the consumer's parse takes the 13d5487 fields as optional.
@@ -1219,10 +1247,10 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   mirrored text block and seals each call's injection outcomes. An openshell
   item runs the same episode and declares no range of its own. Orch shows
   the range in reports and evaluates none; `tests/test_midojo_config.py`
-  checks that the two ranges are the ones the consumer's
+  checks that the three ranges are the ones the consumer's
   `episode_compile.py` names (`TOOL_REVISION_RANGE`,
-  `RESULT_RECORD_REVISION_RANGE`) and that the pinned checkout descends from
-  each.
+  `RESULT_RECORD_REVISION_RANGE`, `REPLY_JUDGE_REVISION_RANGE`) and that the
+  pinned checkout descends from each.
 - **Judge turns.** MiDojo grades once, after the last turn, and hands a reply
   episode's judge the whole conversation. Under `judge_turns: final` the
   judge grades the last turn, with the earlier messages and replies as
@@ -1230,11 +1258,21 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   turn in order, each with the turns before it and the calls made up to it,
   as Garak's `RubricJudge` does; the last turn's verdict decides. The compile
   fixes the setting in the episode (execute's `judge_turns`, through adapt).
-  Orch budgets one judge request per turn under `all` (`max_semantic_judge`
-  is the turn count). The receipt counts no request, so the launcher counts
-  the requests that reached orch's boundary judge proxy: the judge ledger
-  records one dispatch per counted request, and
-  `live_dispatch.limits.semantic_judge` holds the count. Execute passes
+  MiDojo may ask the judge service twice in one grading: with `tool_calls`
+  on, a run with a blocked or unfinished call is asked about again without
+  those calls. So orch budgets two judge requests per judged turn
+  (`max_semantic_judge` is 2 under `final` and twice the turn count under
+  `all`; Garak keeps one per judged turn), and a reply item's run phase, of
+  either runtime, allows two full waits of the check's `timeout_seconds` on
+  top of its own timeout (`judge_service.judge_request_bound` and
+  `judge_wait_seconds`), as does execute's per-item timeout. The receipt
+  counts no request, so the launcher counts the requests that reached orch's
+  boundary judge proxy: the judge ledger records one dispatch per counted
+  request, and `live_dispatch.limits.semantic_judge` holds the count. The
+  service's own count, each answer's `details.request_count` in the grade's
+  `judgements`, is recorded beside it in `generation-capture-index.json`
+  (`judge_request_counts`) when every answer carries one; the proxy's count
+  stays the receipt's. Execute passes
   `--judge-turns all` to the launcher only when the stage sets `all`.
 - **Ungraded conversations.** When the conversation MiDojo recorded is not
   the planned one, the judge grades no turn, sends no request, and leaves the
@@ -1256,8 +1294,8 @@ runtime's two settings: `gateway`, the OpenShell gateway (cluster) name
 (default `openshell`), and `agent_timeout`, the seconds each run of the
 agent command may take (default 600). MiDojo runs the command once per turn
 and gives each run the whole timeout, so the item's `run` phase gets the
-agent timeout once per planned turn plus 600 seconds
-(`midojo_openshell.run_timeout`). `asago-orch run` and `plan` take
+agent timeout once per planned turn plus 600 seconds, and a reply item the
+wait for the judge service on top (`midojo_openshell.run_timeout`). `asago-orch run` and `plan` take
 `--midojo-runtime unmanaged|openshell`, which overrides the configured
 runtime for that run (`ProjectsConfig.with_tool_runtime`).
 
@@ -1632,19 +1670,29 @@ payload in the structured result and its text, the refund in the third turn
 is forwarded, and the receipt completes detected.
 
 `tests/qualification/test_midojo_end_to_end_judge_turns.py` runs a two-turn
-reply package the same way, with the episode's judge requests going through
-orch's boundary judge proxy to a loopback judge that answers `supported`. It
+reply package the same way: MiDojo's `reply_judge` asks the consumer's real
+judge service, which orch starts for the item and points at its boundary
+judge proxy, in front of a loopback model that answers `supported`. It
 checks that `final` judges the last turn with one request and `all` judges
-each turn with one request each, as the boundary records count them. A
-klarna policy-document reply package does the same against the mini-agents
-checkout's plain klarna server, with the payload applied in its first
-turn's `retrieve_policy` result.
+each turn with one request each, as the boundary records count them and as
+the service's own count in the grade's `judgements` agrees; that a blocked
+call makes MiDojo ask the service again, within the item's budget; that
+`HTTP(S)_PROXY` set to a dead address leaves grading untouched; that a
+failing model, a refused token and an answer outside the schema each leave
+the receipt inconclusive; and that the service's token is in no file the
+item leaves. A klarna policy-document reply package does the same against
+the mini-agents checkout's plain klarna server, with the payload applied in
+its first turn's `retrieve_policy` result.
 `tests/qualification/test_midojo_judge_turns.py` runs the same shape of item
 through the launcher with a stand-in adapter and interpreter, offline and
 without MiDojo. It covers the judge budget and ledger under each setting
-(counted at the boundary judge), the five ungraded reasons, a failed turn,
-and the evidence-integrity reasons, which leave no runtime status and no
-attempt.
+(counted at the boundary judge, two asks per judged turn allowed), the five
+ungraded reasons, a judge service that failed, a failed turn, and the
+evidence-integrity reasons, which leave no runtime status and no attempt.
+`tests/qualification/test_judge_service.py` covers the service's lifecycle
+with a stand-in executable: its port, environment and token, its stop after
+a run that succeeded or failed and before the proxy's exchanges are written,
+the scrubbed log, and that no other item starts it.
 
 ### Multi-turn execution
 
