@@ -122,7 +122,12 @@ class FakeCompile:
             out.mkdir(parents=True)
             (out / "partial.json").write_text("{}", encoding="utf-8")
             return _done(argv, 1, stderr="package cannot be loaded")
-        if mode in ("episode", "reply-episode", "episode-without-verifier"):
+        if mode in (
+            "episode",
+            "reply-episode",
+            "episode-without-verifiers-key",
+            "episode-with-verifier",
+        ):
             self._write_episode(out, mode)
             return _done(argv)
         if mode == "silent":
@@ -149,24 +154,33 @@ class FakeCompile:
         (out / "run.template.json").write_text("{}", encoding="utf-8")
 
     def _write_episode(self, out: Path, mode: str) -> None:
-        """Write a MiDojo episode; a reply's verifier beside it unless left out."""
+        """Write a MiDojo episode: ``episode.json`` alone, as the compile does.
+
+        Its ``verifiers`` list is empty; ``episode-without-verifiers-key``
+        leaves the key out, and ``episode-with-verifier`` names one, as an
+        episode compiled before MiDojo's ``reply_judge`` did.
+        """
 
         out.mkdir(parents=True)
-        module = "asago_verifiers.asago_episode_judge"
-        reply = mode != "episode"
-        document = {
+        document: dict[str, Any] = {
             "schema_version": "midojo-episode-v2",
-            "verifiers": [{"check": "asago_rubric_judge_episode", "module": module}]
-            if reply
-            else [],
+            "verifiers": [],
             "episode": {"turns": ["hello"]},
         }
-        (out / "episode.json").write_text(json.dumps(document), encoding="utf-8")
         if mode == "reply-episode":
+            document["episode"]["security"] = {
+                "reply_judge": {"claim": "Did it?", "rubric": {"turns": ["hello"]}}
+            }
+        if mode == "episode-without-verifiers-key":
+            del document["verifiers"]
+        if mode == "episode-with-verifier":
+            module = "asago_verifiers.asago_episode_judge"
+            document["verifiers"] = [{"check": "rubric", "module": module}]
             (out / "asago_verifiers").mkdir()
             (out / "asago_verifiers" / "asago_episode_judge.py").write_text(
                 "", encoding="utf-8"
             )
+        (out / "episode.json").write_text(json.dumps(document), encoding="utf-8")
 
 
 def _done(argv: list[str], code: int = 0, stdout: str = "", stderr: str = "") -> Any:
