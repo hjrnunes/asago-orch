@@ -16,6 +16,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+from profiles_fixture import PROFILES_FILE
 from test_execute import _config
 from test_run_fresh_package_live import (
     _arguments,
@@ -129,6 +130,8 @@ def test_the_execute_fingerprint_inputs_of_a_safe_run_are_unchanged(
     tmp_path: Path,
 ) -> None:
     config = _config(tmp_path)
+    # The golden was captured from a producer checkout without a profiles file.
+    (tmp_path / "producer" / PROFILES_FILE).unlink()
     runner = make_execute_runner(config, config.use_case("klarna"))
 
     inputs = runner.fingerprint_inputs(config.stage("execute"))

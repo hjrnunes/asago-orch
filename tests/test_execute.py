@@ -12,6 +12,12 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS
 from jsonschema import Draft202012Validator
+from profiles_fixture import (
+    PROFILES_FILE,
+    assert_refused_before_any_stage,
+    missing_profiles_message,
+    write_profiles,
+)
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
 from use_case_fixtures import write_use_case_with_target
@@ -49,6 +55,7 @@ def _config(
     paths = {key: tmp_path / key for key in ("orch", "producer", "consumer", "target")}
     for path in paths.values():
         path.mkdir()
+    write_profiles(paths["producer"])
     garak_checkout = tmp_path / "garak" / "checkout"
     garak_checkout.mkdir(parents=True)
     garak_python = tmp_path / "garak" / "venv" / "bin" / "python"
@@ -251,6 +258,64 @@ def test_execute_composes_the_launcher_contract_argv(tmp_path: Path) -> None:
     item = ledger.stage("execute").items[0]
     assert item["argv"] == list(calls[0])
     assert Path(item["log_path"]).read_text(encoding="utf-8") == "fake launcher\n"
+
+
+# --- the profiles file the run checks before any stage ---------------------
+
+
+def test_a_missing_execute_profiles_file_refuses_the_run_before_any_stage(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    profiles = tmp_path / "producer" / PROFILES_FILE
+    profiles.unlink()
+    ledger = _ledger(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+
+    with pytest.raises(ConfigError) as raised:
+        _runner(config, ledger, ("SCN-011",), calls).execute()
+
+    message = missing_profiles_message("execute", profiles)
+    assert str(raised.value) == message
+    assert_refused_before_any_stage(ledger, message)
+    assert calls == []
+
+
+def test_the_run_checks_the_profiles_file_execute_s_setting_names(
+    tmp_path: Path,
+) -> None:
+    other = write_profiles(tmp_path / "elsewhere")
+    config = _config(
+        tmp_path,
+        settings={
+            "launcher": "asago_orch.qualification.run_fresh_package_live",
+            "profile": "gemma4-oc",
+            "profiles_file": str(other),
+            "item_timeout_s": 30,
+        },
+    )
+    (tmp_path / "producer" / PROFILES_FILE).unlink()
+    calls: list[tuple[str, ...]] = []
+
+    result = _runner(config, _ledger(config, tmp_path), ("SCN-011",), calls).execute()
+
+    assert result.succeeded == ("author", "execute")
+    assert calls[0][calls[0].index("--profiles-file") + 1] == str(other)
+
+
+def test_a_run_that_stops_before_execute_does_not_need_its_profiles_file(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    (tmp_path / "producer" / PROFILES_FILE).unlink()
+    calls: list[tuple[str, ...]] = []
+
+    result = _runner(config, _ledger(config, tmp_path), ("SCN-011",), calls).execute(
+        to_stage="author"
+    )
+
+    assert result.succeeded == ("author",)
+    assert calls == []
 
 
 def test_item_argv_passes_the_expected_package_digest_after_the_package(

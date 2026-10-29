@@ -17,6 +17,7 @@ import pytest
 import yaml
 from artifact_package_builder import V4, write_artifact_package
 from evaluate_support import read_json, write_generate
+from profiles_fixture import assert_refused_before_any_stage, missing_profiles_message
 from run_record_builder import create_run_record
 from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixture
     EVALUATOR_HASHES,
@@ -29,7 +30,7 @@ from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixtu
     consumer_preflight,
 )
 
-from asago_orch.config import load_config
+from asago_orch.config import ConfigError, load_config
 from asago_orch.qualification import probe_detector
 from asago_orch.qualification.judge_transport import judge_request_key
 from asago_orch.run import RunRunner
@@ -246,7 +247,7 @@ def _evaluate_config(tmp_path: Path, *, judged: bool):
     return config
 
 
-def _run(
+def _pipeline(
     tmp_path: Path,
     config,
     run_id: str,
@@ -268,9 +269,19 @@ def _run(
             command_runner=_probe_runner(detect, calls if calls is not None else []),
         ),
     }
-    result = RunRunner(config, ledger, use_case=bundle, in_process=stages).execute(
-        to_stage="evaluate"
-    )
+    return ledger, RunRunner(config, ledger, use_case=bundle, in_process=stages)
+
+
+def _run(
+    tmp_path: Path,
+    config,
+    run_id: str,
+    detect: FakeDetect,
+    calls: list[tuple[str, ...]] | None = None,
+    **options: Any,
+):
+    ledger, runner = _pipeline(tmp_path, config, run_id, detect, calls, **options)
+    result = runner.execute(to_stage="evaluate")
     assert "evaluate" in result.succeeded
     return ledger
 
@@ -472,6 +483,45 @@ def test_a_judged_reply_package_is_checked_and_its_judge_saved(
         "judge": ("gemma4-oc", producer / "config" / "profiles.yaml")
     }
     assert runner.reuse_output(stage) == ("probes", "*/judge-*.json")
+
+
+def test_a_missing_judge_profiles_file_refuses_the_run_before_any_stage(
+    tmp_path: Path,
+) -> None:
+    config = _evaluate_config(tmp_path, judged=True)
+    profiles = config.repository("producer").path / "config" / "profiles.yaml"
+    profiles.unlink()
+    calls: list[tuple[str, ...]] = []
+    ledger, runner = _pipeline(tmp_path, config, "run-missing", FakeDetect(), calls)
+
+    with pytest.raises(ConfigError) as raised:
+        runner.execute(to_stage="evaluate")
+
+    message = missing_profiles_message("evaluate", profiles)
+    assert str(raised.value) == message
+    assert_refused_before_any_stage(ledger, message)
+    assert calls == []
+
+
+def test_a_run_that_stops_before_evaluate_does_not_need_its_judge_profiles(
+    tmp_path: Path,
+) -> None:
+    config = _evaluate_config(tmp_path, judged=True)
+    (config.repository("producer").path / "config" / "profiles.yaml").unlink()
+    _, runner = _pipeline(tmp_path, config, "run-before", FakeDetect())
+
+    result = runner.execute(to_stage="execute")
+
+    assert "execute" in result.succeeded
+    assert "evaluate" not in result.succeeded
+
+
+@pytest.mark.usefixtures("consumer_packages")
+def test_an_unjudged_evaluate_does_not_need_a_profiles_file(tmp_path: Path) -> None:
+    config = _evaluate_config(tmp_path, judged=False)
+    assert not (config.repository("producer").path / "config").exists()
+
+    _run(tmp_path, config, "run-unjudged", FakeDetect())
 
 
 @pytest.mark.usefixtures("consumer_packages")
