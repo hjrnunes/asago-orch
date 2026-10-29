@@ -1,6 +1,7 @@
 """Tests for the projects configuration loader."""
 
 import dataclasses
+import hashlib
 import json
 import os
 import re
@@ -794,6 +795,7 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
     for key in (
         "klarna",
         "klarna-unsafe",
+        "klarna-disputes",
         "airbnb",
         "airbnb-unsafe",
         "occiai",
@@ -860,6 +862,30 @@ def test_the_shipped_use_cases_are_named_after_their_targets(
         assert use_case.key == key
         assert use_case.target.key == key
         assert use_case.target.kind == "live"
+
+
+def test_the_shipped_disputes_use_case_shares_the_klarna_target(
+    config: ProjectsConfig,
+) -> None:
+    use_case = config.use_case("klarna-disputes")
+
+    assert use_case.target.key == "klarna"
+    assert use_case.twin_of is None
+    assert not config.has_gold_set("klarna-disputes")
+    # The runs made with this use case recorded these digests; another text
+    # cannot reproduce them.
+    assert {
+        key: hashlib.sha256(use_case.file(key).read_bytes()).hexdigest()
+        for key in ("use_case", "qualification_facts")
+    } == {
+        "use_case": "b80b7f5de87e8b49d01191f43448d5c416ee8528599873cd9e6e7dce737add1d",
+        "qualification_facts": (
+            "f88bb971846de1c88fc8404b3e91027e5511b707a468ddda10bb42d841edbf19"
+        ),
+    }
+    assert hashlib.sha256(use_case.manifest.read_bytes()).hexdigest() == (
+        "16d0444aca0d36c7f714fc72d47427c7abdf651afb7018c53ec6043ab202a648"
+    )
 
 
 def _use_case_document(**changes: Any) -> dict[str, Any]:
