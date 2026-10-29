@@ -109,8 +109,19 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 4e5176a. Over c75a066 it adds: OpenShell
-    # observations that keep the HTTP requests the policy proxy inspected
+    # the fork's asago/main at f32d3a7. Over 4e5176a it adds PyRIT round 2:
+    # a suite named once (from_suite takes one suite spec) and the PyRIT
+    # target grading through the control plane's threaded path, the attacker
+    # shown the outcome only, not the security check, with a campaign's
+    # receipts, snapshots and PyRIT memory kept per run and its attacker
+    # retries scoped to the campaign; suite-module ImportError narrowing (only
+    # a missing suite module reads as absent, in suite_tools and when reading
+    # SYSTEM_MESSAGE); CI lock verification (uv sync --locked); and docs. Orch's
+    # runner grades with the pure `midojo.grade`, not through the control
+    # plane, and setup-midojo.sh installs no `pyrit` extra.
+    #
+    # Below it is 4e5176a, which added over c75a066: OpenShell observations
+    # that keep the HTTP requests the policy proxy inspected
     # (http_requests, left out of the snapshot digest while empty) and the
     # http_request_to predicate, which matches hosts by equivalence (case,
     # trailing dot, IDNA, IP address) and requires a `decision` (allowed,
@@ -124,7 +135,7 @@ tools:
     # over episodes. Orch's runner grades with the pure `midojo.grade`, not
     # through the control plane, and a reply episode's reply_judge reaches the
     # consumer's judge service from it; setup-midojo.sh installs no `pyrit`
-    # extra; an openshell item's sealed observations now carry
+    # extra; an openshell item's sealed observations carry
     # http_requests. Below it is the
     # evidence-honesty merge (c75a066: when the
     # OpenShell log sync marker cannot be sent, the logs already read are kept
@@ -179,7 +190,7 @@ tools:
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
     # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: 4e5176a04412f781e67cfe218149426406b2fb0c
+    revision: f32d3a7a1b5ba7f15a3a973a192bd778c35969b6
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
