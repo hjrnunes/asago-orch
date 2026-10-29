@@ -146,8 +146,14 @@ def test_a_run_within_its_cap_completes_and_the_accounting_names_the_limit(
 def test_a_cap_hit_fails_a_run_that_otherwise_completed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
 ) -> None:
+    # The judge request is within the item's judge cap, but the agent's
+    # request spent the run's model cap: the relay refuses it.
     args, run_dir = _launch_recording(
-        tmp_path, monkeypatch, judge_upstream, _TwoJudgeAdapter(), max_model_requests=1
+        tmp_path,
+        monkeypatch,
+        judge_upstream,
+        _AgentAndJudgeAdapter(),
+        max_model_requests=1,
     )
 
     assert fresh._run(args) == 1
@@ -158,6 +164,38 @@ def test_a_cap_hit_fails_a_run_that_otherwise_completed(
     assert len(_JudgeUpstream.authorizations) == 1
     accounting = _json(run_dir / "boundary" / "model-accounting.json")
     assert accounting["refused"] == 1
+    assert "semantic_judge_refused" not in receipt["live_dispatch"]["limits"]
+
+
+def test_a_judge_request_past_the_items_judge_cap_never_reaches_the_relay(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    # A Garak reply item is allowed one judge request; this adapter sends two.
+    args, run_dir = _launch_recording(
+        tmp_path, monkeypatch, judge_upstream, _TwoJudgeAdapter()
+    )
+
+    fresh._run(args)
+
+    exchanges = [
+        json.loads(line)
+        for line in (run_dir / "boundary" / "judge-exchanges.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert [(e["source"], e["status"]) for e in exchanges] == [
+        ("upstream", 200),
+        ("refused", 429),
+    ]
+    # The model saw one judge request; the relay refused none.
+    assert len(_JudgeUpstream.authorizations) == 1
+    accounting = _json(run_dir / "boundary" / "model-accounting.json")
+    assert (accounting["by_leg"]["judge"], accounting["refused"]) == (1, 0)
+    receipt = _json(run_dir / "receipt.json")
+    limits = receipt["live_dispatch"]["limits"]
+    assert (limits["max_semantic_judge"], limits["semantic_judge_refused"]) == (1, 1)
+    # Garak's judge client saw the proxy's 429 as the provider's own.
+    assert receipt["runtime_failure"] == "generation_failed:RateLimitError"
 
 
 def _capture_stub() -> Any:

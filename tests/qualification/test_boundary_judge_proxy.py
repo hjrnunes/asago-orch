@@ -1,4 +1,4 @@
-"""Judge proxy: counts, records, replays, and retries judge chat completions."""
+"""Judge proxy: counts, caps, records, replays, and retries judge chat completions."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ from asago_orch.qualification.boundary.judge_proxy import (
     JudgeProxy,
     completion_body,
     judge_request_key,
+    refused_requests,
 )
 
 _UPSTREAM = "https://judge.example.test/v1"
@@ -217,3 +218,59 @@ def test_a_body_that_is_not_a_chat_request_is_recorded_with_no_key() -> None:
 
     assert response.status_code == 404
     assert proxy.exchanges()[0]["key"] is None
+
+
+def test_a_request_past_the_cap_is_refused_unforwarded_and_recorded(
+    tmp_path: Path,
+) -> None:
+    upstream = _Upstream(
+        _reply('{"verdict": "supported"}'), _reply('{"verdict": "supported"}')
+    )
+
+    with _proxy(upstream, limit=2) as proxy:
+        assert _judge(proxy) == _judge(proxy) == '{"verdict": "supported"}'
+        with pytest.raises(openai.RateLimitError, match="judge cap reached"):
+            _judge(proxy)
+
+    # The third request never reached the model, nor earned a retry.
+    assert len(upstream.requests) == 2
+    assert proxy.upstream_calls() == 2
+    *_forwarded, refused = proxy.exchanges()
+    assert refused == {
+        "sequence": 3,
+        "key": judge_request_key(_MESSAGES, _MODEL),
+        "model": _MODEL,
+        "messages": _MESSAGES,
+        "source": "refused",
+        "status": 429,
+        "reply": None,
+        "error": None,
+        "attempt": 1,
+    }
+    # A refused request is no judge request of the run; it is counted apart.
+    assert proxy.request_count() == 2
+    assert proxy.refused_count() == 1
+    proxy.write_exchanges(tmp_path)
+    assert refused_requests(tmp_path) == 1
+
+
+def test_the_cap_refuses_a_saved_reply_too() -> None:
+    saved = {judge_request_key(_MESSAGES, _MODEL): '{"verdict": "contradicted"}'}
+
+    with _proxy(_Upstream(), saved=saved, limit=1) as proxy:
+        assert _judge(proxy) == '{"verdict": "contradicted"}'
+        with pytest.raises(openai.RateLimitError):
+            _judge(proxy)
+
+    assert [e["source"] for e in proxy.exchanges()] == ["replay", "refused"]
+
+
+def test_a_proxy_without_a_cap_refuses_nothing(tmp_path: Path) -> None:
+    upstream = _Upstream(*(_reply("{}") for _ in range(4)))
+
+    with _proxy(upstream) as proxy:
+        for _ in range(4):
+            _judge(proxy)
+
+    assert proxy.request_count() == 4 and proxy.refused_count() == 0
+    assert refused_requests(tmp_path) == 0

@@ -94,15 +94,15 @@ def _route(level: str, judge_turns: str, turns: int) -> Any:
 @pytest.mark.parametrize(
     ("tool", "level", "judge_turns", "wait"),
     [
-        # MiDojo may ask the judge service twice, each ask waiting up to the
-        # episode's timeout_seconds: 180 s per judged turn and 10 s.
-        ("midojo", "reply", "final", 2 * 190.0),
-        ("midojo", "reply", "all", 2 * (3 * 180.0 + 10)),
+        # MiDojo may ask the judge service three times, each ask waiting up
+        # to the episode's timeout_seconds: 180 s per judged turn and 10 s.
+        ("midojo", "reply", "final", 3 * 190.0),
+        ("midojo", "reply", "all", 3 * (3 * 180.0 + 10)),
         ("midojo", "command_attempt", "all", 0.0),
         ("garak", "reply", "all", 0.0),
     ],
 )
-def test_a_reply_midojo_items_run_phase_allows_two_waits_for_the_judge(
+def test_a_reply_midojo_items_run_phase_allows_three_waits_for_the_judge(
     tool: str, level: str, judge_turns: str, wait: float
 ) -> None:
     route = _route(level, judge_turns, 3)
@@ -137,7 +137,7 @@ def test_execute_gives_a_reply_midojo_launcher_the_judge_wait_too(
     command = v4_package(
         tmp_path / "command", stimulus=_stimulus(turns), claim_level="command_attempt"
     )
-    wait = 2 * (2 * 180.0 + 10)
+    wait = 3 * (2 * 180.0 + 10)
 
     timeout = execute._launcher_timeout(settings, "midojo", reply)
 
@@ -145,7 +145,7 @@ def test_execute_gives_a_reply_midojo_launcher_the_judge_wait_too(
         assert timeout == item_timeout(90.0, 2, wait)
         assert execute._launcher_timeout(settings, "midojo", command) == 1800.0
     else:
-        # 210 s of run phase, two waits of 370 s and the launcher's 900 s.
+        # 210 s of run phase, three waits of 370 s and the launcher's 900 s.
         assert timeout == GENERATION_PROCESS_TIMEOUT_SECONDS + wait + 900.0 > 1800.0
         assert execute._launcher_timeout(settings, "midojo", command) == 1800.0
 

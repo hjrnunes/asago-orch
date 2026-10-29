@@ -20,8 +20,9 @@ from typing import Any
 
 import openai
 import pytest
+from test_judge_service import fake_judge_serve
 from test_launcher_midojo import midojo_registered  # noqa: F401
-from test_run_fresh_package_live import _arguments, _package, _patch_revision
+from test_run_fresh_package_live import _JUDGE, _arguments, _package, _patch_revision
 
 from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
@@ -86,7 +87,11 @@ def _run_midojo_item(
     provider: str,
     usages: list[dict[str, int] | None],
 ) -> Path:
-    """Run one MiDojo item whose dispatch sends two agent and one judge request."""
+    """Run one MiDojo item whose dispatch sends two agent and one judge request.
+
+    The package is a reply one, so its route allows the judge request, and
+    the launcher starts the stand-in judge service for it.
+    """
 
     _Provider.usages = list(usages)
     boundaries: list[Any] = []
@@ -123,10 +128,9 @@ def _run_midojo_item(
     monkeypatch.setattr(fresh, "BoundaryServices", Boundary)
     monkeypatch.setattr(frozen_live_dispatch, "execute_frozen_live_package", dispatch)
     _patch_revision(monkeypatch)
+    adapter = fake_judge_serve(tmp_path / "consumer")
     monkeypatch.setattr(
-        fresh,
-        "configured_adapter",
-        lambda tool_id, config_path=None: (tmp_path / "adapter", None),
+        fresh, "configured_adapter", lambda tool_id, config_path=None: (adapter, None)
     )
     profiles = tmp_path / "planted-profiles.yaml"
     profiles.write_text(
@@ -140,7 +144,7 @@ def _run_midojo_item(
     run_dir = tmp_path / "run"
     args = _arguments(
         tmp_path,
-        package=_package(tmp_path / "package"),
+        package=_package(tmp_path / "package", judge=_JUDGE, claim_level="reply"),
         run_dir=run_dir,
         profiles_file=profiles,
     )

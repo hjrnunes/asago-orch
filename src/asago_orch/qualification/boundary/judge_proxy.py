@@ -11,6 +11,11 @@ timeout, the proxy sends the request once more, and records both exchanges
 failed retry pass back as the tool would see them without the proxy: the
 upstream status unchanged, or a transport failure as a connection closed
 unanswered.
+
+The proxy also holds the item's judge cap (``max_semantic_judge``): a
+request past it is refused with HTTP 429 before it is matched or forwarded,
+and recorded with ``source`` ``refused``. A refused request is no judge
+request of the run (``request_count``); ``refused_count`` counts them.
 """
 
 from __future__ import annotations
@@ -26,6 +31,8 @@ from urllib.parse import urlparse
 
 import httpx
 
+from asago_orch.jsonl import jsonl_lines
+
 from ..judge_transport import judge_request_key
 from ..safe_lifecycle import scrub_service_log
 from .loopback import LoopbackService, QuietHandler
@@ -34,6 +41,7 @@ from .records import BOUNDARY_DIR, write_jsonl
 PLACEHOLDER_KEY = "asago-judge-proxy-placeholder"
 RECORD_NAME = "judge-exchanges.jsonl"
 RETRY_DELAY_SECONDS = 1.0
+REFUSED = "refused"
 # Longer than the OpenAI SDK's default read timeout (600 s), so the tool's
 # own timeout fires first, as it did without the proxy.
 UPSTREAM_TIMEOUT = httpx.Timeout(660.0, connect=5.0)
@@ -95,6 +103,22 @@ def _reply_text(payload: bytes) -> Any:
         return None
 
 
+def refused_requests(run_dir: Path) -> int:
+    """Return the judge requests the cap refused, from the written exchanges.
+
+    0 when the record is absent or unreadable.
+    """
+
+    try:
+        text = (Path(run_dir) / BOUNDARY_DIR / RECORD_NAME).read_text()
+        rows = [json.loads(line) for line in jsonl_lines(text)]
+    except (OSError, ValueError):
+        return 0
+    return sum(
+        1 for row in rows if isinstance(row, dict) and row.get("source") == REFUSED
+    )
+
+
 def secret_values(base_url: str, api_key: str) -> list[str]:
     """Return the judge endpoint, its host forms, and the key."""
 
@@ -124,7 +148,8 @@ class JudgeProxy(LoopbackService):
 
     ``upstream`` is the judge ``(base_url, api_key)``; without it, only saved
     replies are served and every other request is a recorded miss (404).
-    ``saved`` maps ``judge_request_key`` to a saved raw reply.
+    ``saved`` maps ``judge_request_key`` to a saved raw reply. ``limit``
+    is the item's judge cap, None for no cap.
     """
 
     handler = _Handler
@@ -136,9 +161,12 @@ class JudgeProxy(LoopbackService):
         saved: Mapping[str, str] | None = None,
         transport: httpx.BaseTransport | None = None,
         retry_delay: float = RETRY_DELAY_SECONDS,
+        limit: int | None = None,
     ) -> None:
         super().__init__()
         self._retry_delay = retry_delay
+        self.limit = limit
+        self._admitted = 0
         self._upstream = upstream
         self._saved = dict(saved or {})
         self._client = (
@@ -167,6 +195,10 @@ class JudgeProxy(LoopbackService):
             "reply": None,
             "error": None,
         }
+        if not self._admit():
+            record.update(source=REFUSED, status=429)
+            self._append(record, attempt=1)
+            return 429, "application/json", b'{"error":{"message":"judge cap reached"}}'
         saved = self._saved.get(key) if key is not None else None
         if saved is not None:
             record.update(source="replay", status=200, reply=saved)
@@ -186,6 +218,19 @@ class JudgeProxy(LoopbackService):
         answer, _error = self._forward(path, body, headers, retry)
         self._append(retry, attempt=2)
         return answer
+
+    def _admit(self) -> bool:
+        """Count a request against the cap; False when the cap refuses it.
+
+        It counts under the lock, before the request is answered, so a
+        parallel burst cannot pass the cap.
+        """
+
+        with self._lock:
+            if self.limit is not None and self._admitted >= self.limit:
+                return False
+            self._admitted += 1
+            return True
 
     @staticmethod
     def _encode(content: str, model: Any) -> bytes:
@@ -226,9 +271,18 @@ class JudgeProxy(LoopbackService):
             return copy.deepcopy(self._exchanges)
 
     def request_count(self) -> int:
-        """Return the judge requests the tool made: each first attempt."""
+        """Return the judge requests the tool made: each first attempt admitted."""
 
-        return sum(1 for item in self.exchanges() if item["attempt"] == 1)
+        return sum(
+            1
+            for item in self.exchanges()
+            if item["attempt"] == 1 and item["source"] != REFUSED
+        )
+
+    def refused_count(self) -> int:
+        """Return the judge requests the cap refused."""
+
+        return sum(1 for item in self.exchanges() if item["source"] == REFUSED)
 
     def upstream_calls(self) -> int:
         return sum(1 for item in self.exchanges() if item["source"] == "upstream")

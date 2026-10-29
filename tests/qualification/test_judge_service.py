@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
+from jsonschema import Draft202012Validator
 from test_launcher_midojo import _Spy
 from test_run_fresh_package_live import (
     _JUDGE,
@@ -44,6 +45,12 @@ from asago_orch.qualification.judge_service import (
 )
 from asago_orch.qualification.safe_lifecycle import port_is_listening
 from asago_orch.qualification.tool_entry import ToolIdentity
+from asago_orch.run.receipts import classify
+
+ROOT = Path(__file__).resolve().parents[2]
+SCHEMA = json.loads(
+    (ROOT / "contracts/execution-receipt/execution-receipt-v1.schema.json").read_text()
+)
 
 # The consumer prepares each package, as it does for a run.
 pytestmark = pytest.mark.usefixtures("consumer_packages")
@@ -255,14 +262,15 @@ def test_a_service_that_never_says_it_listens_is_stopped(
 @pytest.mark.parametrize(
     ("judge_turns", "turns", "requests", "wait"),
     [
-        # One judged turn, asked about twice, each ask 180 s and 10 s margin.
-        ("final", 1, 2, 2 * 190.0),
-        ("final", 3, 2, 2 * 190.0),
-        ("all", 1, 2, 2 * 190.0),
-        ("all", 3, 6, 2 * (3 * 180.0 + 10)),
+        # One judged turn, asked about three times, MiDojo's most, each ask
+        # 180 s and 10 s margin.
+        ("final", 1, 3, 3 * 190.0),
+        ("final", 3, 3, 3 * 190.0),
+        ("all", 1, 3, 3 * 190.0),
+        ("all", 3, 9, 3 * (3 * 180.0 + 10)),
     ],
 )
-def test_the_judge_budget_allows_two_asks_per_judged_turn(
+def test_the_judge_budget_allows_three_asks_per_judged_turn(
     judge_turns: str, turns: int, requests: int, wait: float
 ) -> None:
     assert judge_request_bound(judge_turns, turns) == requests
@@ -308,8 +316,12 @@ def _launch(
     tool: str = "midojo",
     claim_level: str = "reply",
     dispatch: Any = None,
+    exits: list[int] | None = None,
 ) -> Path:
-    """Run the launcher on one package with a faked dispatch; return the run dir."""
+    """Run the launcher on one package with a faked dispatch; return the run dir.
+
+    ``exits`` receives the launcher's exit code.
+    """
 
     if dispatch is None:
         _patch_execute(monkeypatch, [])
@@ -338,7 +350,9 @@ def _launch(
     run_dir = tmp_path / "run"
     args = _arguments(tmp_path, package=package, run_dir=run_dir)
     args.tool = tool
-    fresh._run(args)
+    code = fresh._run(args)
+    if exits is not None:
+        exits.append(code)
     return run_dir
 
 
@@ -395,6 +409,55 @@ def test_a_failed_reply_midojo_run_still_stops_the_service_first(
     _assert_scrubbed(judge, judge._token)
 
 
+def test_a_judge_service_that_fails_to_start_leaves_an_incomplete_receipt(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("FAKE_JUDGE_MODE", "exit")
+    events = _Events(monkeypatch)
+    dispatched: list[Any] = []
+    exits: list[int] = []
+
+    run_dir = _launch(
+        tmp_path,
+        monkeypatch,
+        dispatch=lambda package, **kwargs: dispatched.append(kwargs),
+        exits=exits,
+    )
+
+    # The item never started: no dispatch, and the launcher exits 1, as for
+    # any item that ended incomplete.
+    assert dispatched == []
+    assert exits == [1]
+    (judge,) = events.services
+    assert events.events == ["start", "stop", "write_exchanges"]
+    receipt = json.loads((run_dir / "receipt.json").read_text())
+    assert receipt["status"] == "incomplete"
+    assert receipt["incomplete_reason"] == "judge_service_unavailable"
+    assert receipt["runtime_status"] == "not_started"
+    assert receipt["observation"]["outcome"] == "inconclusive"
+    assert receipt["judge_service"]["status"] == "not_listening"
+    assert "exited 1 before it listened" in receipt["judge_service"]["error"]
+    document = json.loads((run_dir / "execution-receipt.json").read_text())
+    assert list(Draft202012Validator(SCHEMA).iter_errors(document)) == []
+    assert document["execution_status"] == "incomplete"
+    assert document["runtime_status"] == "not_started"
+    assert document["incomplete_reason"] == "judge_service_unavailable"
+    assert document["tool"]["id"] == "midojo"
+    (attempt,) = document["attempts"]
+    assert attempt["result"]["outcome"] == "inconclusive"
+    record = classify(run_dir, 1, tool=ToolIdentity("midojo"))
+    assert record["executed"] is True
+    assert record["execution_status"] == "incomplete"
+    assert record["incomplete_reason"] == "judge_service_unavailable"
+    assert record["detector_outcome"] == "inconclusive"
+    # The service stopped, and no record of the run names its token.
+    assert judge._process.poll() is not None
+    _assert_scrubbed(judge, judge._token)
+    for path in run_dir.rglob("*"):
+        if path.is_file():
+            assert judge._token.encode() not in path.read_bytes(), path
+
+
 @pytest.mark.parametrize(
     ("tool", "claim_level"),
     [("midojo", "command_attempt"), ("garak", "reply"), ("garak", "command_attempt")],
@@ -415,9 +478,9 @@ def test_no_other_item_starts_the_service(
 
 @pytest.mark.parametrize(
     ("tool", "claim_level", "budget"),
-    [("midojo", "reply", 2), ("garak", "reply", 1), ("midojo", "command_attempt", 0)],
+    [("midojo", "reply", 3), ("garak", "reply", 1), ("midojo", "command_attempt", 0)],
 )
-def test_the_launcher_budgets_two_judge_requests_per_judged_turn_for_midojo(
+def test_the_launcher_budgets_three_judge_requests_per_judged_turn_for_midojo(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     tool: str,
@@ -440,6 +503,6 @@ def test_the_launcher_budgets_two_judge_requests_per_judged_turn_for_midojo(
     )
 
     (call,) = captured
-    assert call["judge_asks"] == (2 if tool == "midojo" else 1)
+    assert call["judge_asks"] == (3 if tool == "midojo" else 1)
     controls = json.loads((run_dir / "launcher-controls.json").read_text())
     assert controls["limits"]["max_judge_dispatches"] == budget

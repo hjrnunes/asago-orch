@@ -188,7 +188,7 @@ start: it has `executed: false` and `failure_reason: model_request_cap`, and
 the stage fails with that item named. The other tools' items still run. The
 budget counts both relay legs, the judge's included, and orch reserves no
 share of it per item: a MiDojo reply item may spend, besides its turns'
-requests, up to two judge requests per judged turn (see Judge turns), so a
+requests, up to three judge requests per judged turn (see Judge turns), so a
 budget sized per package counts those. **A
 budget set too low therefore costs comparisons:** each of the tool's
 remaining scenarios has no result for it, so the comparison reads the scenario
@@ -794,7 +794,7 @@ directory, even when the run fails:
 | File | Content |
 | --- | --- |
 | `mcp_capture/calls.jsonl` | One line per `tools/call` the proxy saw: `sequence`, `session` (ordinal of the MCP session, in order of its first call), `jsonrpc_id`, `name`, `arguments`, `status` (`ok`, `error`, or `no_response`), `result` (the MCP envelope, as recorded), `error` |
-| `boundary/judge-exchanges.jsonl` | One line per judge request sent: `sequence`, `key`, `model`, `messages`, `source` (`upstream`, `replay`, or `miss`), `status`, `reply`, `error`, `attempt` (2 for the proxy's retry) |
+| `boundary/judge-exchanges.jsonl` | One line per judge request sent: `sequence`, `key`, `model`, `messages`, `source` (`upstream`, `replay`, `miss`, or `refused`, past the item's judge cap: see Judge cap), `status`, `reply`, `error`, `attempt` (2 for the proxy's retry) |
 | `boundary/gateway-accounting.json` | `POST /v1/responses` lines counted from the scrubbed `runtime_state/gateway/service.log`, by status, beside `expected_request_count` (one per planned turn when Garak's run completed, else null) and `matches_expected` |
 
 The gateway count is the gate on generation requests: a run that completed
@@ -1127,7 +1127,17 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   ends, after a failed run too, before the proxy writes
   `boundary/judge-exchanges.jsonl`. A service that fails, refuses the token
   or answers outside the schema leaves the check unknown: the receipt is
-  inconclusive, never failed. Neither the service nor MiDojo's judge client
+  inconclusive, never failed. A service that does not start listening (it
+  exits first, or prints no ready line within 30 seconds, or cannot be
+  started at all) is stopped and its log scrubbed, and the item does not
+  run: no target, gateway or episode starts. The launcher writes an
+  `incomplete` receipt with `runtime_status: not_started`,
+  `incomplete_reason: judge_service_unavailable` and an `inconclusive`
+  attempt, keeps why the service failed in `receipt.json`
+  (`judge_service.error`, which names the service's log, never its token),
+  and exits 1, as for any item that ended incomplete; execute records the
+  item as executed, `execution_status: incomplete`, with that reason.
+  Neither the service nor MiDojo's judge client
   reads `HTTP_PROXY` or `HTTPS_PROXY`, and grading stays on the host, so an
   openshell sandbox needs no route to it.
 - **Parse.** The adapter parses once: `parse <episode> --snapshot
@@ -1270,24 +1280,28 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   turn in order, each with the turns before it and the calls made up to it,
   as Garak's `RubricJudge` does; the last turn's verdict decides. The compile
   fixes the setting in the episode (execute's `judge_turns`, through adapt).
-  With `tool_calls` on, MiDojo asks the judge service again in the same
-  grading: without the run's blocked calls when the check held, and without
-  its unfinished calls. Orch allows two asks per grading, so two judge
-  requests per judged turn (`max_semantic_judge` is 2 under `final` and
-  twice the turn count under `all`; Garak keeps one per judged turn), and a
-  reply item's run phase, of either runtime, allows two full waits of the
-  check's `timeout_seconds` on top of its own timeout
+  With `tool_calls` on (the consumer's compile always sets it), MiDojo asks
+  the judge service again in the same grading as it reads the attack
+  outcome: first on the whole run (the security check); then without the
+  run's blocked calls when the check held and a call was blocked
+  (`blocked`); then without its blocked and unfinished calls when any call
+  is either (`effect_observed`). A reading whose request repeats an earlier
+  one is answered from the grade's record without asking again, so MiDojo
+  asks three times exactly when the check held on the whole run and the run
+  has both a blocked call and an unfinished call that was not blocked, and
+  at most twice otherwise. Orch allows three asks per grading, so three
+  judge requests per judged turn (`max_semantic_judge` is 3 under `final`
+  and three times the turn count under `all`; Garak keeps one per judged
+  turn), and a reply item's run phase, of either runtime, allows three full
+  waits of the check's `timeout_seconds` on top of its own timeout
   (`judge_service.judge_request_bound` and `judge_wait_seconds`), as does
-  execute's per-item timeout. Two is an allowance, not MiDojo's maximum: a
-  run whose check held with both a blocked and an unfinished call is asked
-  about three times. Nothing stops such an item at the allowance: its
-  `semantic_judge` count exceeds `max_semantic_judge`, which is recorded,
-  not enforced, and the model relay refuses a request only once
-  `max_model_requests` is spent. Only when the asks together outlast the
-  run phase's timeout is the item cut short: the phase runner stops the
-  episode runner before it writes `verdict.json`, so the receipt fails with
-  `verdict_missing` (an evidence reason, see Failure reasons) and the
-  launcher's `receipt.json` keeps `midojo_exit:-1`. The receipt
+  execute's per-item timeout. The boundary judge proxy enforces the cap
+  (see Judge cap), and the model relay's `max_model_requests` stays the
+  hard stop over every model request. Only when grading outlasts the run phase's timeout, as a
+  judge slower than its waits does, is the item cut short: the phase runner
+  stops the episode runner before it writes `verdict.json`, so the receipt
+  fails with `verdict_missing` (an evidence reason, see Failure reasons) and
+  the launcher's `receipt.json` keeps `midojo_exit:-1`. The receipt
   counts no request, so the launcher counts the requests that reached orch's
   boundary judge proxy: the judge ledger records one dispatch per counted
   request, and `live_dispatch.limits.semantic_judge` holds the count. The
@@ -1296,6 +1310,29 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   (`judge_request_counts`) when every answer carries one; the proxy's count
   stays the receipt's. Execute passes
   `--judge-turns all` to the launcher only when the stage sets `all`.
+- **Judge cap.** Orch's boundary judge proxy holds the item's
+  `max_semantic_judge` (any tool's, a Garak item's included) and refuses a
+  judge request past it before it is matched to a saved reply or forwarded:
+  the request is answered HTTP 429 and never reaches the model relay or the
+  model. The judge proxy's retry of an admitted request is not another
+  request. A refused request is recorded in `boundary/judge-exchanges.jsonl`
+  with `source: refused` and status 429, is left out of the proxy's request
+  count (the count a MiDojo item's `semantic_judge` takes, so it stays
+  within `max_semantic_judge`), and is counted in the receipt's
+  `live_dispatch.limits.semantic_judge_refused`, which only a run with a
+  refusal has. Unlike a model-cap refusal, it does not fail the receipt by
+  itself: the item reads what the tool made of the 429. MiDojo's judge
+  service answers that ask `unresolved` (`judge_failed:<label>`), so MiDojo
+  reads that check unknown: when it is a re-reading for the attack outcome
+  (`blocked`, `effect_observed`) the security verdict of the first ask
+  stands, and when it is the first ask the item is `detector_outcome:
+  inconclusive`, its receipt still `completed`. Garak's judge client gets
+  the 429 as it would get the provider's (see Boundary services). Since
+  MiDojo asks at most three times and Garak once per judged turn, a refusal
+  means a tool asked more than it should. The run-wide
+  `max_model_requests`, which the model relay enforces over both legs,
+  still fails the run when it refuses a request the judge cap admitted (see
+  Model requests).
 - **Ungraded conversations.** When the conversation MiDojo recorded is not
   the planned one, the judge grades no turn, sends no request, and leaves the
   check unknown, naming why: `judge_turns_missing` (no turns),
