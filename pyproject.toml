@@ -35,7 +35,7 @@ pythonpath = ["src"]
 addopts = "-m 'not integration'"
 markers = [
     "integration: needs Docker or a real target environment (run with -m integration)",
-    "midojo: runs the pinned MiDojo interpreter (scripts/setup-midojo.sh); skips without it",
+    "midojo: runs the pinned MiDojo interpreter (scripts/setup-midojo.sh); skips without it, fails instead with ASAGO_ORCH_REQUIRE_MIDOJO=1",
 ]
 
 [tool.ruff]
