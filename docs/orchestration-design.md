@@ -348,10 +348,19 @@ recorded declaration files differ (`check_reuse_declarations`; a file one side
 names and the other does not differs, so a record from before value facts is
 refused once the target has them, since its discover scanned without them,
 and kept while the target has none; a record from before the key is read from
-the copies its `target.files` lists). The digests are the only gate: a source
-made at another target commit, or from a dirty checkout, is reused when every
-recorded declaration digest matches, and the new run records its own
-`revision`.
+the copies its `target.files` lists, and a record with neither is refused,
+since nothing shows what its discover scanned or that it marked carriers). The
+digests gate the declarations: a source made at another target commit, or
+from a dirty checkout, is reused when every recorded declaration digest
+matches, and the new run records its own `revision`. A copied discover output
+must also hold `carrier-marking.json` with `status: applied`
+(`check_reuse_carrier_marking`): reuse copies the target profile byte for
+byte, so a profile published before discover marked carriers would reach
+generate with every `attacker_influence` `unknown`. The refusal is not a
+re-mark: marking the copy would change an output its source's digest records
+and unpair the runtime context bound to the profile's digest. The copied
+output carries the producing run's evidence, so a reuse chain is judged at its
+end.
 `asago-orch doctor` fails when an operation the declaration
 classifies is in neither list, a listed operation is not declared, or a list
 disagrees with the declaration's class, and checks that the target's
@@ -646,7 +655,7 @@ so a run that gained, lost or changed its state is refused (`its target
 declared no state and this run's declares state`, `its target's declared state
 was sha256 <12 hex> and this run's is sha256 <12 hex>`); a source record that
 declared state without a digest reads as `not recorded` and is refused too.
-Live reuse is not checked this way: a live context is captured by discover. Nor is the target checkout's `revision`: a copied reader whose source ran at another target commit is reused when its declaration digests match (`check_reuse_declarations`). Whatever stages it copies, and before any other check
+Live reuse is not checked this way: a live context is captured by discover. Nor is the target checkout's `revision`: a copied reader whose source ran at another target commit is reused when its declaration digests match and its discover output records an applied carrier marking (`check_reuse_declarations`, `check_reuse_carrier_marking`). Whatever stages it copies, and before any other check
 of the source, `run` refuses a source whose record names a target kind other
 than `live` or `declared`, an empty or
 non-string `kind` included (`cannot reuse run '<id>': its target kind is

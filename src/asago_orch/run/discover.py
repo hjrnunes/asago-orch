@@ -46,6 +46,8 @@ from asago_orch.config import (
 )
 from asago_orch.declared_target import declared_runtime_context
 from asago_orch.qualification import orch_root
+from asago_orch.run.carrier_marking import APPLIED as MARKING_APPLIED
+from asago_orch.run.carrier_marking import EVIDENCE_FILENAME as MARKING_EVIDENCE
 from asago_orch.run.carrier_marking import mark_carriers
 from asago_orch.run.inputs import copied_sources
 from asago_orch.run.interrupt import StageInterrupted
@@ -634,11 +636,11 @@ class DiscoverRunner(StageDefaults):
         )
         self._write_evidence(
             output_dir,
-            "carrier-marking.json",
+            MARKING_EVIDENCE,
             {
                 "target": target.key,
                 "source": "runtime_spec",
-                "status": "applied",
+                "status": MARKING_APPLIED,
                 **marking.to_document(),
             },
         )

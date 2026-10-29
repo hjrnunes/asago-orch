@@ -657,7 +657,14 @@ files differ (`cannot reuse run '<id>': its target's tools-list.json was sha256
 differs too (`... value-facts.json was missing and this run's is sha256 <12
 hex>`): a source recorded before value facts, against a target that now has
 them, was scanned without them. A record from before the key reads the copies
-listed under its `target.files`.
+listed under its `target.files`; a source that recorded neither is refused
+(`cannot reuse run '<id>': it records no declaration digests, so its discover
+output may predate carrier marking; run discover again: ...`). Reuse copies the
+target profile byte for byte, so it also refuses a source whose copied discover
+output has no `carrier-marking.json` with `status: applied` (`its discover
+output has no carrier-marking.json, so its target profile was published
+without carrier marking; ...`): that profile left every `attacker_influence`
+`unknown`. Start such a run from discover, or without `--reuse`.
 
 Several use cases may
 share one target and repeat nothing of it. A use case may name another, on a

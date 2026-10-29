@@ -48,6 +48,7 @@ from asago_orch.run.record import (
 )
 from asago_orch.run.report_results import build_report_results, write_report_results
 from asago_orch.run.reuse_policy import (
+    check_reuse_carrier_marking,
     check_reuse_declarations,
     check_reuse_declared_state,
     check_reuse_kind_known,
@@ -996,6 +997,14 @@ def _resolve_reuse_for_run(
                 source_id=reused_from,
                 reused=reused,
                 readers=readers,
+            )
+            check_reuse_carrier_marking(
+                source_root=source_root,
+                source=source,
+                source_id=reused_from,
+                reused=reused,
+                readers=readers,
+                run_use_case=use_case.key if use_case else None,
             )
             check_reuse_twin_record(
                 stage_ids,
