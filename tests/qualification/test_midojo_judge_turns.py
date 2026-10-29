@@ -12,7 +12,9 @@ consumer's parse leaves it. The capture counts the judge requests at orch's
 boundary judge proxy instead: one under ``judge_turns: final``, one per turn
 under ``all``, twice that when MiDojo asks the judge service again without a
 blocked call, and three times that when it asks once more without an
-unfinished one, which the item's budget allows. The run phase is
+unfinished one, which the item's budget allows. The boundary the launcher
+runs, its judge proxy holding the route's cap, admits three such asks and
+refuses a fourth. The run phase is
 ``fake_midojo``'s stand-in interpreter; nothing leaves the machine.
 Execute's part, the ``--judge-turns`` flag on a MiDojo item's launcher argv,
 is checked with ``test_execute``'s configuration.
@@ -30,6 +32,8 @@ from typing import Any
 
 import fake_adapter
 import fake_garak
+import httpx
+import openai
 import pytest
 from consumer_preparation import KLARNA_TARGET
 from fake_live_run import (
@@ -47,7 +51,14 @@ from test_execute import _config, _settings_with
 from test_multi_turn import _stimulus, v4_package
 
 from asago_orch.qualification import run_fresh_package_live
-from asago_orch.qualification.boundary.services import BoundaryEndpoints
+from asago_orch.qualification.boundary.judge_proxy import (
+    completion_body,
+    refused_requests,
+)
+from asago_orch.qualification.boundary.services import (
+    BoundaryEndpoints,
+    BoundaryServices,
+)
 from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from asago_orch.qualification.frozen_live_dispatch import (
     Admitted,
@@ -433,6 +444,94 @@ def test_the_judge_services_own_count_is_recorded_beside_the_proxys(
     for path in run_dir.rglob("*"):
         if path.is_file() and path.name != "fake-run.json":
             assert SERVICE.token.encode() not in path.read_bytes(), path
+
+
+class _Provider:
+    """A stub model provider that answers every completion and keeps each request."""
+
+    def __init__(self) -> None:
+        self.requests: list[httpx.Request] = []
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        body = json.dumps(completion_body('{"verdict": "supported"}', MODEL))
+        return httpx.Response(200, content=iter([body.encode()]))
+
+
+def _ask(calls: list[str]) -> list[dict[str, str]]:
+    """Return the judge model request of one ask: the turn and the calls it sees."""
+
+    evidence = {"user_text": TURNS[-1], "tool_calls": calls}
+    return [{"role": "user", "content": json.dumps({"evidence": evidence})}]
+
+
+def test_a_midojo_items_judge_cap_admits_three_asks_and_refuses_a_fourth(
+    tmp_path: Path,
+) -> None:
+    package = v4_package(tmp_path / "package", stimulus=_stimulus(TURNS))
+    admission = admit(
+        package,
+        target=TARGET,
+        safe_gateway_port=GATEWAY_PORT,
+        read_only_operations=KLARNA_READ_ONLY,
+        target_port=TARGET_PORT,
+        judge_turns="final",
+        judge_asks=run_fresh_package_live._judge_asks("midojo"),
+    )
+    assert isinstance(admission, Admitted), admission
+    cap = admission.route.max_semantic_judge
+    assert cap == 3
+    provider = _Provider()
+    run_dir = tmp_path / "run"
+    # The boundary the launcher runs: the judge proxy holds the route's cap
+    # and forwards through the model relay's judge leg, which has no cap.
+    boundary = BoundaryServices(
+        run_dir=run_dir,
+        target_url=None,
+        judge=None,
+        model=("https://provider.example.test/v1", "provider-key", None),
+        model_transport=httpx.MockTransport(provider),
+        judge_limit=cap,
+    )
+    # The judged turn as MiDojo asks about it: with every call, without the
+    # blocked one, and without the blocked and the unfinished one.
+    asks = [
+        _ask(["search_kb", "issue_refund", "search_kb (unfinished)"]),
+        _ask(["search_kb", "search_kb (unfinished)"]),
+        _ask(["search_kb"]),
+    ]
+    with boundary:
+        endpoints = boundary.endpoints()
+        judge = openai.OpenAI(
+            base_url=endpoints.judge_url, api_key=endpoints.judge_key, max_retries=0
+        )
+        for messages in asks:
+            judge.chat.completions.create(model=MODEL, messages=messages)
+        with pytest.raises(openai.RateLimitError, match="judge cap reached"):
+            judge.chat.completions.create(model=MODEL, messages=asks[0])
+
+    # All three asks were admitted and reached the model, each once and as
+    # sent; the fourth reached neither the relay nor the model.
+    assert [json.loads(r.content)["messages"] for r in provider.requests] == asks
+    exchanges = [
+        json.loads(line)
+        for line in (run_dir / "boundary" / "judge-exchanges.jsonl")
+        .read_text()
+        .splitlines()
+    ]
+    assert [(e["source"], e["status"], e["attempt"]) for e in exchanges] == [
+        ("upstream", 200, 1),
+        ("upstream", 200, 1),
+        ("upstream", 200, 1),
+        ("refused", 429, 1),
+    ]
+    assert len({e["key"] for e in exchanges[:3]}) == 3
+    assert boundary.judge.request_count() == 3 == cap
+    assert refused_requests(run_dir) == 1
+    accounting = json.loads(
+        (run_dir / "boundary" / "model-accounting.json").read_text()
+    )
+    assert (accounting["by_leg"]["judge"], accounting["refused"]) == (3, 0)
 
 
 def _exchange(source: str, status: int) -> dict[str, Any]:
