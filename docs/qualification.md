@@ -2140,6 +2140,16 @@ uv run ruff format --check src tests
 uv run pytest -q
 ```
 
+Tests marked `midojo` skip when the pinned MiDojo interpreter, the consumer's
+adapter or the target checkout is absent, so the checks above can pass without
+them. Before merging into `main`, also run them with the runtime built; the
+variable turns each such skip into a failure:
+
+```bash
+./scripts/setup-midojo.sh
+ASAGO_ORCH_REQUIRE_MIDOJO=1 uv run pytest -q -m midojo
+```
+
 Do not run live execution as part of these checks. Use the stage plan command
 to inspect resolved argv without starting a target:
 

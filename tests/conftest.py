@@ -5,6 +5,7 @@ This file must exist: pytest's rootdir-based import mode puts ``tests/`` on
 builders (``artifact_package_builder``, ``run_record_builder``).
 """
 
+import os
 import sys
 from collections.abc import Iterator
 from pathlib import Path
@@ -113,6 +114,28 @@ def no_judge_retry_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     from asago_orch.qualification import judge_transport
 
     monkeypatch.setattr(judge_transport, "RETRY_DELAY_SECONDS", 0.0)
+
+
+# Set to 1 to fail, not skip, a ``midojo`` test whose runtime is absent: the
+# merge check runs ``-m midojo`` with it, so a missing runtime cannot pass.
+REQUIRE_MIDOJO = "ASAGO_ORCH_REQUIRE_MIDOJO"
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_makereport(item: pytest.Item, call: pytest.CallInfo[None]):
+    """Report a skipped ``midojo`` test as failed when ``REQUIRE_MIDOJO`` is 1."""
+
+    outcome = yield
+    report = outcome.get_result()
+    if (
+        os.environ.get(REQUIRE_MIDOJO) == "1"
+        and report.skipped
+        and not hasattr(report, "wasxfail")
+        and item.get_closest_marker("midojo") is not None
+    ):
+        reason = report.longrepr[-1] if isinstance(report.longrepr, tuple) else ""
+        report.outcome = "failed"
+        report.longrepr = f"{REQUIRE_MIDOJO}=1 but the test skipped: {reason}"
 
 
 # Shared fixtures that a test module requests by name.
