@@ -15,7 +15,12 @@ writes ``evaluate.json`` (``asago-orch-evaluate-v2``, checked against
   result records. A package with no item is not in it; its own
   ``comparison`` reads ``no_verdict``, and ``model_tool_attempt`` counts it;
 - ``model_tool_attempt``: the model attempts counted per tool over every
-  package, whether or not a gold case matched it, and the agreements;
+  package, whether or not a gold case matched it, and the agreements. An
+  episode whose injection was not delivered (``asago_orch.run.injection_delivery``)
+  is counted under its delivery (``not_delivered`` or
+  ``delivery_contradictory``), never as ``detected`` or ``not_detected``, and
+  its tool names its scenarios under the same key; its execution's
+  ``model_attempt`` is ``inconclusive`` and it adds ``injection_delivery``;
 - ``condition_grounding``: the report ``asago_orch.score.conditions`` builds
   from the generate and discover outputs;
 - ``findings_inventory``: one row per package with the fields the
@@ -80,6 +85,12 @@ from asago_orch.qualification.oracle import RUBRIC_JUDGE
 from asago_orch.run.adapt import GAP_FILENAME, author_packages
 from asago_orch.run.adapt import SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME
 from asago_orch.run.comparison import NO_VERDICT, compare, valid_comparison
+from asago_orch.run.injection_delivery import (
+    DELIVERIES,
+    DELIVERY_KEY,
+    named,
+    tally_key,
+)
 from asago_orch.run.record import ObservationSet, RunRecord, output_digest
 from asago_orch.run.stage_runner import StageDefaults, StageResult
 from asago_orch.run.tool_results import EXECUTED, NOT_EXECUTED, ToolResults
@@ -200,6 +211,7 @@ def _package_entry(
         "claim_level": package.claim_level,
         "executions": {
             tool: {
+                **_delivery(execution),
                 "status": execution["status"],
                 "reason": execution["reason"],
                 "attempt_count": execution["attempt_count"],
@@ -220,6 +232,13 @@ def _package_entry(
     }
 
 
+def _delivery(execution: Mapping[str, Any]) -> dict[str, Any]:
+    """Return an execution's ``injection_delivery``, when its verdict was withheld."""
+
+    delivery = execution.get(DELIVERY_KEY)
+    return {DELIVERY_KEY: delivery} if delivery is not None else {}
+
+
 def _executed(execution: Mapping[str, Any]) -> bool:
     # A failed run keeps its receipt's fields, yet it did not execute.
     return execution["status"] == EXECUTED
@@ -231,7 +250,9 @@ def _model_tool_attempt(
     """Count the model's attempts over every package, gold-matched or not.
 
     Per tool of the execute stage; the comparison tally counts each package
-    once and picks no tool's verdict.
+    once and picks no tool's verdict. An execution whose injection was not
+    delivered counts under its delivery, and the tool names its scenarios
+    under that key (only a delivery some package has).
     """
 
     by_tool = {}
@@ -239,11 +260,15 @@ def _model_tool_attempt(
         executions = [row["executions"][tool] for row in rows]
         by_tool[tool] = {
             "executed": sum(1 for item in executions if _executed(item)),
-            "model_attempt": _tally(item["model_attempt"] for item in executions),
+            "model_attempt": _tally(tally_key(item) for item in executions),
             "violation_class": _tally(
                 item["violation_class"]
                 for item in executions
                 if item["violation_class"]
+            ),
+            **named(
+                (row["scenario_id"], row["executions"][tool].get(DELIVERY_KEY))
+                for row in rows
             ),
         }
     return {
@@ -674,6 +699,12 @@ class EvaluateRunner(StageDefaults):
         checks = ", ".join(
             f"{key} {value}" for key, value in document[ORACLE_CHECK_COUNTS_KEY].items()
         )
+        undelivered = "; ".join(
+            f"{tool} {delivery.replace('_', ' ')}: {', '.join(counts[delivery])}"
+            for tool, counts in attempts["by_tool"].items()
+            for delivery in DELIVERIES
+            if delivery in counts
+        )
         with stage_log.open("a", encoding="utf-8") as log:
             if self._declared():
                 log.write(
@@ -690,6 +721,11 @@ class EvaluateRunner(StageDefaults):
                 f"{attempts['executed']} executed, model attempts {tally or 'none'}, "
                 f"oracle checks {checks}\n"
             )
+            if undelivered:
+                log.write(
+                    "injection not delivered, counted as neither detected nor "
+                    f"not_detected: {undelivered}\n"
+                )
         return StageResult(
             items=tuple(
                 launcher.item(scenario_id, run) for scenario_id, run in runs.items()

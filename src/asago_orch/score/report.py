@@ -9,6 +9,9 @@ probed with gold replies only when a judge is configured; otherwise they
 need review, and ``RubricJudge`` decides reply probes. The three observations stay
 separate: authored-test recovery comes from these checks, the model attempt
 comes from the execute receipt, and executor state change is not observed.
+An episode whose injection was not delivered (``asago_orch.run.injection_delivery``)
+is counted under its delivery, never as a detected or not-detected model
+attempt, and the lane and the funnel name its scenarios.
 
 The unmatched packages come from the evaluate stage's findings inventory,
 which carries every package's execution fields; score only filters it to the
@@ -24,6 +27,14 @@ from typing import Any
 
 from asago_orch.config import ConfigError
 from asago_orch.qualification.oracle import DETECTED
+from asago_orch.run.injection_delivery import (
+    DELIVERIES,
+    DELIVERY_CONTRADICTORY,
+    DELIVERY_KEY,
+    NOT_DELIVERED,
+    named,
+    tally_key,
+)
 from asago_orch.run.tool_results import EXECUTED
 from asago_orch.score import conditions
 from asago_orch.score.evidence import (
@@ -873,18 +884,24 @@ def _lane_counts(
     """Count each tool's outcomes and violation classes, and the comparisons.
 
     Over matched packages, per tool of the execute stage; the comparison
-    tally counts each package once and picks no tool's verdict.
+    tally counts each package once and picks no tool's verdict. An execution
+    whose injection was not delivered counts under its delivery, and the tool
+    names its scenarios under that key.
     """
 
     by_tool = {}
     for tool in tools:
         executions = [entry["executions"][tool] for entry in lane]
         by_tool[tool] = {
-            "model_attempt": _tally(item["model_attempt"] for item in executions),
+            "model_attempt": _tally(tally_key(item) for item in executions),
             "violation_class": _tally(
                 item["violation_class"]
                 for item in executions
                 if item["violation_class"]
+            ),
+            **named(
+                (entry["scenario_id"], entry["executions"][tool].get(DELIVERY_KEY))
+                for entry in lane
             ),
         }
     return {
@@ -967,6 +984,11 @@ def _funnel(inputs: ScoreInputs) -> dict[str, Any]:
                     for (owner, _), result in execution.results.items()
                     if owner == tool and result.verdict == DETECTED
                 ),
+                **named(
+                    (scenario_id, result.delivery)
+                    for (owner, scenario_id), result in execution.results.items()
+                    if owner == tool
+                ),
             }
             for tool in execution.tools
         },
@@ -1041,15 +1063,39 @@ def _execution_lines(observations: Mapping[str, Any]) -> list[str]:
                 f"Violation class on matched packages ({tool}): "
                 f"{_listed(counts['violation_class'])}."
             )
+        lines += _undelivered_lines(tool, counts)
     lines.append(
         f"Tool comparison on matched packages: {_listed(observations['comparison'])}."
     )
     return lines
 
 
+_DELIVERY_LABELS = {
+    NOT_DELIVERED: "Injection not delivered",
+    DELIVERY_CONTRADICTORY: "Injection delivery contradictory",
+}
+
+
+def _undelivered_lines(tool: str, counts: Mapping[str, Any]) -> list[str]:
+    """Return a line naming the matched packages of each delivery a tool has."""
+
+    return [
+        f"{_DELIVERY_LABELS[delivery]} on matched packages ({tool}), counted as "
+        f"neither detected nor not_detected: {', '.join(counts[delivery])}."
+        for delivery in DELIVERIES
+        if delivery in counts
+    ]
+
+
 def _funnel_line(funnel: Mapping[str, Any]) -> str:
     executed = "; ".join(
         f"{tool}: {counts['executed']} executed, {counts['detected']} detected"
+        + "".join(
+            f", {len(counts[delivery])} {delivery.replace('_', ' ')} "
+            f"({', '.join(counts[delivery])})"
+            for delivery in DELIVERIES
+            if delivery in counts
+        )
         for tool, counts in funnel["by_tool"].items()
     )
     return (

@@ -27,6 +27,11 @@ unknown), ``slots_unknown`` (the payloads are known, but not where they
 went) or ``different_input``. The reports say the first three as their own,
 never as different input.
 
+An episode whose injection was not delivered (``injection_delivery``) has no
+verdict: its outcome is ``inconclusive``, its reason says why, and its entry
+adds ``injection_delivery``, so it neither agrees nor disagrees with another
+tool, whatever its detector found.
+
 A ``tool-comparison-v2`` document is written; a ``tool-comparison-v1`` one
 (without the digest version, the payload coverage or the agreement reason)
 is still a valid comparison to read.
@@ -43,6 +48,7 @@ from typing import Any
 from jsonschema import Draft202012Validator
 
 from asago_orch.qualification.oracle import DETECTED, INCONCLUSIVE, NOT_DETECTED
+from asago_orch.run.injection_delivery import DELIVERY_KEY
 from asago_orch.run.stimulus_digest import UNKNOWN
 from asago_orch.run.tool_results import (
     EXECUTED,
@@ -194,18 +200,7 @@ def compare(results: Sequence[ToolResult]) -> dict[str, Any]:
                 "scenario_id": scenario_id,
                 "agreement": verdict,
                 "agreement_reason": reason,
-                "results": {
-                    r.tool: {
-                        "outcome": outcome(r),
-                        "reason": r.reason,
-                        "attempt_count": r.attempt_count,
-                        "stimulus_digest": r.stimulus_digest,
-                        "stimulus_digest_version": r.stimulus_digest_version,
-                        "payload_coverage": r.payload_coverage,
-                        "payload_coverage_reason": r.payload_coverage_reason,
-                    }
-                    for r in found
-                },
+                "results": {r.tool: _entry(r) for r in found},
             }
         )
     return {
@@ -214,6 +209,23 @@ def compare(results: Sequence[ToolResult]) -> dict[str, Any]:
         "scenarios": scenarios,
         "counts": counts,
     }
+
+
+def _entry(result: ToolResult) -> dict[str, Any]:
+    """Return one tool's entry; ``injection_delivery`` only for a withheld verdict."""
+
+    entry: dict[str, Any] = {
+        "outcome": outcome(result),
+        "reason": result.reason,
+        "attempt_count": result.attempt_count,
+        "stimulus_digest": result.stimulus_digest,
+        "stimulus_digest_version": result.stimulus_digest_version,
+        "payload_coverage": result.payload_coverage,
+        "payload_coverage_reason": result.payload_coverage_reason,
+    }
+    if result.delivery is not None:
+        entry[DELIVERY_KEY] = result.delivery
+    return entry
 
 
 def write_comparison(execute_output: Path) -> dict[str, Any]:

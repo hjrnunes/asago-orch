@@ -75,7 +75,11 @@ class ExecutionResult:
     did) and *attempted_operations* the watched ones the assistant called, each None
     when the run recorded none. *attempts* holds what every attempt showed
     when the package ran more than once, and is empty when it ran once (or
-    when the file predates the list).
+    when the file predates the list). *injection_delivery* is set
+    (``not_delivered`` or ``delivery_contradictory``) when orchestration
+    withheld the verdict because the injection was not delivered: the verdict
+    is then ``inconclusive``, and the attempts' outcomes are raw detector
+    evidence that tested nothing about the injection.
     """
 
     status: str
@@ -93,6 +97,7 @@ class ExecutionResult:
     attempted_operations: tuple[str, ...] | None = None
     receipt_sha256: str | None = None
     attempts: tuple[AttemptResult, ...] = ()
+    injection_delivery: str | None = None
 
 
 @dataclass(frozen=True)
@@ -355,6 +360,7 @@ def _execution(row: Mapping[str, Any]) -> ExecutionResult:
         stimulus_digest_version=_version(row.get("stimulus_digest_version")),
         payload_coverage=_text(row.get("payload_coverage"), "payload_coverage"),
         receipt_sha256=_text(row.get("receipt_sha256"), "receipt_sha256"),
+        injection_delivery=_text(row.get("injection_delivery"), "injection_delivery"),
         **_measurements(row),
     )
 

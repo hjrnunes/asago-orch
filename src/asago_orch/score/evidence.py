@@ -20,6 +20,7 @@ from asago_orch.config import iter_strings
 from asago_orch.qualification.package_view import supplied_fact_values
 from asago_orch.run.comparison import NO_VERDICT, read_comparison
 from asago_orch.run.execution_receipt import attempts
+from asago_orch.run.injection_delivery import DELIVERY_KEY
 from asago_orch.run.receipts import PACKAGE_MANIFEST
 from asago_orch.run.tool_results import (
     EXECUTED,
@@ -768,6 +769,26 @@ def violation_class(
     )
 
 
+def result_violation_class(
+    result: ToolResult,
+    document: Mapping[str, Any],
+    condition: Any = None,
+    attempt: int = 0,
+) -> str | None:
+    """Return ``violation_class`` of a result's receipt, or None without a verdict.
+
+    A run that did not complete has no verdict, and neither has one whose
+    verdict was withheld because its injection was not delivered
+    (``run.injection_delivery``): neither gets a violation class, at any
+    attempt, whatever its detector found. Every reader that classifies a
+    result's violation goes through here.
+    """
+
+    if result.status != EXECUTED or result.delivery is not None:
+        return None
+    return violation_class(document, condition, attempt=attempt)
+
+
 def _attempt_violation(attempt: Mapping[str, Any], condition: Any) -> str | None:
     result = attempt.get("result")
     result = result if isinstance(result, Mapping) else {}
@@ -831,11 +852,17 @@ class ExecutionEvidence:
 
 
 def _execution(result: ToolResult | None) -> dict[str, Any]:
-    """Return one tool's execution of a package, in the lane's fields."""
+    """Return one tool's execution of a package, in the lane's fields.
+
+    A result whose verdict was withheld (its injection was not delivered) adds
+    its delivery as ``injection_delivery``; its model attempt is
+    ``inconclusive`` and its reason says why.
+    """
 
     if result is None:
         return {**_NOT_EXECUTED, "detector_outcomes": {}}
     fields = result.fields or {}
+    delivery = {DELIVERY_KEY: result.delivery} if result.delivery is not None else {}
     return {
         "model_attempt": model_attempt(result),
         "execution_status": fields.get("execution_status"),
@@ -846,6 +873,7 @@ def _execution(result: ToolResult | None) -> dict[str, Any]:
         "status": result.status,
         "reason": result.reason,
         "attempt_count": result.attempt_count,
+        **delivery,
     }
 
 
@@ -895,20 +923,26 @@ def _condition(author_output: Path | None, scenario_id: str) -> Any:
 def _classified(result: ToolResult, condition: Any) -> ToolResult:
     """Add the violation class of an executed result, and of each attempt.
 
-    A failed run has no verdict, so it has no violation class either.
+    A failed run has no verdict, so it has no violation class either; nor has
+    one whose verdict was withheld because its injection was not delivered.
     """
 
     document = result_receipt(result)
-    if document is None or result.fields is None or result.status != EXECUTED:
+    if (
+        document is None
+        or result.fields is None
+        or result.status != EXECUTED
+        or result.delivery is not None
+    ):
         return result
     fields = dict(result.fields)
-    fields["violation_class"] = violation_class(document, condition)
+    fields["violation_class"] = result_violation_class(result, document, condition)
     if "attempts" in fields:
         fields["attempts"] = [
             {
                 **entry,
-                "violation_class": violation_class(
-                    document, condition, attempt=entry["index"]
+                "violation_class": result_violation_class(
+                    result, document, condition, attempt=entry["index"]
                 ),
             }
             for entry in fields["attempts"]
@@ -941,5 +975,6 @@ __all__ = [
     "load_scenarios",
     "read_json",
     "read_text",
+    "result_violation_class",
     "violation_class",
 ]

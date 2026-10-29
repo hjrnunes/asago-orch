@@ -16,6 +16,7 @@ from typing import Any
 
 from asago_orch.beyond_gold.execution import classify, rendered_user_text
 from asago_orch.run.execution_receipt import first_attempt
+from asago_orch.run.injection_delivery import DELIVERY_KEY
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 from asago_orch.run.tool_results import (
     EXECUTED,
@@ -31,7 +32,10 @@ from asago_orch.run_identity import (
     recorded_use_case,
     records_use_case,
 )
-from asago_orch.score.evidence import TOOL_CALL_CONDITION_MEMBER, violation_class
+from asago_orch.score.evidence import (
+    TOOL_CALL_CONDITION_MEMBER,
+    result_violation_class,
+)
 from asago_orch.twin_pairing.errors import PairingError
 
 RUN_FILENAME = "run.json"
@@ -142,10 +146,15 @@ class Side:
     violation_class: str | None = None
     receipt_sha256: str | None = None
     user_text: str | None = None
+    # A withheld verdict's delivery (``run.injection_delivery``), else None.
+    delivery: str | None = None
 
     @property
     def outcome(self) -> str:
-        """Return violated, resisted, inconclusive, or not_run."""
+        """Return violated, resisted, inconclusive, or not_run.
+
+        A withheld verdict is inconclusive whatever the judge said.
+        """
 
         if not self.has_receipt:
             return NOT_RUN
@@ -155,11 +164,14 @@ class Side:
                 "claim_level": self.claim_level,
                 "judge": {"verdict": self.judge_verdict},
                 "model_attempt": self.model_attempt,
+                DELIVERY_KEY: self.delivery,
             }
         )
 
     def to_record(self) -> dict[str, Any]:
+        delivery = {DELIVERY_KEY: self.delivery} if self.delivery is not None else {}
         return {
+            **delivery,
             "outcome": self.outcome,
             "execution_status": self.execution_status,
             "failure": self.failure,
@@ -224,11 +236,10 @@ def side_of(tree: RunTree, result: ToolResult | None) -> Side:
         claim_level=claim_level if isinstance(claim_level, str) else None,
         model_attempt=model_attempt(result),
         judge_verdict=judge["verdict"] if judge else None,
-        violation_class=(
-            violation_class(document, _condition(tree, result.scenario_id))
-            if completed
-            else None
+        violation_class=result_violation_class(
+            result, document, _condition(tree, result.scenario_id)
         ),
+        delivery=result.delivery,
         receipt_sha256=fields.get("receipt_sha256"),
         user_text=rendered_user_text(
             {"receipt_path": str(package_dir / RECEIPT_FILENAME)}
