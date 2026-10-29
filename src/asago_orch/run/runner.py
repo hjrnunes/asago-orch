@@ -1424,8 +1424,9 @@ class RunRunner:
     def _check_profiles_files(self, stages: Sequence[Stage]) -> None:
         """Refuse the run when a stage it runs passes a missing profiles file.
 
-        A subprocess stage's command passes its last ``--profiles-file`` value
-        (the configured one, or a ``--stage-arg`` after it) to a component,
+        A subprocess stage's command passes its last profiles-file value, in
+        argument order and as ``--flag VALUE`` or ``--flag=VALUE`` (the
+        configured one, or a ``--stage-arg`` after it), to a component,
         which would otherwise fail on the missing file inside the stage. The
         configured default, ``config/model-profiles.yaml`` in the producer
         checkout, is a local file the producer does not track, so a clean
