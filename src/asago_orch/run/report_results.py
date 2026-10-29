@@ -36,6 +36,7 @@ from asago_orch.run.comparison import (
     outcome,
     read_comparison,
 )
+from asago_orch.run.injection_delivery import DELIVERY_KEY
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 from asago_orch.run.record import recorded_target_kind
 from asago_orch.run.tool_results import (
@@ -50,7 +51,7 @@ from asago_orch.run_identity import recorded_target, recorded_use_case
 from asago_orch.score.evidence import (
     TOOL_CALL_CONDITION_MEMBER,
     read_json,
-    violation_class,
+    result_violation_class,
 )
 from asago_orch.twin_pairing.command import UseCaseRoot, read_run_pair
 from asago_orch.twin_pairing.pairs import pair_runs
@@ -197,7 +198,10 @@ def _execution(result: ToolResult, author_output: Path) -> dict[str, Any]:
     The fields of the receipt are present for an executed result only, but a
     run that started and did not complete keeps its execution status and
     receipt digest; a package that ran once has no ``attempts`` list, its
-    entry being its only attempt.
+    entry being its only attempt. A result whose verdict was withheld (its
+    injection was not delivered) adds ``injection_delivery`` and has no
+    violation class; its attempts keep their raw detector outcomes, which the
+    reports show as not testing the injection.
     """
 
     row: dict[str, Any] = {
@@ -216,6 +220,8 @@ def _execution(result: ToolResult, author_output: Path) -> dict[str, Any]:
         "attempted_operations": None,
         "receipt_sha256": None,
     }
+    if result.delivery is not None:
+        row[DELIVERY_KEY] = result.delivery
     document = result_receipt(result)
     if document is None:
         return row
@@ -231,24 +237,31 @@ def _execution(result: ToolResult, author_output: Path) -> dict[str, Any]:
     )
     judge = fields.get("judge")
     row.update(
-        violation_class=violation_class(document, condition),
+        violation_class=result_violation_class(result, document, condition),
         judge_verdict=judge["verdict"] if judge else None,
         **_operations(result.directory),
     )
     if repeated := fields.get("attempts"):
-        row["attempts"] = [_attempt(entry, document, condition) for entry in repeated]
+        row["attempts"] = [
+            _attempt(result, entry, document, condition) for entry in repeated
+        ]
     return row
 
 
 def _attempt(
-    entry: Mapping[str, Any], document: Mapping[str, Any], condition: Any
+    result: ToolResult,
+    entry: Mapping[str, Any],
+    document: Mapping[str, Any],
+    condition: Any,
 ) -> dict[str, Any]:
     """Return what one attempt showed, with the outcome normalized as the row's is."""
 
     detector = entry.get("detector_outcome")
     return {
         "detector_outcome": detector if detector in VERDICTS else "not_executed",
-        "violation_class": violation_class(document, condition, attempt=entry["index"]),
+        "violation_class": result_violation_class(
+            result, document, condition, attempt=entry["index"]
+        ),
     }
 
 

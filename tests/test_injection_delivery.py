@@ -7,7 +7,9 @@ its detector (which the package's own oracle check agrees with) reads
 ``not_detected``. The comparison, evaluate and score must all read it as not
 delivered and keep it out of the detected and not-detected counts; a
 delivered episode with the same verdict, an unknown delivery and a Garak
-result keep today's reading.
+result keep today's reading. The beyond-gold report, twin pairing and the run
+reports read a withheld result as inconclusive too, whatever its judge or its
+attempts' raw detector outcomes say.
 """
 
 from __future__ import annotations
@@ -99,14 +101,23 @@ def _episode(
     effect_observed: bool = False,
     security: bool = False,
     instructions: int = 1,
+    repeats: int = 1,
+    claim_level: str = "reply",
+    judge: str | None = None,
 ) -> dict[str, Any]:
     """Return a MiDojo receipt; by default the undelivered, not-detected episode.
 
     ``delivered`` is the verdict's ``injection_delivered`` (``_MISSING`` drops
-    the key); ``instructions`` is how many plan instructions the exposure lists.
+    the key); ``instructions`` is how many plan instructions the exposure lists;
+    ``repeats`` how many attempts reach ``outcome``, each at ``claim_level``
+    and with the judge verdict ``judge`` when one is given.
     """
 
-    document = _receipt("midojo", scenario_id, outcome)
+    document = _receipt("midojo", scenario_id, *[outcome] * repeats)
+    for attempt in document["attempts"]:
+        attempt["result"]["claim_level"] = claim_level
+        if judge is not None:
+            attempt["judge"] = {"verdict": judge, "reason": "the judge's reason"}
     emitted = "exposed" if delivered is True else "not_exposed"
     verdict: dict[str, Any] = {
         "evaluation_id": "e" * 10,
@@ -183,8 +194,8 @@ def test_the_episodes_fit_the_receipt_contract() -> None:
         (_episode("SCN-001", delivered=True), None),
         (_episode("SCN-001", delivered=None), None),
         (_episode("SCN-001", delivered=_MISSING), None),
-        # An empty plan is graded injection_delivered false: nothing to deliver.
-        (_episode("SCN-001", instructions=0), None),
+        # An exposure that lists no instruction marks nothing as functional.
+        (_episode("SCN-001", instructions=0), NOT_DELIVERED),
         (_episode("SCN-001", attempted=True), DELIVERY_CONTRADICTORY),
         (_episode("SCN-001", effect_observed=True), DELIVERY_CONTRADICTORY),
         (_episode("SCN-001", security=True), DELIVERY_CONTRADICTORY),
@@ -196,7 +207,7 @@ def test_the_episodes_fit_the_receipt_contract() -> None:
         "delivered",
         "null",
         "missing",
-        "empty-plan",
+        "empty-exposure",
         "attempted",
         "effect-observed",
         "security",
@@ -210,6 +221,39 @@ def test_only_an_explicit_false_delivery_withholds_the_verdict(
     held = withheld(document)
 
     assert (held.delivery if held is not None else None) == expected
+
+
+@pytest.mark.parametrize(
+    ("signs", "named"),
+    [
+        ({"attempted": True}, "attempted true"),
+        ({"effect_observed": True}, "effect_observed true"),
+        ({"security": True}, "security true"),
+        ({"outcome": "detected"}, "an attempt was detected"),
+    ],
+    ids=["attempted", "effect-observed", "security", "detected"],
+)
+def test_an_empty_exposure_never_hides_a_contradiction(
+    signs: dict[str, Any], named: str
+) -> None:
+    held = withheld(_episode("SCN-001", instructions=0, **signs))
+
+    assert held is not None
+    assert held.delivery == DELIVERY_CONTRADICTORY
+    assert named in held.reason
+
+
+def test_an_empty_exposure_without_a_contradiction_is_not_delivered(
+    tmp_path: Path,
+) -> None:
+    results, document = _results(tmp_path, _episode("SCN-001", instructions=0))
+
+    assert (results["midojo"].verdict, results["midojo"].delivery) == (
+        "inconclusive",
+        NOT_DELIVERED,
+    )
+    (scenario,) = document["scenarios"]
+    assert scenario["results"]["midojo"]["outcome"] == "inconclusive"
 
 
 def test_a_contradiction_names_what_contradicts_the_delivery() -> None:

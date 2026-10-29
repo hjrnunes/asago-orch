@@ -46,6 +46,7 @@ from asago_orch.run.evaluate import (
     EvaluationError,
     load_evaluation,
 )
+from asago_orch.run.injection_delivery import DELIVERY_KEY
 from asago_orch.run.receipts import RECEIPT_FILENAME
 from asago_orch.run.record import RUN_FILENAME, recorded_target, recorded_use_case
 from asago_orch.run.tool_results import (
@@ -58,7 +59,7 @@ from asago_orch.run.tool_results import (
     tool_results,
     tools_of,
 )
-from asago_orch.score.evidence import violation_class
+from asago_orch.score.evidence import result_violation_class
 
 SCORE_SCHEMAS = ("asago-orch-score-v2", "asago-orch-score-v3")
 SCORE_PATH = Path("stages/score/output/score.json")
@@ -353,10 +354,13 @@ def tool_execution(
     status, the first attempt's verdict as ``model_attempt``, the judge), the
     record's status, reason and attempt count, the violation class read from
     the receipt of an executed result, and where the receipt and captures are.
+    A result whose verdict was withheld (its injection was not delivered) adds
+    its ``injection_delivery`` and has no violation class.
     """
 
     fields = result.fields or {}
     document = result_receipt(result) if result.status == EXECUTED else None
+    delivery = {DELIVERY_KEY: result.delivery} if result.delivery is not None else {}
     return {
         "status": result.status,
         "reason": result.reason,
@@ -368,8 +372,11 @@ def tool_execution(
         "judge": fields.get("judge"),
         "receipt_sha256": fields.get("receipt_sha256"),
         "violation_class": (
-            violation_class(document, condition) if document is not None else None
+            result_violation_class(result, document, condition)
+            if document is not None
+            else None
         ),
+        **delivery,
         **_execute_part(result.directory),
     }
 
