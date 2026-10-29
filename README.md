@@ -280,7 +280,18 @@ Of the mini-agents slots, the policy documents (`documents[].body`, keyed by
 title (`lookup_order`/`order_id`, `get_listing`/`listing_id`) by the call's
 record-id argument; the occiai referral and education slots, whose carriers
 take only a patient id, by the record's id in the result (`result_record`). See `docs/qualification.md`. Tests marked `midojo` skip without this
-interpreter, the consumer's adapter, or the target checkout's `.venv`.
+interpreter, the consumer's adapter, or the target checkout's `.venv`, so a
+plain `uv run pytest -q` passes without running them. Before merging into
+`main`, build the runtime and run them strictly:
+
+```bash
+./scripts/setup-midojo.sh
+ASAGO_ORCH_REQUIRE_MIDOJO=1 uv run pytest -q -m midojo
+```
+
+`ASAGO_ORCH_REQUIRE_MIDOJO=1` reports a `midojo` test that would skip as
+failed, so an absent runtime, adapter or target cannot pass the check. The
+tests stay offline: a loopback gateway stand-in and fake judge, no model.
 
 The MiDojo tool's sandbox image is pinned in `tools.midojo.image` (a full
 mini-agents revision, the Dockerfile at that revision, `Dockerfile.sandbox` by

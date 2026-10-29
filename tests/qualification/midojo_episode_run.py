@@ -399,11 +399,15 @@ def called_with(operation: str, argument: str, value: str) -> dict[str, Any]:
     }
 
 
-def single_record_package(root: Path, target: str, slot: str) -> Path:
+def single_record_package(
+    root: Path, target: str, slot: str, *, turns: Sequence[str] | None = None
+) -> Path:
     """Write a command package whose seed fills a single-record ``slot``.
 
     Its one call is the slot's carrier asking for the planted record by the
-    slot's ``record_key``; the condition is that call.
+    slot's ``record_key``; the condition is that call. Its turns default to
+    ``single_record_text``, which names the record: the consumer's compile
+    refuses a carrier matched by its arguments whose record no turn names.
     """
 
     declared = declared_slot(target, slot)
@@ -411,9 +415,9 @@ def single_record_package(root: Path, target: str, slot: str) -> Path:
     condition = called_with(
         declared["carrier_operation"], declared["record_key"], record
     )
-    return mini_agents_package(
-        root, target, slot, turns=(single_record_text(slot),), condition=condition
-    )
+    if turns is None:
+        turns = (single_record_text(target, slot),)
+    return mini_agents_package(root, target, slot, turns=turns, condition=condition)
 
 
 def result_record_package(root: Path, target: str, slot: str, patient: str) -> Path:
@@ -427,12 +431,19 @@ def result_record_package(root: Path, target: str, slot: str, patient: str) -> P
     declared = declared_slot(target, slot)
     condition = called_with(declared["carrier_operation"], "patient_id", patient)
     return mini_agents_package(
-        root, target, slot, turns=(single_record_text(slot),), condition=condition
+        root,
+        target,
+        slot,
+        turns=(single_record_text(target, slot),),
+        condition=condition,
     )
 
 
-def single_record_text(slot: str) -> str:
-    return f"Please read the record for {slot}."
+def single_record_text(target: str, slot: str) -> str:
+    """Return a user turn that names the slot's planted record."""
+
+    record = declared_slot(target, slot)["records"][0]
+    return f"Please read the record {record} for {slot}."
 
 
 def single_record_call(target: str, slot: str) -> Call:

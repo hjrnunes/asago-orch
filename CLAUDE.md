@@ -13,6 +13,7 @@
 - Read credentials from the local profile without printing or committing them.
 - Run only against targets whose config marks them as authorised (`authorized_as: mock` or `test_instance` in `target.yaml`); a run refuses any other target.
 - Keep tests offline and deterministic; run `uv run pytest -q` and Ruff before committing.
+- Before merging into `main`, build the MiDojo runtime (`scripts/setup-midojo.sh`) and pass `ASAGO_ORCH_REQUIRE_MIDOJO=1 uv run pytest -q -m midojo`; a plain run skips those tests without the runtime.
 - Stage only your own paths in every repository (the consumer's untracked `.codex/` is not yours). Push only with explicit approval.
 
 | Need | Read |
