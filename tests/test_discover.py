@@ -932,6 +932,44 @@ def test_discover_fails_when_the_scan_lists_no_tool_its_endpoint_names(
     assert _command_labels(calls)[-1] == "stop"
 
 
+def test_the_shipped_airbnb_target_hands_generate_no_state_summary(
+    tmp_path: Path,
+) -> None:
+    # The shipped config and the target checkout's airbnb declarations, with
+    # a recorded airbnb scan that lists the observer discover's start adds.
+    config = load_config(REPO_ROOT / "config" / "projects.yaml")
+    skip_unless_present(config, ("target",))
+    use_case = config.use_case("airbnb")
+    observer = "get_airbnb_state_summary"
+    assert use_case.target.endpoint.discover_only_tools == (observer,)
+    scanned = json.loads((FIXTURE_PROFILES / "airbnb.json").read_text("utf-8"))
+    assert observer in _tool_names(scanned)["inventory"]
+    calls: list[tuple[str, ...]] = []
+    runner = make_discover_runner(
+        config, use_case, command_runner=_fake_commands(calls, profile=scanned)
+    )
+    run = _run(config, tmp_path)
+
+    result = runner.run(config.stage("discover"), run)
+
+    assert result.failure is None
+    # Generate reads discover's published profile, and nothing of it names the
+    # observer: its inventory, resources, interpretations, or any reference.
+    generate = config.stage("generate").argv
+    assert "{input:discover}/execution-target-profile.json" in generate
+    published = run.stage_output_dir("discover") / "execution-target-profile.json"
+    assert observer not in published.read_text("utf-8")
+    profile = json.loads(published.read_text("utf-8"))
+    assert _tool_names(profile) == dict.fromkeys(
+        _tool_names(profile), set(use_case.target.declaration.tools)
+    )
+    # Capture still takes its observer from the scanner's own profile.
+    capture = _capture_call(calls)
+    assert capture is not None
+    observer_profile = _argument(capture, "--observer-profile")
+    assert observer in observer_profile.read_text("utf-8")
+
+
 def test_a_discover_only_tool_the_target_declares_is_refused(tmp_path: Path) -> None:
     endpoint = {**_DISCOVER_ONLY_ENDPOINT, "discover_only_tools": ["lookup_order"]}
     config = _config(tmp_path, key="klarna", declaration="klarna", endpoint=endpoint)
