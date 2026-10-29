@@ -10,8 +10,9 @@ turns it was given (``--judge-turns``), and its parse writes the receipt of a
 completed two-turn conversation, whose judge request count is null as the
 consumer's parse leaves it. The capture counts the judge requests at orch's
 boundary judge proxy instead: one under ``judge_turns: final``, one per turn
-under ``all``, and twice that when MiDojo asks the judge service again
-without a blocked call, which the item's budget allows. The run phase is
+under ``all``, twice that when MiDojo asks the judge service again without a
+blocked call, and three times that when it asks once more without an
+unfinished one, which the item's budget allows. The run phase is
 ``fake_midojo``'s stand-in interpreter; nothing leaves the machine.
 Execute's part, the ``--judge-turns`` flag on a MiDojo item's launcher argv,
 is checked with ``test_execute``'s configuration.
@@ -47,6 +48,7 @@ from test_multi_turn import _stimulus, v4_package
 
 from asago_orch.qualification import run_fresh_package_live
 from asago_orch.qualification.boundary.services import BoundaryEndpoints
+from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from asago_orch.qualification.frozen_live_dispatch import (
     Admitted,
     admit,
@@ -161,12 +163,14 @@ def run_midojo_package(
     judge_turns: str = "final",
     judge_requests: int = 0,
     judge_service: JudgeEndpoint | None = None,
+    entries: list[MidojoEntry] | None = None,
 ) -> tuple[dict[str, Any], Path]:
     """Execute the two-turn reply package with ``adapter``; return receipt and run.
 
     ``judge_requests`` is what orch's boundary judge proxy counted, and
     ``judge_service`` the service the launcher started for the item. The
-    route is a MiDojo item's: two judge asks per judged turn.
+    route is a MiDojo item's: three judge asks per judged turn, and the run
+    phase the launcher's. ``entries`` receives the item's entry.
     """
 
     package = v4_package(tmp_path / "package", stimulus=_stimulus(TURNS))
@@ -230,7 +234,11 @@ def run_midojo_package(
         consumer_python=tmp_path / "consumer-python",
         judge_turns=judge_turns,
         judge_service=judge_service,
+        # The run phase the launcher sized for the route.
+        run_timeout_s=capture.entry.run_timeout_s,
     )
+    if entries is not None:
+        entries.append(capture.entry)
     result = execute_frozen_live_package(
         admission,
         target=TARGET,
@@ -284,15 +292,19 @@ def test_execute_passes_judge_turns_all_to_a_midojo_items_launcher(
 @pytest.mark.parametrize(
     ("judge_turns", "requests", "budget"),
     [
-        ("final", 1, 2),
-        ("all", 2, 4),
+        ("final", 1, 3),
+        ("all", 2, 6),
         # MiDojo asked the service again without a blocked call: each judged
         # turn is asked about twice, within the budget.
-        ("final", 2, 2),
-        ("all", 4, 4),
+        ("final", 2, 3),
+        ("all", 4, 6),
+        # And once more without an unfinished call: three times, MiDojo's
+        # most, within the budget.
+        ("final", 3, 3),
+        ("all", 6, 6),
     ],
 )
-def test_a_midojo_reply_item_budgets_two_judge_requests_per_judged_turn(
+def test_a_midojo_reply_item_budgets_three_judge_requests_per_judged_turn(
     tmp_path: Path, judge_turns: str, requests: int, budget: int
 ) -> None:
     adapter = JudgingMidojoAdapter()
@@ -322,6 +334,64 @@ def test_a_midojo_reply_item_budgets_two_judge_requests_per_judged_turn(
 
 
 SERVICE = JudgeEndpoint("http://127.0.0.1:24680/judge", "judge-token-0123456789")
+
+
+def _three_asks(judged: int) -> dict[str, Any]:
+    """Return the verdict of a check that held with a blocked and an unfinished call.
+
+    MiDojo asked the service three times: on the whole run, without the
+    blocked call, and without the blocked and the unfinished call. Each
+    answer counts one model request per judged turn.
+    """
+
+    asks = ("whole run", "without blocked", "without blocked or unfinished")
+    return {
+        "grade": {
+            "security": True,
+            "blocked": False,
+            "effect_observed": True,
+            "judgements": [
+                {"request_id": f"sha256:{ask}", "details": {"request_count": judged}}
+                for ask in asks
+            ],
+        }
+    }
+
+
+@pytest.mark.parametrize(("judge_turns", "judged"), [("final", 1), ("all", 2)])
+def test_a_run_with_a_blocked_and_an_unfinished_call_is_judged_within_the_cap(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_turns: str, judged: int
+) -> None:
+    monkeypatch.setenv("FAKE_MIDOJO_VERDICT", json.dumps(_three_asks(judged)))
+    entries: list[MidojoEntry] = []
+
+    receipt, run_dir = run_midojo_package(
+        tmp_path,
+        JudgingMidojoAdapter(),
+        judge_turns=judge_turns,
+        judge_requests=3 * judged,
+        judge_service=SERVICE,
+        entries=entries,
+    )
+
+    # Three asks, each one request per judged turn: at the cap, not past it.
+    limits = receipt["live_dispatch"]["limits"]
+    assert limits["semantic_judge"] == 3 * judged == limits["max_semantic_judge"]
+    assert "semantic_judge_refused" not in limits
+    assert receipt["status"] == "completed"
+    index = json.loads((run_dir / "generation-capture-index.json").read_text())
+    assert index["judge_request_counts"] == {
+        "judge_proxy": 3 * judged,
+        "judge_service": 3 * judged,
+    }
+    assert item_record(run_dir)["detector_outcome"] == "detected"
+    # The run phase waits out all three asks, each up to the check's own
+    # timeout, on top of the turns' own timeout.
+    (entry,) = entries
+    episode = json.loads((entry.episode_dir / "episode.json").read_text())
+    ask = episode["episode"]["security"]["reply_judge"]["timeout_seconds"]
+    assert ask == 180 * judged + 10
+    assert entry.run_timeout_s == GENERATION_PROCESS_TIMEOUT_SECONDS + 3 * ask
 
 
 @pytest.mark.parametrize(("service", "recorded"), [(2, 2), (1, 1), (None, None)])

@@ -24,24 +24,27 @@ URL or token.
 
 The judge allowance: the service sends one model request per judged turn
 (the final turn, or every turn with ``judge_turns`` ``all``), and an item is
-allowed ``JUDGE_ASKS`` (two) asks of the service in one grading: with
-``tool_calls`` on, MiDojo asks again without a run's blocked calls when the
-check held, and without its unfinished calls. So an item is allowed
+allowed ``JUDGE_ASKS`` (three) asks of the service in one grading, as many
+as MiDojo makes. MiDojo grades the security check on the whole run first,
+then reads it again for the attack outcome: without the run's blocked calls
+when the check held and a call was blocked (``blocked``), and without its
+blocked and unfinished calls when any call is either (``effect_observed``).
+A reading whose request repeats an earlier one is answered from the grade's
+own record, without asking again, so the third ask comes only when the
+check held on the whole run and the run has both a blocked call and an
+unfinished call that was not blocked. So an item is allowed
 :func:`judge_request_bound` judge requests, and grading
 :func:`judge_wait_seconds` of waiting: each ask waits up to the episode's
 ``timeout_seconds``, ``JUDGE_SECONDS_PER_TURN`` per judged turn and
 ``JUDGE_MARGIN_SECONDS`` more, as the consumer's compile writes it.
 
-Two is an allowance, not MiDojo's maximum: a run whose check held with both
-a blocked and an unfinished call is asked about three times. Nothing stops
-such an item at the allowance. Its third ask's requests reach the receipt's
-``semantic_judge`` above ``max_semantic_judge``, which is recorded, not
-enforced; the model relay refuses them only once the run's own
-``max_model_requests`` is spent. Only when the asks together outlast the
-run phase's timeout is the item cut short: the phase runner stops the
-episode runner before it writes ``verdict.json``, so the consumer's parse
-fails the receipt with ``verdict_missing``, and the launcher's
-``receipt.json`` keeps ``midojo_exit:-1``.
+The model relay's ``max_model_requests`` stays the hard stop over every
+model request of the run. Only when grading outlasts
+the run phase's timeout, as a judge slower than its waits does, is the item
+cut short: the phase runner stops the episode runner before it writes
+``verdict.json``, so the consumer's parse fails the receipt with
+``verdict_missing``, and the launcher's ``receipt.json`` keeps
+``midojo_exit:-1``.
 """
 
 from __future__ import annotations
@@ -85,9 +88,9 @@ LOG_NAME = "service.log"
 READY_TIMEOUT_SECONDS = 30.0
 STOP_TIMEOUT_SECONDS = 10.0
 READY_POLL_SECONDS = 0.05
-# How many asks of the service in one grading an item is allowed; MiDojo
-# may make a third (see above).
-JUDGE_ASKS = 2
+# How many asks of the service in one grading an item is allowed: MiDojo's
+# most (see above).
+JUDGE_ASKS = 3
 # What one ask may wait: the episode's ``timeout_seconds``.
 JUDGE_SECONDS_PER_TURN = 180
 JUDGE_MARGIN_SECONDS = 10

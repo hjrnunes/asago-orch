@@ -11,7 +11,7 @@ judged reply. Under ``final`` the conversation makes one judge request;
 under ``all`` one per turn. The proxy's count, the judge service's own
 (``details.request_count`` in the grade's ``judgements``) and the receipt's
 evidence agree. A blocked call makes MiDojo ask the service again, within
-the item's budget of two asks per judged turn; unreachable
+the item's budget of three asks per judged turn; unreachable
 ``HTTP(S)_PROXY`` settings leave grading untouched; and a judge service that
 fails, refuses the token or answers outside the schema leaves the receipt
 inconclusive, while grading that outlasts the run phase's timeout fails it
