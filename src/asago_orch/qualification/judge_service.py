@@ -243,8 +243,11 @@ class JudgeService:
     def stop(self) -> None:
         """Stop the service, if it runs, then scrub its token from the log.
 
-        The identity-checked stop signals the service; a service it could not
-        stop that way is the launcher's own child, so it is killed.
+        The identity-checked stop signals the service; a service it did not
+        stop that way, because it refused or raised, is the launcher's own
+        child, so it is killed. The process is reaped whatever the stop did,
+        and only then is the log scrubbed, so nothing writes to it after the
+        scrub. An error of the stop is raised once that is done.
         """
 
         service, process = self._service, self._process
@@ -254,10 +257,12 @@ class JudgeService:
                 self.stop_result = stop_safe_service(
                     service, state_dir=self.state_dir, wait=self._wait_stopped
                 )
-            if process is not None and process.poll() is None:
-                process.kill()
-                process.wait(timeout=STOP_TIMEOUT_SECONDS)
         finally:
+            if process is not None:
+                if process.poll() is None:
+                    process.kill()
+                # A killed process exits, so this wait ends.
+                process.wait()
             scrub_service_log(self.log_path, [self._token])
 
 
