@@ -1121,7 +1121,17 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   ends, after a failed run too, before the proxy writes
   `boundary/judge-exchanges.jsonl`. A service that fails, refuses the token
   or answers outside the schema leaves the check unknown: the receipt is
-  inconclusive, never failed. Neither the service nor MiDojo's judge client
+  inconclusive, never failed. A service that does not start listening (it
+  exits first, or prints no ready line within 30 seconds, or cannot be
+  started at all) is stopped and its log scrubbed, and the item does not
+  run: no target, gateway or episode starts. The launcher writes an
+  `incomplete` receipt with `runtime_status: not_started`,
+  `incomplete_reason: judge_service_unavailable` and an `inconclusive`
+  attempt, keeps why the service failed in `receipt.json`
+  (`judge_service.error`, which names the service's log, never its token),
+  and exits 1, as for any item that ended incomplete; execute records the
+  item as executed, `execution_status: incomplete`, with that reason.
+  Neither the service nor MiDojo's judge client
   reads `HTTP_PROXY` or `HTTPS_PROXY`, and grading stays on the host, so an
   openshell sandbox needs no route to it.
 - **Parse.** The adapter parses once: `parse <episode> --snapshot
