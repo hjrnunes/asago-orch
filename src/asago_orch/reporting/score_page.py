@@ -7,6 +7,10 @@ report's path relative to the page.
 With the backbone the page also draws the gold map: each gold case placed on
 the harms, hazards and scenarios of the run, so a developer sees where the
 pipeline loses the cases the benchmark knows about.
+
+The funnel names, per tool, the scenarios whose verdict was withheld because
+their injection was not delivered (``asago_orch.run.injection_delivery``),
+each with the reason its execution records, as ``score.md`` names them.
 """
 
 from __future__ import annotations
@@ -57,6 +61,15 @@ _PLACED = ("recovered", "needs_review", "not_recovered")
 NOT_GENERATED = "not_generated"
 NOT_GENERATED_LABEL = "Not generated"
 BEYOND_GOLD = "beyond gold"
+# A verdict orchestration withheld because the injection was not delivered
+# (``asago_orch.run.injection_delivery``): the key its execution carries the
+# delivery under, and each delivery, in order, with the words ``score.md``
+# names its scenarios under. Tests pin both to the rule and to ``score.md``.
+DELIVERY_KEY = "injection_delivery"
+DELIVERY_LABELS = {
+    "not_delivered": "Injection not delivered",
+    "delivery_contradictory": "Injection delivery contradictory",
+}
 
 
 def render_score_page(
@@ -106,7 +119,7 @@ def render_score_page(
             "funnel",
             "Scenarios to detections",
             "How many scenarios became packages, ran, and were detected?",
-            _funnel(score),
+            _funnel(score, engineering_href),
         ),
         kit.section(
             "leakage",
@@ -521,7 +534,7 @@ def _hazard_nodes(hazards: Mapping[str, Hazard]) -> list[MapNode]:
     ]
 
 
-def _funnel(score: Mapping[str, Any]) -> Markup:
+def _funnel(score: Mapping[str, Any], href: str) -> Markup:
     funnel = score["counts"]["funnel"]
     lane = score["counts"]["observations"]
     not_authored = funnel.get("not_authored_non_executable_count", 0) + funnel.get(
@@ -563,7 +576,8 @@ def _funnel(score: Mapping[str, Any]) -> Markup:
         ]
     )
     return Markup(
-        f"{tiles}{_lane_lines(lane)}<p>Executor state change: not observed.</p>"
+        f"{tiles}{_lane_lines(lane)}{_withheld_lines(score, href)}"
+        "<p>Executor state change: not observed.</p>"
     )
 
 
@@ -626,6 +640,82 @@ def _lane_lines(lane: Mapping[str, Any]) -> Markup:
         ]
     lines.append(_tally_line("Tool comparison on matched packages", lane["comparison"]))
     return Markup("".join(lines))
+
+
+def _withheld_lines(score: Mapping[str, Any], href: str) -> Markup:
+    """Return each tool's withheld scenarios, by delivery, each with its reason.
+
+    The scenarios over matched packages are ``counts.observations.by_tool``'s,
+    under ``score.md``'s words; those of the other packages are the rest of
+    ``counts.funnel.by_tool``'s. A score with no withheld verdict (or a v2
+    score) shows nothing.
+    """
+
+    lane = score["counts"]["observations"].get("by_tool") or {}
+    funnel = score["counts"]["funnel"].get("by_tool") or {}
+    reasons = _withheld_reasons(score)
+    parts = []
+    for tool in dict.fromkeys([*lane, *funnel]):
+        for delivery, label in DELIVERY_LABELS.items():
+            matched = list(lane.get(tool, {}).get(delivery) or [])
+            others = [
+                scenario_id
+                for scenario_id in funnel.get(tool, {}).get(delivery) or []
+                if scenario_id not in matched
+            ]
+            for where, scenario_ids in (
+                ("matched packages", matched),
+                ("packages that matched no gold case", others),
+            ):
+                if scenario_ids:
+                    parts.append(
+                        _withheld_list(
+                            f"{label} on {where} ({tool}), counted as neither "
+                            "detected nor not_detected:",
+                            [
+                                (scenario_id, reasons.get((tool, scenario_id)))
+                                for scenario_id in scenario_ids
+                            ],
+                            href,
+                        )
+                    )
+    return kit.join(parts)
+
+
+def _withheld_list(
+    label: str, scenarios: Sequence[tuple[str, str | None]], href: str
+) -> Markup:
+    items = kit.join(
+        Markup(
+            f"<li>{_scenario_link(href, scenario_id)}: "
+            f"{kit.esc(reason or 'no reason recorded')}</li>"
+        )
+        for scenario_id, reason in scenarios
+    )
+    return Markup(f"<p>{kit.esc(label)}</p><ul>{items}</ul>")
+
+
+def _withheld_reasons(score: Mapping[str, Any]) -> dict[tuple[str, str], str]:
+    """Return the reason of each withheld ``(tool, scenario id)`` execution.
+
+    From the execution lane (matched packages) and the unmatched packages,
+    whose rows carry each tool's execution with its ``reason``.
+    """
+
+    found: dict[tuple[str, str], str] = {}
+    entries = [*(score.get("execution_lane") or []), *score["unmatched_packages"]]
+    for entry in entries:
+        executions = entry.get("executions") if isinstance(entry, Mapping) else None
+        for tool, execution in (
+            executions.items() if isinstance(executions, Mapping) else ()
+        ):
+            if (
+                isinstance(execution, Mapping)
+                and execution.get(DELIVERY_KEY) is not None
+                and execution.get("reason")
+            ):
+                found.setdefault((tool, str(entry["scenario_id"])), execution["reason"])
+    return found
 
 
 def _tally_line(label: str, tally: Mapping[str, int]) -> Markup:
@@ -763,6 +853,8 @@ def _record_selection_row(
 
 __all__ = [
     "BANNER",
+    "DELIVERY_KEY",
+    "DELIVERY_LABELS",
     "GROUNDING_KEY",
     "gold_map",
     "grounding_rows",

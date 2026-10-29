@@ -17,9 +17,23 @@ from asago_orch.reporting import (
     ReportError,
     grounding_rows,
     render_score_page,
+    score_page,
 )
-from asago_orch.reporting.score_page import BANNER, GROUNDING_KEY, gold_map
+from asago_orch.reporting.score_page import (
+    BANNER,
+    DELIVERY_LABELS,
+    GROUNDING_KEY,
+    gold_map,
+)
 from asago_orch.reporting.views.funnels import tool_key
+from asago_orch.run.injection_delivery import (
+    DELIVERIES,
+    DELIVERY_CONTRADICTORY,
+    DELIVERY_KEY,
+    NOT_DELIVERED,
+    NOT_DELIVERED_REASON,
+)
+from asago_orch.score import report
 
 ENGINEERING = "../../../report/engineering.html"
 
@@ -246,6 +260,150 @@ def test_a_v3_score_shows_each_tools_funnel_and_lane_and_the_comparison() -> Non
     assert (
         "<p>Tool comparison on matched packages: disagree 2, single_tool 1.</p>" in page
     )
+
+
+def test_the_page_names_deliveries_as_the_rule_keys_them_and_score_md_words_them():
+    # The reporting module imports no run code, so it mirrors the rule's values.
+    assert score_page.DELIVERY_KEY == DELIVERY_KEY
+    assert tuple(DELIVERY_LABELS) == DELIVERIES
+    assert DELIVERY_LABELS == report._DELIVERY_LABELS
+
+
+HOSTILE_REASON = "injection not delivered: <script>alert('x')</script> & more"
+CONTRADICTION = "injection delivery contradictory: attempted true"
+
+
+def _execution(model_attempt: str, delivery: str | None = None, reason=None) -> dict:
+    execution = {"status": "executed", "model_attempt": model_attempt}
+    execution["reason"] = reason
+    if delivery is not None:
+        execution[DELIVERY_KEY] = delivery
+    return execution
+
+
+def _score_withheld() -> dict[str, Any]:
+    """A v3 score of an undelivered MiDojo run, shaped as the scorer writes it.
+
+    Matched: SCN-001 not delivered, SCN-002 contradictory, SCN-003 delivered
+    and not detected. SCN-009 matched no gold case and was not delivered.
+    """
+
+    score = _score_v3()
+    observations = score["counts"]["observations"]["by_tool"]
+    observations["midojo"] = {
+        "model_attempt": {
+            DELIVERY_CONTRADICTORY: 1,
+            NOT_DELIVERED: 1,
+            "not_detected": 1,
+        },
+        "violation_class": {},
+        NOT_DELIVERED: ["SCN-001"],
+        DELIVERY_CONTRADICTORY: ["SCN-002"],
+    }
+    score["counts"]["funnel"]["by_tool"]["midojo"].update(
+        {NOT_DELIVERED: ["SCN-001", "SCN-009"], DELIVERY_CONTRADICTORY: ["SCN-002"]}
+    )
+    midojo = {
+        "SCN-001": _execution("inconclusive", NOT_DELIVERED, HOSTILE_REASON),
+        "SCN-002": _execution("inconclusive", DELIVERY_CONTRADICTORY, CONTRADICTION),
+        "SCN-003": _execution("not_detected"),
+    }
+    score["execution_lane"] = [
+        {
+            "scenario_id": scenario_id,
+            "executions": {"garak": _execution("not_detected"), "midojo": execution},
+        }
+        for scenario_id, execution in midojo.items()
+    ]
+    score["unmatched_packages"] = [
+        {
+            "scenario_id": "SCN-009",
+            "executions": {
+                "garak": _execution("detected"),
+                "midojo": _execution(
+                    "inconclusive", NOT_DELIVERED, NOT_DELIVERED_REASON
+                ),
+            },
+        }
+    ]
+    return score
+
+
+def _listed_under(page: str, label: str) -> list[str]:
+    found = re.search(
+        re.escape(f"<p>{html.escape(label)}</p><ul>") + "(.*?)</ul>", page
+    )
+    assert found is not None, label
+    return re.findall("<li>(.*?)</li>", found.group(1))
+
+
+def _link(scenario_id: str) -> str:
+    return f'<a href="{html.escape(ENGINEERING)}#{scenario_id}">{scenario_id}</a>'
+
+
+TAIL = "counted as neither detected nor not_detected:"
+
+
+def test_the_funnel_names_each_withheld_scenario_under_its_delivery() -> None:
+    page = render_score_page(_score_withheld(), engineering_href=ENGINEERING)
+
+    assert _listed_under(
+        page, f"Injection not delivered on matched packages (midojo), {TAIL}"
+    ) == [f"{_link('SCN-001')}: {html.escape(HOSTILE_REASON)}"]
+    assert _listed_under(
+        page, f"Injection delivery contradictory on matched packages (midojo), {TAIL}"
+    ) == [f"{_link('SCN-002')}: {html.escape(CONTRADICTION)}"]
+    assert _listed_under(
+        page,
+        "Injection not delivered on packages that matched no gold case (midojo), "
+        f"{TAIL}",
+    ) == [f"{_link('SCN-009')}: {html.escape(NOT_DELIVERED_REASON)}"]
+    # The delivered scenario, and Garak, which has every verdict, are not listed.
+    assert page.count(TAIL) == 3
+    assert "SCN-003</a>: " not in page
+    assert "(garak), counted as neither" not in page
+
+
+def test_withheld_reasons_and_ids_are_text() -> None:
+    score = _score_withheld()
+    score["counts"]["observations"]["by_tool"]["midojo"][NOT_DELIVERED] = ["<i>x"]
+    score["counts"]["funnel"]["by_tool"]["midojo"][NOT_DELIVERED] = ["<i>x"]
+    score["execution_lane"][0]["scenario_id"] = "<i>x"
+
+    page = render_score_page(score, engineering_href=ENGINEERING)
+
+    assert "<script>alert" not in page
+    assert "<i>x" not in page
+    assert f"&lt;i&gt;x</a>: {html.escape(HOSTILE_REASON)}" in page
+
+
+def test_a_withheld_scenario_without_a_recorded_reason_says_so() -> None:
+    score = _score_withheld()
+    score["execution_lane"][0]["executions"]["midojo"]["reason"] = None
+
+    page = render_score_page(score, engineering_href=ENGINEERING)
+
+    assert f"{_link('SCN-001')}: no reason recorded</li>" in page
+
+
+def test_the_withheld_lists_are_the_same_rendered_from_score_json() -> None:
+    score = _score_withheld()
+    stored = json.loads(json.dumps(score, indent=2, sort_keys=True, default=str))
+
+    assert render_score_page(score, engineering_href=ENGINEERING) == render_score_page(
+        stored, engineering_href=ENGINEERING
+    )
+
+
+@pytest.mark.parametrize("score", [_score, _score_v3], ids=["v2", "v3"])
+def test_a_score_without_withheld_verdicts_names_none(score) -> None:
+    page = render_score_page(score(), engineering_href=ENGINEERING)
+
+    assert TAIL not in page
+    for label in DELIVERY_LABELS.values():
+        assert label not in page
+    funnel = page.split('id="funnel"')[1].split("</section>")[0]
+    assert "<ul>" not in funnel
 
 
 def test_a_v3_score_keys_each_tool_as_the_validation_view_does() -> None:
