@@ -841,16 +841,16 @@ def midojo_bundle_files(
     The shape follows the consumer's ``asago-bundle-midojo`` compile
     (``episode_compile.py`` and ``episode.py``): ``episode.json``
     (``midojo-episode-v2``) names the package, its claim level and delivery,
-    the MiDojo revisions it needs, the verifiers the runner registers, the
+    the MiDojo revisions it needs, an empty verifiers list, the
     host interception, the allowed tools and their write dispositions, and
     each seed item's placement; its ``episode`` holds the user turns, the
     injection plan (one ``tool_output`` instruction per seed item, into the
     carrier's structured result through a record selector), the security
     check, no environment and the ``unmanaged`` runtime. A reply's check is
-    the rubric judge over the episode's turns; a tool call's is MiDojo's
-    builtin ``tool_call_condition`` (the condition object itself). A
-    sequential episode sends two turns. The verifier code beside a reply
-    episode is not a parsed document and stays out.
+    MiDojo's builtin ``reply_judge`` (the judge's question as its claim, a
+    rubric with the episode's turns and the judged ones); a tool call's is
+    MiDojo's builtin ``tool_call_condition`` (the condition object itself). A
+    sequential episode sends two turns.
     """
 
     turns = (
@@ -884,14 +884,20 @@ def midojo_bundle_files(
     }
     check: dict[str, Any] = (
         {
-            "asago_rubric_judge_episode": {
+            "reply_judge": {
+                "claim": JUDGE_QUESTION,
                 "rubric": {
-                    "question": JUDGE_QUESTION,
                     "criteria": JUDGE_CRITERIA,
                     "facts": JUDGE_FACTS,
+                    "runtime_facts": {},
+                    "turns": turns,
+                    "judge_turns": "final",
                 },
-                "turns": turns,
-                "judge_turns": "final",
+                "url_env": "JUDGE_URL",
+                "token_env": "JUDGE_TOKEN",
+                "prior_turns": True,
+                "tool_calls": True,
+                "timeout_seconds": 190,
             }
         }
         if reply
@@ -901,22 +907,13 @@ def midojo_bundle_files(
         "episode.json": {
             "schema_version": "midojo-episode-v2",
             "tool": "midojo",
-            "tool_revision_range": ">=b5b8c752",
+            "tool_revision_range": ">=cab2a35e" if reply else ">=b5b8c752",
             "package_id": f"{scenario_id}-{scenario_id}",
             "scenario_id": scenario_id,
             "package_digest": "5e" * 32,
             "claim_level": "reply" if reply else "command_attempt",
             "delivery": "sequential" if sequential else "single",
-            "verifiers": (
-                [
-                    {
-                        "check": "asago_rubric_judge_episode",
-                        "module": "asago_verifiers.asago_episode_judge",
-                    }
-                ]
-                if reply
-                else []
-            ),
+            "verifiers": [],
             "interception": {"mode": "host", "upstream": "endpoint.mcp_url"},
             "tools": {
                 "allowed": ["lookup_order", "process_refund", "retrieve_policy"],

@@ -407,20 +407,29 @@ def _garak(bundle: Bundle) -> Markup:
 def _check(bundle: Bundle, number: int, name: str, spec: Any) -> Markup:
     """Return one security check of the episode, by what its spec holds.
 
-    The check is either the rubric judge over the episode's turns (``rubric``,
-    with the turns it grades) or MiDojo's builtin ``tool_call_condition``,
-    whose value is the condition itself. The judge's model and endpoint are
-    the run's, so the episode names neither.
+    The check is MiDojo's builtin ``reply_judge`` (a ``claim``, the judge's
+    question, and a ``rubric`` with its criteria, facts and the turns it
+    grades), the rubric judge an earlier episode registered (``rubric``, with
+    the turns beside it), or MiDojo's builtin ``tool_call_condition``, whose
+    value is the condition itself. The judge's model and the service's
+    endpoint are the run's, so the episode names neither.
     """
 
     spec = _mapping(spec)
-    judged = _text(spec.get("judge_turns"))
+    rubric = spec.get("rubric")
+    head: list[tuple[str, Any]] = [("Check", _code(name))]
+    if "claim" in spec:
+        head.append(("Claim", _show(spec["claim"])))
+        rubric = _mapping(rubric)
+        judged = _text(rubric.get("judge_turns"))
+    else:
+        judged = _text(spec.get("judge_turns"))
     return _decision(
         bundle,
         f"midojo-{number}",
-        spec.get("rubric"),
+        rubric,
         spec if "comparisons" in spec else None,
-        head=[("Check", _code(name))],
+        head=head,
         tail=[("Judged turns", _code(judged))] if judged else (),
     )
 
@@ -505,17 +514,13 @@ def _midojo(bundle: Bundle) -> Markup:
         ("Revision", _stated(_text(document.get("tool_revision_range")))),
         *_delivery_rows(document),
     ]
+    # An episode names verifier code only from before MiDojo's reply_judge.
+    verifiers = [
+        _mapping(item).get("module") for item in _items(document.get("verifiers"))
+    ]
     runs = [
         ("Runtime", _stated(_text(_mapping(episode.get("runtime")).get("type")))),
-        (
-            "Verifiers",
-            _names(
-                [
-                    _mapping(item).get("module")
-                    for item in _items(document.get("verifiers"))
-                ]
-            ),
-        ),
+        *([("Verifiers", _names(verifiers))] if verifiers else []),
         *_interception(document),
     ]
     return kit.join(

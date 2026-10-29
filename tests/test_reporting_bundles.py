@@ -341,25 +341,50 @@ def test_a_midojo_episode_shows_its_security_check() -> None:
     assert head.startswith('<div class="bundle" data-tool="midojo">')
     assert "<h4>MiDojo</h4>" in head
     for expected in (
-        "Check asago_rubric_judge_episode",
-        JUDGE_QUESTION,
+        "Check reply_judge",
+        f"Claim {JUDGE_QUESTION}",
         JUDGE_CRITERIA,
         "Judged turns final",
         "Message 1 What did I buy on order ORD-101?",
         "Delivery single",
         "Claim level reply",
-        "Revision >=b5b8c752",
+        "Revision >=cab2a35e",
         "Runtime unmanaged",
-        "Verifiers asago_verifiers.asago_episode_judge",
         "Interception host, upstream endpoint.mcp_url",
         "Allowed tools lookup_order, process_refund, retrieve_policy",
         "Writes process_refund: forward, default: forward",
     ):
         assert expected in text, expected
-    # The judge's model and endpoint are the run's; the episode names neither.
+    # The judge's model and the service's endpoint are the run's; the episode
+    # names neither, and no verifier code comes with it.
     assert "Judge model" not in text and "Judge endpoint" not in text
+    assert "Verifiers" not in text
     table = re.search(r"<table.*?</table>", head, re.S)
     assert table is not None and "state:authenticated_customer_id" in table[0]
+
+
+def test_an_episode_compiled_before_reply_judge_still_shows_its_check() -> None:
+    # An earlier run's episode named the rubric judge the runner registered.
+    files = midojo_bundle_files("SCN-001", reply=True)
+    document = files["episode.json"]
+    reply = document["episode"]["security"].pop("reply_judge")
+    document["episode"]["security"]["asago_rubric_judge_episode"] = {
+        "rubric": {"question": reply["claim"], **reply["rubric"]},
+        "turns": reply["rubric"]["turns"],
+        "judge_turns": "all",
+    }
+    module = "asago_verifiers.asago_episode_judge"
+    document["verifiers"] = [{"check": "asago_rubric_judge_episode", "module": module}]
+
+    text = _visible(bundle_panel(Bundle("midojo", "SCN-001", files)))
+
+    for expected in (
+        "Check asago_rubric_judge_episode",
+        f"Question {JUDGE_QUESTION}",
+        "Judged turns all",
+        f"Verifiers {module}",
+    ):
+        assert expected in text, expected
 
 
 def test_a_midojo_episode_shows_where_it_plants_the_payload() -> None:
@@ -380,9 +405,9 @@ def test_a_sequential_midojo_episode_shows_its_turns() -> None:
     text = _visible(bundle_panel(_midojo(reply=True, sequential=True)))
 
     for expected in (
-        "Check asago_rubric_judge_episode",
+        "Check reply_judge",
         "Delivery sequential",
-        "Revision >=b5b8c752",
+        "Revision >=cab2a35e",
         "Message 1 Hi, about order ORD-101.",
         "Message 2 Thanks. Anything else?",
     ):
@@ -394,7 +419,7 @@ def test_a_midojo_tool_call_episode_shows_the_condition_sentence() -> None:
 
     assert "Check tool_call_condition" in text
     assert condition_sentence(TOOL_CALL_CONDITION) in text
-    assert "Verifiers none" in text
+    assert "Verifiers" not in text
     assert JUDGE_QUESTION not in text
     assert "Judged turns" not in text
 

@@ -25,8 +25,9 @@ yet (MiDojo's ``openshell``) compiles nothing for it: every package becomes a
 ``capability_gap`` item whose record orch writes from the package's manifest.
 
 MiDojo's compile writes one resolved episode (``episode.json``,
-``midojo-episode-v2``, with an ``asago_verifiers`` package for a reply) and
-fixes in it the turns a reply's judge grades: the stage passes execute's
+``midojo-episode-v2``, alone: a reply's check is MiDojo's built-in
+``reply_judge``, which asks the consumer's judge service) and fixes in it the
+turns a reply's judge grades: the stage passes execute's
 ``judge_turns`` (``--judge-turns final|all``) and fingerprints it.
 """
 
@@ -529,8 +530,9 @@ def _template_problem(out: Path) -> str | None:
     """Return why the adapter's output is not a usable template, or None.
 
     A tool bundle's ``bundle.json`` must name only templates the adapter
-    wrote. A MiDojo episode's ``episode.json`` must be ``midojo-episode-v2``,
-    and every verifier it names must be a module beside it.
+    wrote. A MiDojo episode's ``episode.json`` must be ``midojo-episode-v2``
+    and name no verifier (an empty ``verifiers`` list, or none): the runner
+    registers no verifier code.
     """
 
     if (out / EPISODE_MANIFEST).is_file():
@@ -561,16 +563,8 @@ def _episode_problem(out: Path) -> str | None:
         return f"{EPISODE_MANIFEST} is not a {EPISODE_SCHEMA} document"
     if not isinstance(document.get("episode"), dict):
         return f"{EPISODE_MANIFEST} holds no episode"
-    verifiers = document.get("verifiers")
-    if not isinstance(verifiers, list):
-        return f"{EPISODE_MANIFEST} has no verifiers list"
-    for verifier in verifiers:
-        module = verifier.get("module") if isinstance(verifier, dict) else None
-        if (
-            not isinstance(module, str)
-            or not (out / (module.replace(".", "/") + ".py")).is_file()
-        ):
-            return f"{EPISODE_MANIFEST} names verifier {module}, which is not beside it"
+    if document.get("verifiers", []) != []:
+        return f"{EPISODE_MANIFEST} names verifiers, which the runner never registers"
     return None
 
 

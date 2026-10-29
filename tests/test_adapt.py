@@ -405,10 +405,11 @@ def test_midojo_adapt_compiles_for_executes_judged_turns(tmp_path: Path) -> None
     [
         ("episode", None),
         ("reply-episode", None),
-        ("episode-without-verifier", "asago_verifiers.asago_episode_judge"),
+        ("episode-without-verifiers-key", None),
+        ("episode-with-verifier", "names verifiers"),
     ],
 )
-def test_a_midojo_episode_is_a_template_when_its_verifiers_are_beside_it(
+def test_a_midojo_episode_is_a_template_when_it_names_no_verifier(
     tmp_path: Path, mode: str, problem: str | None
 ) -> None:
     config, ledger, _, _, _ = _midojo_setup(tmp_path, _use_case("klarna", tmp_path))
