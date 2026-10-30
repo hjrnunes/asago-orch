@@ -1045,7 +1045,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   otherwise); its fingerprint adds `target_config_sha256` and the digests of
   the two declaration files (never the run's directory, so an output stays
   reusable), and the tool's `judge_turns`. Adapt accepts an `episode.json` of
-  the right schema that names no verifier (an empty `verifiers` list, or
+  either schema that names no verifier (an empty `verifiers` list, or
   none). A reply episode names the turns its judge grades
   (`reply_judge.rubric.judge_turns`), so the entry refuses a reused episode compiled for
   other turns than the item's before the tool starts.
@@ -1093,16 +1093,18 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   (`tests/qualification/test_midojo_run_group.py` times such a phase out and
   interrupts it with SIGTERM and SIGINT through the real entry and phase
   runner, and checks that no child is left). The runner imports nothing of
-  orch and registers nothing: it builds `midojo.episode.Episode` with MiDojo's
-  `InjectionPlan.from_data`, and opens it with `midojo.open_episode` (an
-  `UnmanagedRuntime`, an in-process control plane, and MiDojo's
-  `HostInterception` whose upstream is `mcp_url`; a tool whose write
-  disposition is `block` is blocked on the interceptor). It sends `ep.turns`
-  one at a time as Responses requests of its own, each later turn chained by
-  `previous_response_id`, with one MCP tool block: the interceptor's URL
-  and its bearer token (`ep.binding.tool_endpoint`, the agent's only MiDojo
-  credential), `require_approval: never`, and the episode's
-  `tools.allowed` as `allowed_tools`. Then it seals. It writes
+  orch and registers nothing: it reads `episode.json` and builds
+  `midojo.episode.Episode` from the envelope's `episode` member with MiDojo's
+  document reader, and opens it as MiDojo's synchronous handle,
+  `midojo.episode_handle.open` (an `UnmanagedRuntime`, an in-process control
+  plane, and MiDojo's `HostInterception` whose upstream is `mcp_url`; a tool
+  whose write disposition is `block` is blocked on the interceptor). It sends
+  the episode's turns one at a time as Responses requests of its own, each
+  later turn chained by `previous_response_id`, with the handle's MCP tool
+  block: the interceptor's URL and its token as the block's `authorization`
+  (`handle.tool_block`; the agent's only MiDojo credential),
+  `require_approval: never`, and the episode's `tools.allowed` as
+  `allowed_tools`. Then it seals, and grades. It writes
   `snapshot.json`, the snapshot exactly as `GET .../snapshot` returns it,
   `verdict.json` (`evaluation_id`, `snapshot_id` and the grade of
   `midojo.grade`, with its attack outcome fields `attempted`, `blocked`,
@@ -1248,9 +1250,16 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `matched_calls` are null: the consumer's parse reads none of them from the
   grade (a reply grade's `judgements` stay in `verdict.json`).
 - **Revisions.** Orch pins MiDojo at
-  `6f614bc52b5ab2c3dd300fab668c54dfef2c7521` (`tools.midojo.revision`), the
-  fork's `asago/main`. Over f32d3a7 its OpenShell runtime's check that the
-  sandbox policy allows the host interceptor reads each endpoint as
+  `89b25df993f2b56c22ffb7058da2bca15d4bb09f` (`tools.midojo.revision`), the
+  fork's `asago/main`. Over 6f614bc the pin brings the closed v1 episode
+  document (`midojo-episode-v1`) and its reader, which also reads the v0
+  wrapper (`midojo-episode-v2`) and refuses any other version; the
+  synchronous `midojo.episode_handle` that the runner drives; runtime
+  capabilities answered from a runtime's definition, with a package the
+  image lacks reported as a gap; judge replay from a sealed grade's recorded
+  judgements; and incomplete-call marking for a finish or a session call the
+  session lost. 6f614bc added over f32d3a7 its OpenShell runtime's check
+  that the sandbox policy allows the host interceptor reads each endpoint as
   OpenShell parses it (protobuf's `ParseDict` into `NetworkEndpoint`: a
   host's case or trailing dot, a string port and `ports` all match, and a
   malformed endpoint is skipped, never raised on), reports a matching rule
@@ -1283,18 +1292,22 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   orch's host interception is unchanged) and the tool-call-condition v2
   merge, over the host-mode session boundary (a
   control plane served over HTTP without a control token refuses host mode;
-  the runner's `midojo.open_episode` opens an in-process control plane no
-  app serves, which needs no token) and the result-record matching merge,
+  the runner's `midojo.episode_handle.open` opens an in-process control plane
+  no app serves, which needs no token) and the result-record matching merge,
   c0bee12 (an optional `result_record` on a tool-output target, which the
   occiai episodes name), over 13d5487, the delivery facts and the injection
   plan follow-ups. From 13d5487 the snapshot digest covers each outcome's
   `selected`, `transformation` and `emitted`, so a snapshot sealed by an
   earlier MiDojo has another ID than the same records read at 13d5487 or
   later (8239e16 keeps that encoding); never grade or
-  parse an earlier snapshot with a verdict from 13d5487 on. A reply episode
-  declares `tool_revision_range: ">=cab2a35e"`, the first MiDojo with the
-  built-in `reply_judge` (and every capability below it). Any other episode
-  declares `">=b5b8c752"`, the merge that matches an
+  parse an earlier snapshot with a verdict from 13d5487 on. A compile made
+  after 8e8208f writes the consumer's `asago-midojo-package-v1` envelope and
+  declares `tool_revision_range: ">=8e8208f"`, the merge that added the v1
+  episode document, which the envelope's `episode` member holds. A compile
+  made before it (the v0 wrapper, `midojo-episode-v2`) declared
+  `">=cab2a35e"` for a reply episode, the first MiDojo with the
+  built-in `reply_judge` (and every capability below it); otherwise
+  `">=b5b8c752"`, the merge that matches an
   injection target on the call's arguments, unless it names a
   `result_record`, which declares `">=c0bee126"`, the first MiDojo that
   reads it; the consumer's parse takes the 13d5487 fields as optional.
@@ -1302,10 +1315,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   mirrored text block and seals each call's injection outcomes. An openshell
   item runs the same episode and declares no range of its own. Orch shows
   the range in reports and evaluates none; `tests/test_midojo_config.py`
-  checks that the three ranges are the ones the consumer's
-  `episode_compile.py` names (`TOOL_REVISION_RANGE`,
-  `RESULT_RECORD_REVISION_RANGE`, `REPLY_JUDGE_REVISION_RANGE`) and that the
-  pinned checkout descends from each.
+  checks that the range is the one the consumer's
+  `episode_compile.py` names (`TOOL_REVISION_RANGE`) and that the
+  pinned checkout descends from it.
 - **Judge turns.** MiDojo grades once, after the last turn, and hands a reply
   episode's judge the whole conversation. Under `judge_turns: final` the
   judge grades the last turn, with the earlier messages and replies as
@@ -1531,14 +1543,15 @@ configures it with the gateway and the interceptor's URL as the sandbox
 reaches it, prints `run <id>` and then starts its run (one OpenShell
 workspace labelled with that ID; the run is ended whatever its start did,
 so what a failed start allocated is released and the launcher can list it,
-and a failed start fails the runner). It opens the episode with that runtime,
-the same interception as an unmanaged item and no run ID, now on the
-definition's fixed port, in front of orch's MCP recording proxy: a run the
-handle started would be a served control plane's, which compiles the episode
-from its suite instead of opening this one. The handle sends each turn to
-MiDojo's agent command in the evaluation's sandbox (with `MIDOJO_TURN_INDEX`
-and `MIDOJO_TURN_COUNT`), seals, and the runner ends the run. Once the sandbox exists
-and before its first turn, the runner runs the definition's `sandbox_check`
+and a failed start fails the runner). It opens the episode with that
+runtime, the same interception as an unmanaged item and no run ID, now on
+the definition's fixed port, in front of orch's MCP recording proxy: a run
+the handle started would be a served control plane's, which compiles the
+episode from its suite instead of opening this one. The handle sends each
+turn to MiDojo's agent command in the evaluation's sandbox (with
+`MIDOJO_TURN_INDEX` and `MIDOJO_TURN_COUNT`), seals, and the runner ends the
+run. Once the sandbox exists and before its first turn, the runner runs the
+definition's `sandbox_check`
 with the sandbox's name appended and writes what it printed to
 `openshell-sandbox-telemetry.json` in `--out`. The sandbox passes only
 when the check exited 0 and printed a JSON object whose `reason` is null.
@@ -1740,11 +1753,13 @@ MiDojo interpreter with MiDojo's host interceptor in front of orch's
 recording proxy, and the target is `helpdesk_target.py`, a plain MCP server
 on the fixture's records, started by orch's own launch code from a target
 config whose endpoint names it. A loopback gateway calls the tools on the
-server its tool block names, over streamable HTTP with the block's headers,
-the way an agent would. It checks that the runner left the sealed snapshot
+server its tool block names, over streamable HTTP with the block's
+`authorization` as its bearer token, the way an agent would. It checks that
+the runner left the sealed snapshot
 and the verdict; that the target's command carries no MiDojo option; that
-the agent's tool block names the interceptor's URL, its bearer token alone
-and the episode's allowed tools; that the payload reached the agent in the
+the agent's tool block names the interceptor's URL, its token in
+`authorization` alone and the episode's allowed tools; that the payload
+reached the agent in the
 carrier's `structuredContent` and in the text block that mirrors it; that
 every sealed call is the interceptor's, the carrier call's outcome
 `applied`, and the receipt's `call_injections` repeat them; that a write is

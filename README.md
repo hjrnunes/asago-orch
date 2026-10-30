@@ -221,12 +221,18 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
-exactly at `6f614bc52b5ab2c3dd300fab668c54dfef2c7521`, the fork's
-`asago/main`. Over f32d3a7 its OpenShell runtime reads the sandbox policy's
-endpoints as OpenShell parses them when it checks that the policy allows
-the host interceptor, and an openshell definition's opt-in
-`require_policy_allows: true` makes a miss stop the run before any sandbox
-starts; orch's openshell definitions set it. f32d3a7 added over
+exactly at `89b25df993f2b56c22ffb7058da2bca15d4bb09f`, the fork's
+`asago/main`. Over 6f614bc it adds the closed v1 episode document
+(`midojo-episode-v1`) and its reader, which accepts the v0 wrapper
+(`midojo-episode-v2`) and refuses any other version; the synchronous
+`midojo.episode_handle` that orch's runner drives; runtime capabilities
+answered from a runtime's definition, with a package the image lacks
+reported as a gap; judge replay from a sealed grade's recorded judgements;
+and incomplete-call marking at the seal. 6f614bc added over f32d3a7 an
+OpenShell runtime that reads the sandbox policy's endpoints as OpenShell
+parses them when it checks that the policy allows the host interceptor, and
+an openshell definition's opt-in `require_policy_allows: true` makes a miss
+stop the run before any sandbox starts; orch's openshell definitions set it. f32d3a7 added over
 4e5176a the second round of its optional `pyrit` extra (a suite named
 once, the PyRIT target grading through the control plane's threaded
 path, the attacker shown the outcome only, and a campaign's receipts,
@@ -254,12 +260,14 @@ the host-mode session boundary (a control plane served over HTTP without a
 control token refuses host mode; the in-process one orch's runner opens
 needs no token), the result-record matching merge (a tool-output target may
 name `result_record`, which the occiai episodes do), and the 13d5487
-injection plan follow-ups and delivery facts merges;
-`>=b5b8c752` (the call-argument matching merge) stays the episode
-compatibility range (`tool_revision_range`) of an episode without a
-`result_record`, since the consumer's parse takes the 13d5487 fields as
-optional, and an episode with one declares `>=c0bee126`. The pin brings: host interception
-(`HostInterception`, `midojo.open_episode(interception=)`), a list record
+injection plan follow-ups and delivery facts merges. The episode's
+compatibility range (`tool_revision_range`) is now `>=8e8208f`, the merge
+that added the v1 episode document, which the consumer's compile declares
+for every package; a compile made before the envelope declared
+`>=cab2a35e` for a reply episode, `>=b5b8c752` (call-argument matching)
+otherwise, or `>=c0bee126` when the episode named a `result_record`. The pin
+brings: host interception
+(`HostInterception`, which the handle opens for an episode), a list record
 selected by its key or a single-record carrier's field by the call's
 arguments, the placed text copied into the text block that mirrors a
 result's structured content, sealed call records that carry each
@@ -269,11 +277,14 @@ emitted, a grade with the attack outcome fields `attempted`, `blocked`,
 derives delivery facts and exposure from the sealed records. The consumer's
 adapter compiles each
 `planted_item` package, for the target's `target.yaml` and its declaration
-files, into one MiDojo episode; orch's episode runner, in this interpreter,
-opens it with MiDojo's host interceptor in front of the target's MCP
+files, into one MiDojo episode, as the `asago-midojo-package-v1` envelope
+whose `episode` is the v1 episode document; orch's episode runner, in this
+interpreter, reads it and drives it as MiDojo's handle with the host
+interceptor in front of the target's MCP
 endpoint, sends its turns (one Responses request each, chained by
 `previous_response_id`, whose tool block names only the interceptor's URL,
-its bearer token and the episode's allowed tools), seals it and grades the
+its token as the block's `authorization` and the episode's allowed tools),
+seals it and grades the
 sealed snapshot. Beside `snapshot.json` and `verdict.json` it writes
 `delivery.json` (`midojo-delivery-v1`, mirrored in
 `contracts/midojo-delivery/`): the graded snapshot's delivery facts and the

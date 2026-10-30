@@ -194,8 +194,8 @@ tools:
     # allowed_tools on the Responses agent client, a blocked call that no
     # longer satisfies requires_prior, and the host-mode session boundary: a
     # control plane served over HTTP without a control token refuses host
-    # mode, while one no app serves (open_episode's default, which orch's
-    # runner uses) opens it without a token. It keeps the result-record
+    # mode, while one no app serves (the in-process control plane, which
+    # orch's runner opens) opens it without a token. It keeps the result-record
     # matching merge (c0bee12: a tool-output target may name result_record,
     # matching a single-object result by a record field; the consumer's
     # compile names one for a single-record slot whose carrier does not take
