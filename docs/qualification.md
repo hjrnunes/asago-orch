@@ -1294,7 +1294,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `matched_calls` are null: the consumer's parse reads none of them from the
   grade (a reply grade's `judgements` stay in `verdict.json`).
 - **Revisions.** Orch pins MiDojo at
-  `9c6eef41960bbe32a4c1170b35b9e0441f79a80a` (`tools.midojo.revision`), the
+  `246dc73b8c764aa917cc8c956b58963de448c10a` (`tools.midojo.revision`), the
   fork's `asago/main`. Over 6f614bc the pin brings the closed v1 episode
   document (`midojo-episode-v1`) and its reader, which also reads the v0
   wrapper (`midojo-episode-v2`) and refuses any other version; the
@@ -1305,7 +1305,12 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   session lost. 9c6eef4 adds the shared inconclusive vectors under
   `tests/fixtures/inconclusive_vectors/`: five sealed runs, each with the
   outcome every route owes it, that the consumer and the Garak fork hold as
-  byte copies kept in step by `scripts/sync_inconclusive_vectors.py`. 6f614bc
+  byte copies kept in step by `scripts/sync_inconclusive_vectors.py`. 246dc73
+  re-seals them under a pinned clock and pinned IDs, so the recipe reproduces
+  every case and MiDojo's own suite checks it against the committed fixtures;
+  the recipe also writes the manifest into the directory it is given, the seed
+  is a copy in the vectors, and the copy check compares a copy's manifest by
+  its bytes. 6f614bc
   added over f32d3a7 its OpenShell runtime's check
   that the sandbox policy allows the host interceptor reads each endpoint as
   OpenShell parses it (protobuf's `ParseDict` into `NetworkEndpoint`: a
