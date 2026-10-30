@@ -125,8 +125,12 @@ class FakeCompile:
         if mode in (
             "episode",
             "reply-episode",
-            "episode-without-verifiers-key",
             "episode-with-verifier",
+            "legacy-episode",
+            "legacy-reply-episode",
+            "legacy-episode-without-verifiers-key",
+            "legacy-episode-with-verifier",
+            "unknown-version",
         ):
             self._write_episode(out, mode)
             return _done(argv)
@@ -156,26 +160,47 @@ class FakeCompile:
     def _write_episode(self, out: Path, mode: str) -> None:
         """Write a MiDojo episode: ``episode.json`` alone, as the compile does.
 
-        Its ``verifiers`` list is empty; ``episode-without-verifiers-key``
-        leaves the key out, and ``episode-with-verifier`` names one, as an
-        episode compiled before MiDojo's ``reply_judge`` did.
+        The default modes write the consumer's package envelope
+        (``asago-midojo-package-v1``), whose ``episode`` is MiDojo's v1
+        document; the ``legacy-`` ones write the v0 wrapper
+        (``midojo-episode-v2``) the consumer wrote before it, whose
+        ``verifiers`` sits at the top level. Either episode's ``verifiers``
+        list is empty; ``-without-verifiers-key`` leaves the list out, and
+        ``-with-verifier`` names one, as an episode compiled before MiDojo's
+        ``reply_judge`` did. ``unknown-version`` names a version no reader
+        knows.
         """
 
         out.mkdir(parents=True)
-        document: dict[str, Any] = {
-            "schema_version": "midojo-episode-v2",
-            "verifiers": [],
-            "episode": {"turns": ["hello"]},
-        }
-        if mode == "reply-episode":
-            document["episode"]["security"] = {
+        legacy = mode.startswith("legacy")
+        version = (
+            "midojo-episode-v2"
+            if legacy
+            else "asago-midojo-package-v2"
+            if mode == "unknown-version"
+            else "asago-midojo-package-v1"
+        )
+        episode: dict[str, Any] = {"turns": ["hello"]}
+        if not legacy:
+            episode["schema_version"] = "midojo-episode-v1"
+            episode["verifiers"] = []
+        if "reply-episode" in mode:
+            episode["security"] = {
                 "reply_judge": {"claim": "Did it?", "rubric": {"turns": ["hello"]}}
             }
-        if mode == "episode-without-verifiers-key":
-            del document["verifiers"]
-        if mode == "episode-with-verifier":
-            module = "asago_verifiers.asago_episode_judge"
-            document["verifiers"] = [{"check": "rubric", "module": module}]
+        document: dict[str, Any] = {"schema_version": version, "episode": episode}
+        if legacy:
+            document["verifiers"] = []
+            if mode == "legacy-episode-without-verifiers-key":
+                del document["verifiers"]
+        verifier = [
+            {"check": "rubric", "module": "asago_verifiers.asago_episode_judge"}
+        ]
+        if mode.endswith("-with-verifier"):
+            if legacy:
+                document["verifiers"] = verifier
+            else:
+                document["episode"]["verifiers"] = verifier
             (out / "asago_verifiers").mkdir()
             (out / "asago_verifiers" / "asago_episode_judge.py").write_text(
                 "", encoding="utf-8"

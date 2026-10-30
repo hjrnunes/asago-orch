@@ -104,6 +104,7 @@ from typing import Any
 
 from asago_orch.qualification.bundle_entry import BUNDLE
 from asago_orch.qualification.midojo_entry import EPISODE_DIR, EPISODE_MANIFEST
+from asago_orch.qualification.midojo_package import episode_envelope_problem
 from asago_orch.qualification.package_seed import (
     DELIVERED_AT_START,
     DELIVERED_BY_COMMAND,
@@ -756,7 +757,11 @@ def _kept_episode(
         return "the kept episode cannot be read"
     if digest != receipt.get("bundle_digest"):
         return "the kept episode is not the one the receipt's bundle_digest names"
-    episode = _mapping(_mapping(document).get("episode"))
+    document = _mapping(document)
+    problem = episode_envelope_problem(document)
+    if problem is not None:
+        return f"the kept episode {EPISODE_MANIFEST} {problem}"
+    episode = _mapping(document.get("episode"))
     planned = episode.get("turns")
     if not isinstance(planned, list):
         return "the kept episode names no user turns"

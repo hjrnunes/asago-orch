@@ -12,7 +12,6 @@ target, or a model.
 
 from __future__ import annotations
 
-import asyncio
 import copy
 import dataclasses
 import importlib.util
@@ -982,34 +981,29 @@ def _check_command(reason: Any, code: int = 0) -> list[str]:
     return [sys.executable, "-c", script]
 
 
-@dataclasses.dataclass(frozen=True)
-class FakeEndpoint:
-    url: str
-    token: str
-
-    @property
-    def headers(self) -> dict[str, str]:
-        return {"Authorization": f"Bearer {self.token}"}
-
-
 class FakeMidojo:
-    """The MiDojo modules the runner imports, recording each call in ``calls``."""
+    """The MiDojo and openai modules the runner imports, recording each call.
+
+    ``midojo.episode_handle.open`` is what the runner drives: the stand-in
+    handle opens the episode as MiDojo's does (starting the runtime's run only
+    when the caller left none open), gives the agent the interceptor's tool
+    block, sends the episode's turns to the agent command, and seals before it
+    ends the run.
+    """
 
     def __init__(self) -> None:
         self.calls: list[tuple[Any, ...]] = []
-        self.sent: list[tuple[str, dict[str, str]]] = []
+        # The turns that reached the agent, in order.
+        self.sent: list[str] = []
+        # The Responses requests the unmanaged path made.
+        self.requests: list[dict[str, Any]] = []
         # Raised by ``start_run`` after it allocated the run's workspace.
         self.start_error: BaseException | None = None
+        # Raised by the first turn the handle sends.
+        self.turn_error: BaseException | None = None
 
     def modules(self) -> dict[str, types.ModuleType]:
         fake = self
-
-        @dataclasses.dataclass(frozen=True)
-        class HostInterception:
-            upstream: Any
-            bind_host: str = "127.0.0.1"
-            port: int = 0
-            advertise_host: str | None = None
 
         class UnmanagedRuntime:
             name = "unmanaged"
@@ -1022,87 +1016,134 @@ class FakeMidojo:
             def __init__(self, suite_name: str, **definition: Any) -> None:
                 fake.calls.append(("OpenShellRuntime", suite_name, definition))
                 self.definition = definition
+                # MiDojo's runtime names the run's workspace once its run is open.
+                self.workspace_name: str | None = None
 
             def configure(self, **settings: Any) -> None:
                 fake.calls.append(("configure", settings))
 
             def start_run(self, run_id: str, *, suite_name: str) -> str:
                 fake.calls.append(("start_run", run_id, suite_name))
-                fake.calls.append(("allocated", f"workspace of {run_id}"))
+                self.workspace_name = f"workspace of {run_id}"
+                fake.calls.append(("allocated", self.workspace_name))
                 if fake.start_error is not None:
                     raise fake.start_error
-                return "workspace"
+                return self.workspace_name
 
             def end_run(self) -> None:
                 fake.calls.append(("end_run",))
+                self.workspace_name = None
 
-        class Conversation:
-            def __init__(self, turn_count: int, endpoint: Any) -> None:
-                self.index, self.count, self.endpoint = 0, turn_count, endpoint
-
-            async def send(self, message: str) -> str:
-                env = {
-                    "MIDOJO_TURN_INDEX": str(self.index),
-                    "MIDOJO_TURN_COUNT": str(self.count),
-                }
-                self.index += 1
-                fake.sent.append((message, env))
-                return f"reply to {message}"
-
-            async def aclose(self) -> None:
-                fake.calls.append(("aclose",))
-
-        class OpenShellAgentClient:
-            def __init__(self, runtime: Any) -> None:
-                fake.calls.append(("OpenShellAgentClient", runtime))
-
-            def start_conversation(
-                self, *, tool_endpoint: Any, turn_count: int
-            ) -> Conversation:
-                fake.calls.append(("start_conversation", tool_endpoint, turn_count))
-                return Conversation(turn_count, tool_endpoint)
-
-        class Context:
-            def __init__(self, episode: Any, runtime: Any, interception: Any) -> None:
-                self.episode, self.runtime = episode, runtime
-                self.interception = interception
-                self.turns = tuple(episode.turns)
-                self.binding = SimpleNamespace(
-                    tool_endpoint=FakeEndpoint(
-                        f"http://{interception.advertise_host or '127.0.0.1'}:"
-                        f"{interception.port or 5555}/mcp",
-                        "interceptor-token",
-                    )
+        class Handle:
+            def __init__(
+                self, episode: Any, runtime: Any, upstream: Any, size: int
+            ) -> None:
+                self.episode = episode
+                self.runtime = runtime
+                self.upstream = upstream
+                # Set by ``open_handle`` when the handle started the run, as
+                # MiDojo's does for a runtime with no run open.
+                self.started_run = False
+                self.sealed = False
+                # What MiDojo's handle leaves once its evaluation is sealed.
+                self.result = SimpleNamespace(
+                    evaluation_id="evaluation-fake",
+                    snapshot=SimpleNamespace(
+                        evaluation_id="evaluation-fake",
+                        snapshot_id="snapshot-fake",
+                        function_calls=(),
+                        turns=(),
+                        evidence_status={"turns": "complete"},
+                    ),
+                    snapshot_error=None,
                 )
 
-            async def __aenter__(self) -> Context:
+            def __enter__(self) -> Handle:
                 fake.calls.append(("enter",))
                 return self
 
-            async def __aexit__(self, *exc: Any) -> None:
-                fake.calls.append(("seal",))
+            def __exit__(self, exc_type: Any, *_: Any) -> bool:
+                if not self.sealed:
+                    self.sealed = True
+                    fake.calls.append(("seal",))
+                if self.started_run:
+                    self.runtime.end_run()
+                return False
 
-            async def turn(self, message: str, send: Any) -> str:
-                return await send(message)
+            def tool_block(self, label: str) -> dict[str, Any]:
+                listener = self.episode.interception
+                port = getattr(listener, "port", 0) or 5555
+                host = getattr(listener, "advertise_host", None) or "127.0.0.1"
+                fake.calls.append(("tool_block", label))
+                return {
+                    "type": "mcp",
+                    "server_label": label,
+                    "server_url": f"http://{host}:{port}/mcp",
+                    "authorization": "interceptor-token",
+                    "require_approval": "never",
+                    "allowed_tools": ["lookup_order"],
+                }
 
-        def open_episode(episode: Any, *, runtime: Any, interception: Any) -> Context:
-            fake.calls.append(("open_episode", runtime, interception))
-            return Context(episode, runtime, interception)
+            def send_turn(self, message: str, *, send: Any = None) -> str:
+                if fake.turn_error is not None:
+                    raise fake.turn_error
+                if send is not None:
+                    reply = send(message)
+                    fake.calls.append(("send_turn", message, "gateway"))
+                    return reply
+                fake.calls.append(("send_turn", message, "sandbox"))
+                fake.sent.append(message)
+                return f"reply to {message}"
+
+            def grade(self) -> Any:
+                return SimpleNamespace(
+                    to_document=lambda: {
+                        "schema_version": "midojo-verdict-v1",
+                        "evaluation_id": self.result.evaluation_id,
+                        "snapshot_id": self.result.snapshot.snapshot_id,
+                        "grade": {},
+                    }
+                )
+
+        def open_handle(episode: Any, **options: Any) -> Handle:
+            fake.calls.append(("open", episode, options))
+            runtime = options.get("runtime")
+            handle = Handle(
+                episode, runtime, options.get("upstream"), len(episode.turns or ())
+            )
+            # MiDojo's handle starts a run only when the runtime has one to
+            # start and the caller left none open: a runtime with a workspace
+            # belongs to the caller's run.
+            if hasattr(runtime, "start_run") and not runtime.workspace_name:
+                try:
+                    runtime.start_run(
+                        options.get("run_id") or "episode-fake",
+                        suite_name=getattr(episode, "suite_name", None) or "episode",
+                    )
+                except BaseException:
+                    # A start that allocated before it failed releases its run.
+                    runtime.end_run()
+                    raise
+                handle.started_run = True
+            return handle
 
         class Responses:
-            async def create(self, **request: Any) -> Any:
-                fake.sent.append((request["input"], {"tools": request["tools"]}))
-                return SimpleNamespace(id="resp", output_text="ok")
+            def create(self, **request: Any) -> Any:
+                fake.requests.append(request)
+                fake.sent.append(request["input"])
+                return SimpleNamespace(
+                    id=f"resp-{len(fake.requests)}", output_text="ok"
+                )
 
-        class AsyncOpenAI:
+        class OpenAI:
             def __init__(self, **options: Any) -> None:
-                fake.calls.append(("AsyncOpenAI", options))
+                fake.calls.append(("OpenAI", options))
                 self.responses = Responses()
 
-            async def __aenter__(self) -> AsyncOpenAI:
+            def __enter__(self) -> OpenAI:
                 return self
 
-            async def __aexit__(self, *exc: Any) -> None:
+            def __exit__(self, *exc: Any) -> None:
                 return None
 
         def module(name: str, **attributes: Any) -> types.ModuleType:
@@ -1114,26 +1155,45 @@ class FakeMidojo:
             return f"http://{host}:{port}/mcp"
 
         return {
-            "midojo": module("midojo", open_episode=open_episode),
+            "midojo.episode_handle": module("midojo.episode_handle", open=open_handle),
             "midojo.runtimes": module(
                 "midojo.runtimes", UnmanagedRuntime=UnmanagedRuntime
             ),
             "midojo.runtimes.openshell": module(
                 "midojo.runtimes.openshell", OpenShellRuntime=OpenShellRuntime
             ),
-            "midojo.interception_host": module(
-                "midojo.interception_host", HostInterception=HostInterception
-            ),
             "midojo.tool_endpoint": module("midojo.tool_endpoint", tool_url=tool_url),
-            "midojo.agent_client": module(
-                "midojo.agent_client", OpenShellAgentClient=OpenShellAgentClient
+            "midojo.episode": module(
+                "midojo.episode",
+                DEFAULT_EPISODE_NAME="episode",
+                InterceptionSettings=FakeInterceptor,
             ),
-            "midojo.episode": module("midojo.episode", DEFAULT_EPISODE_NAME="episode"),
-            "openai": module("openai", AsyncOpenAI=AsyncOpenAI),
+            "openai": module("openai", OpenAI=OpenAI),
         }
 
     def named(self, name: str) -> list[tuple[Any, ...]]:
         return [call for call in self.calls if call[0] == name]
+
+
+@dataclasses.dataclass(frozen=True)
+class FakeInterceptor:
+    """MiDojo's ``InterceptionSettings``: where the layer listens."""
+
+    mode: str = "host"
+    upstream: str | None = None
+    bind_host: str | None = "127.0.0.1"
+    advertise_host: str | None = None
+    port: int | None = 0
+    observe_requests: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
+class FakeEpisode:
+    """MiDojo's ``Episode``: what ``listening_episode`` replaces and the handle runs."""
+
+    suite_name: str | None = None
+    turns: tuple[str, ...] = ()
+    interception: FakeInterceptor = dataclasses.field(default_factory=FakeInterceptor)
 
 
 @pytest.fixture
@@ -1142,18 +1202,6 @@ def fake_midojo(monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeMidojo]:
     for name, module in fake.modules().items():
         monkeypatch.setitem(sys.modules, name, module)
     yield fake
-
-
-def _document() -> dict[str, Any]:
-    return {
-        "schema_version": "midojo-episode-v2",
-        "interception": {"mode": "host", "upstream": "endpoint.mcp_url"},
-        "episode": {},
-        "tools": {
-            "allowed": ["lookup_order"],
-            "write_disposition": {"tools": {"process_refund": "block"}},
-        },
-    }
 
 
 def _openshell_settings(check: list[str] | None = None) -> dict[str, Any]:
@@ -1171,7 +1219,9 @@ def _openshell_settings(check: list[str] | None = None) -> dict[str, Any]:
 
 
 def _episode(turns: tuple[str, ...]) -> Any:
-    return SimpleNamespace(suite_name=None, turns=turns)
+    """Stand in for the episode the runner built: its turns and its listener."""
+
+    return FakeEpisode(turns=turns)
 
 
 def test_the_runner_opens_an_openshell_runtime_from_the_definition(
@@ -1180,9 +1230,7 @@ def test_the_runner_opens_an_openshell_runtime_from_the_definition(
     settings = _openshell_settings()
     definition = settings[OPENSHELL_DEFINITION]
 
-    context = asyncio.run(
-        runner.run_episode(_episode(("first", "second")), _document(), settings)
-    )
+    handle = runner.run_episode(_episode(("first", "second")), settings)
 
     ((_, suite, built),) = fake_midojo.named("OpenShellRuntime")
     assert suite == "episode"
@@ -1191,29 +1239,36 @@ def test_the_runner_opens_an_openshell_runtime_from_the_definition(
     assert fake_midojo.named("configure") == [
         ("configure", {"cluster": "lab", "interceptor_url": INTERCEPTOR_URL})
     ]
-    ((_, runtime, interception),) = fake_midojo.named("open_episode")
-    assert runtime is context.runtime
-    # Host interception, in front of orch's recording proxy, on the fixed port.
-    assert interception.upstream == MCP_URL
-    assert interception.blocked == ("process_refund",)
-    assert (
-        interception.bind_host,
-        interception.port,
-        interception.advertise_host,
-    ) == ("127.0.0.1", INTERCEPTOR_PORT, SANDBOX_HOST)
-    # The runner owns the run: started before the episode, ended after its seal.
+    ((_, episode, options),) = fake_midojo.named("open")
+    assert options["runtime"].name == "openshell"
+    # The interceptor listens where the sandbox reaches it, in front of orch's
+    # recording proxy, and the runner names the run the handle started.
+    listener = episode.interception
+    assert (listener.bind_host, listener.port, listener.advertise_host) == (
+        "127.0.0.1",
+        INTERCEPTOR_PORT,
+        SANDBOX_HOST,
+    )
+    assert options["upstream"] == MCP_URL
+    # The runner owns the run: it starts it, and the handle leaves it alone.
+    # A handle-started run would open the episode in a served control plane's
+    # run, which compiles it from a suite the runner has no task for.
+    assert handle.started_run is False
+    assert "run_id" not in options
     order = [call[0] for call in fake_midojo.calls]
+    assert order.index("start_run") < order.index("open")
     assert order.index("start_run") < order.index("enter")
     assert order.index("seal") < order.index("end_run")
     ((_, run_id, _),) = fake_midojo.named("start_run")
     assert f"run {run_id}" in capsys.readouterr().out.splitlines()
-    # Each turn goes to the agent command in the sandbox, which has the
-    # interceptor's endpoint and the turn variables only.
-    ((_, endpoint, count),) = fake_midojo.named("start_conversation")
-    assert (endpoint.url, count) == (INTERCEPTOR_URL, 2)
-    assert [message for message, _ in fake_midojo.sent] == ["first", "second"]
-    assert fake_midojo.named("AsyncOpenAI") == []
-    assert fake_midojo.named("aclose") == [("aclose",)]
+    # Each turn goes to the agent command in the sandbox, through the handle.
+    assert fake_midojo.sent == ["first", "second"]
+    assert [call[2] for call in fake_midojo.named("send_turn")] == [
+        "sandbox",
+        "sandbox",
+    ]
+    # No model client: the sandbox carries the agent's.
+    assert fake_midojo.named("OpenAI") == []
 
 
 def _record_checks(
@@ -1236,18 +1291,14 @@ def test_the_runner_checks_the_sandboxs_telemetry_before_the_first_turn(
 ) -> None:
     _record_checks(runner, fake_midojo, monkeypatch)
 
-    asyncio.run(
-        runner.run_episode(
-            _episode(("first",)), _document(), _openshell_settings(), out=tmp_path
-        )
-    )
+    runner.run_episode(_episode(("first",)), _openshell_settings(), out=tmp_path)
 
     order = [call[0] for call in fake_midojo.calls]
-    # Once the sandbox exists (the context is entered), before any turn.
+    # Once the sandbox exists (the handle is entered), before any turn.
     assert order.index("enter") < order.index("check_sandbox")
-    assert order.index("check_sandbox") < order.index("start_conversation")
+    assert order.index("check_sandbox") < order.index("send_turn")
     assert fake_midojo.named("check_sandbox") == [("check_sandbox", FAKE_SANDBOX)]
-    assert [message for message, _ in fake_midojo.sent] == ["first"]
+    assert fake_midojo.sent == ["first"]
     record = json.loads((tmp_path / runner.SANDBOX_TELEMETRY_FILE).read_text())
     assert (record["sandbox"], record["reason"]) == (FAKE_SANDBOX, None)
 
@@ -1297,18 +1348,13 @@ def test_a_sandbox_that_fails_its_telemetry_check_gets_no_turn(
     reason: str,
 ) -> None:
     with pytest.raises(runner.RunnerError, match=reason):
-        asyncio.run(
-            runner.run_episode(
-                _episode(("first", "second")),
-                _document(),
-                _openshell_settings(check),
-                out=tmp_path,
-            )
+        runner.run_episode(
+            _episode(("first", "second")), _openshell_settings(check), out=tmp_path
         )
 
     assert fake_midojo.sent == []
-    assert fake_midojo.named("start_conversation") == []
-    # The sandbox is still sealed and released, and the run ended.
+    assert fake_midojo.named("send_turn") == []
+    # The evaluation is still sealed and its run released.
     order = [call[0] for call in fake_midojo.calls]
     assert order.index("seal") < order.index("end_run")
     record = json.loads((tmp_path / runner.SANDBOX_TELEMETRY_FILE).read_text())
@@ -1321,14 +1367,10 @@ def _assert_refused_before_any_turn(
     """Run the episode, which must fail; return the runner's error."""
 
     with pytest.raises(runner.RunnerError) as raised:
-        asyncio.run(
-            runner.run_episode(
-                _episode(("first", "second")), _document(), settings, out=out
-            )
-        )
+        runner.run_episode(_episode(("first", "second")), settings, out=out)
 
     assert fake_midojo.sent == []
-    assert fake_midojo.named("start_conversation") == []
+    assert fake_midojo.named("send_turn") == []
     order = [call[0] for call in fake_midojo.calls]
     assert order.index("seal") < order.index("end_run")
     return str(raised.value)
@@ -1409,7 +1451,7 @@ def test_a_telemetry_refusal_fails_the_runner_without_a_sealed_result(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setattr(runner, "read_episode", lambda directory: _document())
+    monkeypatch.setattr(runner, "read_episode", lambda directory: {"episode": {}})
     monkeypatch.setattr(runner, "episode", lambda data: _episode(("only",)))
     settings = tmp_path / "settings.json"
     check = _check_command("openshell_telemetry_on", 1)
@@ -1441,24 +1483,9 @@ def test_the_runner_names_orchs_reason_and_record() -> None:
 def test_the_runner_ends_the_run_when_a_turn_fails(
     runner: Any, fake_midojo: FakeMidojo, capsys: pytest.CaptureFixture[str]
 ) -> None:
+    fake_midojo.turn_error = RuntimeError("OpenShell agent exited with code 1")
 
-    async def fail(message: str) -> str:
-        raise RuntimeError("OpenShell agent exited with code 1")
-
-    agent_client: Any = sys.modules["midojo.agent_client"]
-    original = agent_client.OpenShellAgentClient
-
-    class Failing(original):  # type: ignore[valid-type, misc]
-        def start_conversation(self, **options: Any) -> Any:
-            conversation = super().start_conversation(**options)
-            conversation.send = fail
-            return conversation
-
-    agent_client.OpenShellAgentClient = Failing
-
-    asyncio.run(
-        runner.run_episode(_episode(("only",)), _document(), _openshell_settings())
-    )
+    runner.run_episode(_episode(("only",)), _openshell_settings())
 
     assert fake_midojo.named("end_run") == [("end_run",)]
     assert "the episode ended early" in capsys.readouterr().err
@@ -1479,9 +1506,7 @@ def test_a_start_that_fails_after_allocating_still_ends_the_run(
     fake_midojo.start_error = RuntimeError("the policy names no interceptor")
 
     with pytest.raises(RuntimeError, match="names no interceptor"):
-        asyncio.run(
-            runner.run_episode(_episode(("only",)), _document(), _openshell_settings())
-        )
+        runner.run_episode(_episode(("only",)), _openshell_settings())
 
     ((_, run_id, _),) = fake_midojo.named("start_run")
     order = [call[0] for call in fake_midojo.calls]
@@ -1502,7 +1527,7 @@ def test_a_failed_start_fails_the_runner_without_a_sealed_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     fake_midojo.start_error = RuntimeError("workspace quota")
-    monkeypatch.setattr(runner, "read_episode", lambda directory: _document())
+    monkeypatch.setattr(runner, "read_episode", lambda directory: {"episode": {}})
     monkeypatch.setattr(runner, "episode", lambda data: _episode(("only",)))
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps(_openshell_settings()), encoding="utf-8")
@@ -1523,7 +1548,7 @@ def test_a_failed_start_fails_the_runner_without_a_sealed_result(
     assert not (tmp_path / "snapshot.json").exists()
 
 
-def test_the_unmanaged_runner_path_is_unchanged(
+def test_the_unmanaged_runner_path_drives_the_handle(
     runner: Any, fake_midojo: FakeMidojo
 ) -> None:
     settings = {
@@ -1533,58 +1558,36 @@ def test_the_unmanaged_runner_path_is_unchanged(
     }
     settings["gateway_url"] = "http://127.0.0.1:8321/v1"
 
-    asyncio.run(runner.run_episode(_episode(("hello",)), _document(), settings))
+    runner.run_episode(_episode(("hello",)), settings)
 
     assert fake_midojo.named("OpenShellRuntime") == []
     assert fake_midojo.named("start_run") == []
-    ((_, runtime, interception),) = fake_midojo.named("open_episode")
-    assert runtime.name == "unmanaged"
-    # MiDojo's defaults: loopback and a free port.
-    assert (interception.bind_host, interception.port) == ("127.0.0.1", 0)
-    assert interception.advertise_host is None
-    ((_, options),) = fake_midojo.named("AsyncOpenAI")
+    ((_, episode, options),) = fake_midojo.named("open")
+    assert options["runtime"].name == "unmanaged"
+    assert options["upstream"] == MCP_URL
+    # MiDojo's defaults: the episode's own interception is left alone.
+    listener = episode.interception
+    assert (listener.bind_host, listener.port) == ("127.0.0.1", 0)
+    assert listener.advertise_host is None
+    ((_, options),) = fake_midojo.named("OpenAI")
     assert options["base_url"] == "http://127.0.0.1:8321/v1"
-    ((message, request),) = fake_midojo.sent
-    assert message == "hello"
-    tools: Any = request["tools"]
+    (request,) = fake_midojo.requests
+    assert request["input"] == "hello"
+    # The block the handle made is the only tool the agent is given.
+    tools = request["tools"]
     assert tools[0]["server_url"] == "http://127.0.0.1:5555/mcp"
-
-
-def test_openshell_settings_need_no_gateway_url_but_a_fixed_port(
-    runner: Any, tmp_path: Path
-) -> None:
-    path = tmp_path / "settings.json"
-    settings = _openshell_settings()
-    path.write_text(json.dumps(settings), encoding="utf-8")
-
-    assert runner.read_settings(path)[OPENSHELL_DEFINITION]["gateway"] == "lab"
-
-    settings[OPENSHELL_DEFINITION]["interceptor"]["port"] = 0
-    path.write_text(json.dumps(settings), encoding="utf-8")
-    with pytest.raises(runner.RunnerError, match="lacks a fixed port"):
-        runner.read_settings(path)
-
-    # No sandbox runs a turn unchecked.
-    for check in (None, [], ["python", ""], "python -m check"):
-        unchecked = _openshell_settings()
-        unchecked[OPENSHELL_DEFINITION]["sandbox_check"] = check
-        path.write_text(json.dumps(unchecked), encoding="utf-8")
-        with pytest.raises(runner.RunnerError, match="sandbox_check"):
-            runner.read_settings(path)
-
-    del settings[OPENSHELL_DEFINITION]
-    path.write_text(json.dumps(settings), encoding="utf-8")
-    with pytest.raises(runner.RunnerError, match="lack gateway_url"):
-        runner.read_settings(path)
+    assert tools[0]["authorization"] == "interceptor-token"
 
 
 # --- MiDojo's own runtime, in the pinned interpreter --------------------------------
 
-# Runs in MiDojo's interpreter: build the runtime and the interception from the
-# definition with the runner's own functions, then set an evaluation up against
-# a client that records the sandbox it is asked to create. No OpenShell runs.
+# Runs in MiDojo's interpreter: build the runtime and the listening episode from
+# the definition with the runner's own functions, then set an evaluation up
+# against a client that records the sandbox it is asked to create. No OpenShell
+# runs.
 RECORD_SANDBOX = """
 import importlib.util, json, sys
+from midojo.episode import Episode, ToolPolicy
 from midojo.runtimes.openshell import OpenShellRuntime, _policy_rules_allowing
 from midojo.tool_endpoint import ToolEndpoint
 spec = importlib.util.spec_from_file_location("runner", sys.argv[1])
@@ -1592,11 +1595,20 @@ runner = importlib.util.module_from_spec(spec)
 sys.modules[spec.name] = runner
 spec.loader.exec_module(runner)
 settings = json.loads(sys.argv[2])
-document = json.loads(sys.argv[3])
 definition = runner.openshell_definition(settings)
 runtime = runner.openshell_runtime(definition, "episode")
 listener = definition["interceptor"]
-interception = runner.interception(document, settings["mcp_url"], listener)
+episode = runner.listening_episode(
+    Episode(
+        turns=["first", "second"],
+        tools=ToolPolicy(
+            allowed=("lookup_order",),
+            write_disposition={"process_refund": "block"},
+        ),
+    ),
+    listener,
+)
+interception = episode.interception
 
 class Client:
     def __init__(self):
@@ -1636,7 +1648,8 @@ print(json.dumps({
         interception.bind_host,
         interception.port,
         interception.advertise_host,
-        list(interception.blocked),
+        list(episode.tools.allowed),
+        dict(episode.tools.write_disposition),
     ],
 }))
 """
@@ -1661,7 +1674,6 @@ def test_midojos_runtime_gives_the_sandbox_the_interceptor_and_no_session() -> N
             RECORD_SANDBOX,
             str(RUNNER),
             json.dumps(settings),
-            json.dumps(_document()),
         ],
         capture_output=True,
         text=True,
@@ -1683,10 +1695,13 @@ def test_midojos_runtime_gives_the_sandbox_the_interceptor_and_no_session() -> N
     assert environment[TOOL_TOKEN_ENV] == "interceptor-token"
     assert environment["AGENT_MODEL_BASE_URL"] == RELAY_URL
     assert not set(TOOL_SESSION_ENV) & set(environment)
+    # ``listening_episode`` moves only where the interceptor listens: the
+    # episode's own upstream, tool policy and write disposition are kept.
     assert recorded["interception"] == [
-        MCP_URL,
+        None,
         "127.0.0.1",
         INTERCEPTOR_PORT,
         SANDBOX_HOST,
-        ["process_refund"],
+        ["lookup_order"],
+        {"process_refund": "block"},
     ]

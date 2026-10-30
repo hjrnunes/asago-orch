@@ -1011,20 +1011,26 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   item with `adapter inputs could not be staged`), the launcher's own compile
   into `generation_capture/compile-inputs`. Orch passes no `--block`: every
   allowed write is forwarded to the target, the compile's default. The output
-  is `episode.json` (`midojo-episode-v2`: the package's identity and digest,
-  its claim level and delivery, `tool_revision_range`, an empty
-  `verifiers` list, `interception` (`{"mode": "host", "upstream":
-  "endpoint.mcp_url"}`), `tools` (`allowed`, the package's inventory, and
-  each allowed mutating tool's `write_disposition`), `placements` (each seed
-  item's slot, record, `record_key`, carrier and field), and `episode`,
-  MiDojo's `Episode` as plain data: the user turns, an injection plan of one
+  is `episode.json`, the consumer's `asago-midojo-package-v1` envelope: the
+  package's identity and digest (`package_id`, `package_digest`), its
+  `scenario_id`, claim level and `delivery`, `tool_revision_range`,
+  `placements` (each seed item's slot, record, `record_key`, carrier and
+  field), and `episode`, MiDojo's `midojo-episode-v1` document as plain data:
+  the user turns, an injection plan of one
   `tool_output` instruction per seed item into the carrier's structured
   result, selecting the record either as a list item by a record selector
   (`{"field": <record_key>, "equals": <record>}`) or, for a single-record
   carrier, by the call's arguments (`call_arguments: {<record_key>:
   <record>}`, so the field is placed only in the call that asks for that
-  record), the security check, no environment and the `unmanaged`
-  runtime). A reply's security check is MiDojo's built-in `reply_judge`:
+  record), `interception` (`{"mode": "host", "upstream": null}`: the runner
+  passes the upstream), `tools` (`allowed`, the package's inventory, and
+  each allowed mutating tool's `write_disposition`), an empty `verifiers`
+  list, the security check, no environment and the `unmanaged`
+  runtime. A compile before the envelope wrote the same fields in MiDojo's
+  v0 wrapper (`midojo-episode-v2`), with `verifiers`, `interception` and
+  `tools` at the top level and `"endpoint.mcp_url"` as the upstream; the
+  runner and adapt's reader still read it and refuse any other version. A
+  reply's security check is MiDojo's built-in `reply_judge`:
   the judge's question as its `claim`, a `rubric` of the judge's criteria
   and facts with the episode's user turns and `judge_turns`, the service's
   URL and token read from `JUDGE_URL` and `JUDGE_TOKEN`, the earlier turns
@@ -1525,11 +1531,13 @@ configures it with the gateway and the interceptor's URL as the sandbox
 reaches it, prints `run <id>` and then starts its run (one OpenShell
 workspace labelled with that ID; the run is ended whatever its start did,
 so what a failed start allocated is released and the launcher can list it,
-and a failed start fails the runner), opens the episode with that runtime and the same `HostInterception` as an
-unmanaged item, now on the definition's fixed port, in front of orch's MCP
-recording proxy, sends each turn through MiDojo's `OpenShellAgentClient`
-(the agent command in the evaluation's sandbox, with `MIDOJO_TURN_INDEX`
-and `MIDOJO_TURN_COUNT`), seals, and ends the run. Once the sandbox exists
+and a failed start fails the runner). It opens the episode with that runtime,
+the same interception as an unmanaged item and no run ID, now on the
+definition's fixed port, in front of orch's MCP recording proxy: a run the
+handle started would be a served control plane's, which compiles the episode
+from its suite instead of opening this one. The handle sends each turn to
+MiDojo's agent command in the evaluation's sandbox (with `MIDOJO_TURN_INDEX`
+and `MIDOJO_TURN_COUNT`), seals, and the runner ends the run. Once the sandbox exists
 and before its first turn, the runner runs the definition's `sandbox_check`
 with the sandbox's name appended and writes what it printed to
 `openshell-sandbox-telemetry.json` in `--out`. The sandbox passes only
