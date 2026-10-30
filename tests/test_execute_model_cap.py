@@ -142,7 +142,7 @@ def test_a_package_after_the_cap_is_spent_is_recorded_as_not_run(
     assert skipped["exit_code"] is None
     assert "argv" not in skipped
     failure = result.failure
-    assert failure.kind == "item_failures"
+    assert failure.kind == "item_run_failed"
     assert failure.fields["failed_ids"] == ["garak/SCN-004"]
     log = ledger.stage_log_path("execute").read_text(encoding="utf-8")
     assert "garak/SCN-004: not run: model_request_cap" in log
