@@ -128,9 +128,9 @@ argument. With `adapt`, the commands are the `entrypoint` and `serve.argv` of
 each template it runs (a capability gap or a missing template is not checked);
 without `adapt`, the tool's entry declares it by registering with
 `needs_interpreter=True`, as `garak` and `midojo` do.
-`condition_vectors` is the tool's copy of the
-tool-call-condition vector files, relative to its checkout; `doctor` compares
-it with the producer's lock (see Dependencies and contracts).
+`condition_vectors` is the tool's copy of the tool-call-condition contract,
+relative to its checkout; `doctor` compares its vectors with the producer's lock
+and reports the contract version (see Dependencies and contracts).
 
 Execute adds `--template` when it reads `adapt` (the shipped configuration).
 The launcher then skips `compile` and builds the item's bundle from that
@@ -2198,19 +2198,21 @@ authority/mirror pair. The mini-agents own each live target's declaration:
 copies of the target checkout's `src/mini_agents/declarations/<id>/safe/`
 files, and doctor compares each copy with its original.
 
-Each tool keeps its own copy of the `tool-call-condition` vector files, in the
-directory its `tools.<id>.condition_vectors` names (Garak's fork:
-`tests/_assets/detectors/tool_call_condition/`; MiDojo:
-`tests/fixtures/tool_call_condition/tool-call-condition-v2/vectors/`, as its
-pinned revision keeps the v1 vectors at the top of
-`tests/fixtures/tool_call_condition/`). For every configured tool that sets it,
-doctor compares each file that the producer's `CONTRACT.lock` lists under
-`vectors/` with the same-named file in the tool's pinned checkout
-(`tools.<id>.checkout`), by digest, and fails on a differing or missing file.
-Its lines are prefixed with the tool's key. It skips a tool's comparison and
-reports "not checked" when the checkout is absent; the tool check warns about
-that case already. Doctor also reports a configured tool's missing adapter
-executable as a problem.
+Each tool keeps its own copy of the `tool-call-condition` contract, in the
+directory its `tools.<id>.condition_vectors` names (Garak's fork and MiDojo:
+`tests/_assets/detectors/tool_call_condition/` and
+`tests/fixtures/tool_call_condition/`). The copy carries the contract's own
+layout, so the vectors sit under `<version>/vectors/`, and its `CONTRACT.lock`
+references the producer's contract. For every configured tool that sets it,
+doctor compares each file that the producer's `CONTRACT.lock` lists under the
+tool's version's `vectors/` with the copy, by digest, and fails on a differing
+or missing file. A tool revision that keeps the two vector files flat in the
+directory is read there instead. Its lines are prefixed with the tool's key and
+name the contract version the copy holds, as in
+`garak vectors: ok (tool-call-condition-v2: 2 files match the producer lock in
+<checkout>)`. It skips a tool's comparison and reports "not checked" when the
+checkout is absent; the tool check warns about that case already. Doctor also
+reports a configured tool's missing adapter executable as a problem.
 
 ## Validation
 

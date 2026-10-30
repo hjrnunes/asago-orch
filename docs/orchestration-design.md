@@ -94,7 +94,8 @@ configuration (see [Qualification](qualification.md#twin-targets)). The selectio
 `run.json` `tools`. Each tool's
 `tools.<id>.entry` names the module that registers orch's entry for it, and
 `tools.<id>.condition_vectors` names its copy of the tool-call-condition
-vectors (see [Qualification](qualification.md)).
+contract, whose `CONTRACT.lock` references the producer's (see
+[Qualification](qualification.md)).
 
 `execute` is an in-process runner that invokes the orch
 `asago_orch.qualification.run_fresh_package_live` module once per (tool, author
