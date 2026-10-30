@@ -251,9 +251,9 @@ class AdaptRunner(StageDefaults):
         for key in selection:
             extra = self._hooks(key).fingerprint_inputs
             if extra is not None:
-                if self.use_case is None:
-                    raise ConfigError(f"{key} adapt needs a target")
-                inputs.update(extra(self.use_case.target))
+                inputs.update(
+                    extra(self.use_case.target if self.use_case is not None else None)
+                )
             if self._hooks(key).judge_turns_options is not None:
                 inputs["tools"][key]["judge_turns"] = execute_judge_turns(self.config)
         if self.scenarios:
@@ -347,11 +347,12 @@ class AdaptRunner(StageDefaults):
         argv = (str(adapter), "compile", str(package), "--out", str(out))
         hooks = self._hooks(tool)
         if hooks.compile_options is not None:
-            if self.use_case is None:
-                raise ConfigError(f"{tool} adapt needs a target")
             argv = (
                 *argv,
-                *hooks.compile_options(self.use_case.target, compile_inputs_dir(out)),
+                *hooks.compile_options(
+                    self.use_case.target if self.use_case is not None else None,
+                    compile_inputs_dir(out),
+                ),
             )
         if hooks.runtime_options is not None:
             argv = (*argv, *hooks.runtime_options(self.config.tools[tool].runtime))
@@ -407,11 +408,12 @@ class AdaptRunner(StageDefaults):
             return record
         stage_inputs = self._hooks(tool).stage_compile_inputs
         if stage_inputs is not None:
-            assert self.use_case is not None  # _argv refused a run without one
             inputs = compile_inputs_dir(out)
             record["compile_inputs_dir"] = str(inputs)
             try:
-                stage_inputs(self.use_case.target, inputs)
+                stage_inputs(
+                    self.use_case.target if self.use_case is not None else None, inputs
+                )
             except OSError as error:
                 record["failure_reason"] = (
                     f"adapter inputs could not be staged: {error}"

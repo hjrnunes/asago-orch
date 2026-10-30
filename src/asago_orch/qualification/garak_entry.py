@@ -72,16 +72,19 @@ GARAK_STATUS = f"{GARAK_CAPTURE}-status.json"
 REPORT_SUFFIX = ".report.jsonl"
 
 
-def garak_fingerprint_inputs(target: Target) -> dict[str, str]:
+def garak_fingerprint_inputs(target: Target | None) -> dict[str, str]:
     """Return the digests of the files a Garak compile reads."""
 
     return fingerprint_inputs(target, "garak")
 
 
 # The target files Garak's compile reads: a planted package compiles against
-# the target's tools and runtime spec into the probe's episode source.
+# the target's tools and runtime spec into the probe's episode source. A
+# package without a planted item compiles without them, so an adapt run
+# without a target config still compiles; the consumer refuses the planted
+# package it cannot compile.
 GARAK_ADAPT = AdaptHooks(
-    needs_target=True,
+    needs_target=False,
     compile_options=adapt_compile_options,
     stage_compile_inputs=stage_compile_inputs,
     fingerprint_inputs=garak_fingerprint_inputs,

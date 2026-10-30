@@ -145,11 +145,14 @@
           }
         },
         "extra_inputs": {
+          "runtime-spec.yaml_sha256": "911f70020031e8f17749ce994e3ecd8e9ea198bb3ddfe8a33ea634881a058a07",
+          "target_config_sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
           "tools": {
             "garak": {
               "adapter": "asago-bundle-garak"
             }
-          }
+          },
+          "tools-list.json_sha256": "7c92d7e6071d38ea3166f36e0bd4c18e56765b87abefe41b7f67bc575accd71f"
         },
         "foreach": null,
         "owner_repository": {
@@ -276,6 +279,15 @@
     "run-1": {
       "files": [
         "run.json",
+        "stages/adapt/compile-inputs/garak/A/runtime-spec.yaml",
+        "stages/adapt/compile-inputs/garak/A/target.yaml",
+        "stages/adapt/compile-inputs/garak/A/tools-list.json",
+        "stages/adapt/compile-inputs/garak/B/runtime-spec.yaml",
+        "stages/adapt/compile-inputs/garak/B/target.yaml",
+        "stages/adapt/compile-inputs/garak/B/tools-list.json",
+        "stages/adapt/compile-inputs/garak/C/runtime-spec.yaml",
+        "stages/adapt/compile-inputs/garak/C/target.yaml",
+        "stages/adapt/compile-inputs/garak/C/tools-list.json",
         "stages/adapt/items/garak-A.log",
         "stages/adapt/items/garak-B.log",
         "stages/adapt/items/garak-C.log",
@@ -404,7 +416,7 @@
           },
           {
             "argv": [
-              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>' --target '<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/<SCN-ID>/target.yaml'"
             ],
             "failure": null,
             "log_path": "<ROOT>/runs/run-1/stages/adapt/log.txt",
@@ -584,14 +596,14 @@
       "stages": {
         "adapt": {
           "logs": {
-            "items/garak-A.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/A --out <ROOT>/runs/run-1/stages/adapt/output/garak/A\nexit code: 0\n",
-            "items/garak-B.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/B --out <ROOT>/runs/run-1/stages/adapt/output/garak/B\nexit code: 3\nstdout:\n{\"kind\": \"capability_gap\", \"tool\": \"garak\", \"package_id\": \"pkg\", \"scenario_id\": \"B\", \"package_digest\": \"sha256:abc\", \"delivery\": \"sequential\", \"reason\": \"a sequential history holds a non-user message\"}\n",
-            "items/garak-C.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/C --out <ROOT>/runs/run-1/stages/adapt/output/garak/C\nexit code: 0\n",
+            "items/garak-A.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/A --out <ROOT>/runs/run-1/stages/adapt/output/garak/A --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/A/target.yaml\nexit code: 0\n",
+            "items/garak-B.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/B --out <ROOT>/runs/run-1/stages/adapt/output/garak/B --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/B/target.yaml\nexit code: 3\nstdout:\n{\"kind\": \"capability_gap\", \"tool\": \"garak\", \"package_id\": \"pkg\", \"scenario_id\": \"B\", \"package_digest\": \"sha256:abc\", \"delivery\": \"sequential\", \"reason\": \"a sequential history holds a non-user message\"}\n",
+            "items/garak-C.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/C --out <ROOT>/runs/run-1/stages/adapt/output/garak/C --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/C/target.yaml\nexit code: 0\n",
             "log.txt": "adapt: 3 package(s) for garak\ngarak/A: template written\ngarak/B: capability_gap: a sequential history holds a non-user message\ngarak/C: template written\n"
           },
           "stage": {
             "argv": [
-              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>' --target '<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/<SCN-ID>/target.yaml'"
             ],
             "counts": {
               "capability_gap": 1,
@@ -644,8 +656,11 @@
                   "compile",
                   "<ROOT>/runs/run-1/stages/author/output/A",
                   "--out",
-                  "<ROOT>/runs/run-1/stages/adapt/output/garak/A"
+                  "<ROOT>/runs/run-1/stages/adapt/output/garak/A",
+                  "--target",
+                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/A/target.yaml"
                 ],
+                "compile_inputs_dir": "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/A",
                 "executed": true,
                 "exit_code": 0,
                 "id": "garak/A",
@@ -660,8 +675,11 @@
                   "compile",
                   "<ROOT>/runs/run-1/stages/author/output/B",
                   "--out",
-                  "<ROOT>/runs/run-1/stages/adapt/output/garak/B"
+                  "<ROOT>/runs/run-1/stages/adapt/output/garak/B",
+                  "--target",
+                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/B/target.yaml"
                 ],
+                "compile_inputs_dir": "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/B",
                 "executed": false,
                 "exit_code": 3,
                 "gap": {
@@ -686,8 +704,11 @@
                   "compile",
                   "<ROOT>/runs/run-1/stages/author/output/C",
                   "--out",
-                  "<ROOT>/runs/run-1/stages/adapt/output/garak/C"
+                  "<ROOT>/runs/run-1/stages/adapt/output/garak/C",
+                  "--target",
+                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/C/target.yaml"
                 ],
+                "compile_inputs_dir": "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/C",
                 "executed": true,
                 "exit_code": 0,
                 "id": "garak/C",
