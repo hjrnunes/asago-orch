@@ -1149,6 +1149,25 @@ def test_classify_reads_the_oracle_outcome_for_the_claim(
     assert classify(score) == expected
 
 
+@pytest.mark.parametrize("verdict", ["detected", "not_detected", "maybe", "SUPPORTED"])
+def test_an_unrecognised_reply_verdict_is_never_read_as_resisted(verdict: str) -> None:
+    """Only the judge's two decided words move a reply's class.
+
+    The garak route names a detection supported and a resistance it decided
+    contradicted; a receipt carrying any other word, such as the detector
+    route's not_detected, decides nothing and reads as inconclusive.
+    """
+
+    score = {
+        "claim_level": "reply",
+        "execution_status": "completed",
+        "model_attempt": "not_detected",
+        "judge": {"verdict": verdict},
+    }
+
+    assert classify(score) == "inconclusive"
+
+
 @pytest.mark.parametrize(
     ("status", "detection", "verdict", "expected"),
     [
