@@ -21,6 +21,7 @@ from asago_orch.config import (
     load_config,
 )
 from asago_orch.pins import ProjectPins, capture_pins, sha256_file, worktree_dirty
+from asago_orch.qualification.safe_lifecycle import free_port_range
 from asago_orch.reporting import (
     RenderResult,
     ReportInputs,
@@ -474,6 +475,9 @@ def build_parser() -> argparse.ArgumentParser:
 def _load(args: argparse.Namespace) -> ProjectsConfig:
     try:
         config = load_config(args.config, os.environ)
+        # A malformed free-port range stops every command before it runs a
+        # stage: the range decides which ports the run binds.
+        free_port_range(config.source)
         runtime = getattr(args, "midojo_runtime", None)
         if runtime is not None:
             config = config.with_tool_runtime("midojo", runtime)

@@ -27,6 +27,7 @@ from asago_orch.declared_target import (
 from asago_orch.extras_check import check_repository_extras
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import sha256_file
+from asago_orch.qualification.safe_lifecycle import free_port_range
 from asago_orch.run import abandoned
 from asago_orch.runtime_contract import runtime_contract_drift
 from asago_orch.sandbox_image import check_image_record
@@ -63,6 +64,7 @@ def check(
 
     yield _line(f"config: {config.source}")
     yield _line(f"python floor: {config.python_floor}")
+    yield from check_free_port_range(config)
     yield from check_repositories(config)
     yield from check_contract_parity(config)
     yield from check_tools(config)
@@ -89,6 +91,17 @@ def summary(problems: Sequence[str], warnings: Sequence[str]) -> tuple[list[str]
         return lines, 1
     lines.append("\nenvironment ok")
     return lines, 0
+
+
+def check_free_port_range(config: ProjectsConfig) -> Iterator[Finding]:
+    """Report the range orch draws free ports from, or why it refuses it."""
+
+    try:
+        low, high = free_port_range(config.source)
+    except ConfigError as exc:
+        yield _problem(str(exc))
+        return
+    yield _line(f"free ports: {low}-{high}")
 
 
 def check_repositories(config: ProjectsConfig) -> Iterator[Finding]:

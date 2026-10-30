@@ -141,6 +141,8 @@ from .oracle import INCONCLUSIVE, driver_name
 from .package_view import PackageView
 from .preparation import PREPARATION, Preparation
 from .safe_lifecycle import (
+    FREE_PORT_RANGE_ENV,
+    free_port_range,
     loopback_model_url,
     port_is_available,
     render_safe_gateway_config,
@@ -533,6 +535,19 @@ def _require_runtime_paths(
             continue
         if not paths[name].is_file() or not os.access(paths[name], os.R_OK | os.X_OK):
             raise FileNotFoundError(f"{name} is not an executable file path")
+
+
+def _publish_free_port_range(config: Path | None) -> None:
+    """Tell every service this item starts which free-port range it may use.
+
+    The port choosers the item starts (the judge service, the frozen dispatch)
+    read the range from the environment, so the launcher publishes the range
+    it resolved from its configuration once, here. A malformed range raises
+    :class:`ConfigError`, which ``main`` reports as a launcher failure.
+    """
+
+    low, high = free_port_range(config)
+    os.environ.setdefault(FREE_PORT_RANGE_ENV, f"{low}-{high}")
 
 
 def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceRequest:
@@ -1624,6 +1639,7 @@ def _record_moved_ports(
 
 
 def _run(args: argparse.Namespace) -> int:
+    _publish_free_port_range(args.config)
     request = _pre_service_request(args, model=args.generation_model)
     # Read the target config again before anything runs: one that does not
     # mark the target as authorised stops the item here.

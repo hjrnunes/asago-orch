@@ -79,7 +79,10 @@ def _config(tmp_path: Path, **overrides) -> SimpleNamespace:
     return SimpleNamespace(**fields)
 
 
-def test_check_yields_lines_and_problems_in_report_order(tmp_path: Path) -> None:
+def test_check_yields_lines_and_problems_in_report_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ASAGO_ORCH_FREE_PORT_RANGE", raising=False)
     present = tmp_path / "present"
     present.mkdir()
     config = _config(
@@ -95,6 +98,7 @@ def test_check_yields_lines_and_problems_in_report_order(tmp_path: Path) -> None
     assert findings == [
         Finding("line", f"config: {tmp_path / 'projects.yaml'}"),
         Finding("line", "python floor: >=3.11"),
+        Finding("line", "free ports: 20000-32767"),
         Finding("problem", f"a: interpreter missing: {present / 'python'}"),
         Finding("line", f"  a          MISSING VENV {present / 'python'}"),
         Finding("problem", f"b: path missing: {tmp_path / 'gone'}"),
@@ -102,6 +106,27 @@ def test_check_yields_lines_and_problems_in_report_order(tmp_path: Path) -> None
         Finding("line", "contracts: none configured"),
         Finding("problem", "no shared contracts configured"),
     ]
+
+
+def test_doctor_reports_the_effective_free_port_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18300-18399")
+
+    findings = list(doctor.check(_config(tmp_path), None, None))
+
+    assert Finding("line", "free ports: 18300-18399") in findings
+
+
+def test_doctor_reports_a_malformed_free_port_range_as_a_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18399-18300")
+
+    findings = list(doctor.check(_config(tmp_path), None, None))
+
+    problems = [finding.text for finding in findings if finding.kind == "problem"]
+    assert any("ASAGO_ORCH_FREE_PORT_RANGE" in problem for problem in problems)
 
 
 def test_check_reports_unknown_target_and_abandoned_records(
@@ -116,7 +141,7 @@ def test_check_reports_unknown_target_and_abandoned_records(
     stage.write_text(json.dumps({"id": "generate", "status": "running"}))
     config = _config(tmp_path, use_case=unknown)
 
-    findings = list(doctor.check(config, "nope", tmp_path / "runs"))[4:]
+    findings = list(doctor.check(config, "nope", tmp_path / "runs"))[5:]
 
     assert findings[0] == Finding("problem", "use case 'nope' is missing")
     assert findings[1] == Finding("line", "abandoned stage records: 1 (left unchanged)")
