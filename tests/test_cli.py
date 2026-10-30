@@ -267,6 +267,29 @@ def test_doctor_accepts_matching_contract_files_and_locks(
     assert "contract shared: ok" in capsys.readouterr().out
 
 
+def test_doctor_prints_the_effective_free_port_range(
+    tmp_path: Path, capsys, monkeypatch
+) -> None:
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18300-18399")
+    config_path = _contract_config(tmp_path)
+    args = build_parser().parse_args(["doctor", "--config", str(config_path)])
+
+    assert command_doctor(args) == 0
+
+    assert "free ports: 18300-18399" in capsys.readouterr().out
+
+
+def test_a_malformed_free_port_range_stops_the_cli(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "abc")
+    config_path = _contract_config(tmp_path)
+    args = build_parser().parse_args(["doctor", "--config", str(config_path)])
+
+    with pytest.raises(SystemExit) as raised:
+        command_doctor(args)
+
+    assert "ASAGO_ORCH_FREE_PORT_RANGE" in str(raised.value)
+
+
 def test_run_records_target_id_and_bundle_digests(tmp_path: Path, capsys) -> None:
     args = build_parser().parse_args(
         [

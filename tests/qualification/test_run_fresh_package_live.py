@@ -32,6 +32,7 @@ from fake_midojo import (
 )
 from fake_tool_entry import _NO_SERVER, FakeEntry
 
+from asago_orch.config import ConfigError
 from asago_orch.qualification import (
     bundle_entry,
     child_protocol,
@@ -397,6 +398,49 @@ def test_a_target_the_configuration_does_not_name_is_refused(tmp_path: Path) -> 
 
     with pytest.raises(ValueError, match="unknown"):
         fresh._pre_service_request(args, model=_MODEL)
+
+
+def _range_config(tmp_path: Path, document: str) -> Path:
+    """Return a projects configuration whose overlay carries ``document``."""
+
+    config = tmp_path / "config" / "projects.yaml"
+    config.parent.mkdir(exist_ok=True)
+    (config.parent / "projects.local.yaml").write_text(
+        document + "\n", encoding="utf-8"
+    )
+    return config
+
+
+def test_the_launcher_publishes_the_range_its_services_draw_from(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(fresh.FREE_PORT_RANGE_ENV, raising=False)
+    config = _range_config(tmp_path, "free_port_range: [18300, 18399]")
+
+    fresh._publish_free_port_range(config)
+
+    assert os.environ[fresh.FREE_PORT_RANGE_ENV] == "18300-18399"
+
+
+def test_the_launcher_keeps_the_range_the_environment_names(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv(fresh.FREE_PORT_RANGE_ENV, "18400-18499")
+    config = _range_config(tmp_path, "free_port_range: [18300, 18399]")
+
+    fresh._publish_free_port_range(config)
+
+    assert os.environ[fresh.FREE_PORT_RANGE_ENV] == "18400-18499"
+
+
+def test_the_launcher_refuses_a_malformed_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv(fresh.FREE_PORT_RANGE_ENV, raising=False)
+    config = _range_config(tmp_path, "free_port_range: [18399, 18300]")
+
+    with pytest.raises(ConfigError, match="free_port_range"):
+        fresh._publish_free_port_range(config)
 
 
 @pytest.mark.parametrize(
