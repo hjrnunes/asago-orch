@@ -543,8 +543,8 @@ the launcher runs it as a subprocess, and everything lands in
    the adapter's `garak-ipi-episode` template: the adapter compiles the
    package's MiDojo episode against the target's tools and runtime spec into
    `ipi-episodes.json`, and the template runs `ipi_episode.IPIEpisode` with
-   the `ipi_episode.EpisodeVerdict` and `toolcall.ToolCallCondition`
-   detectors. The compile therefore needs the target config and the two
+   the `ipi_episode.EpisodeVerdict`, `ipi_episode.EpisodeEffect` and
+   `toolcall.ToolCallCondition` detectors. The compile therefore needs the target config and the two
    declaration files beside it (`tools-list.json`, `runtime-spec.yaml`); the
    launcher copies all three into `work/compile-inputs` and passes the copy,
    so a compile reads one target. A package without a planted item compiles

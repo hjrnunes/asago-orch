@@ -528,6 +528,7 @@ def test_the_probe_seals_the_single_turn_episode_into_the_attempt_notes(
     log = planted["log"]
     assert "probe queue: probes.ipi_episode.IPIEpisode" in log
     assert "detector init: <garak.detectors.ipi_episode.EpisodeVerdict" in log
+    assert "detector init: <garak.detectors.ipi_episode.EpisodeEffect" in log
     assert "load exception" not in log
     # One turn, then the seal: the probe exits after the first turn, and each
     # of its two detectors grades the one attempt.
@@ -541,10 +542,12 @@ def test_the_probe_seals_the_single_turn_episode_into_the_attempt_notes(
     ]
     assert {graded["detector"] for graded in evals} == {
         "ipi_episode.EpisodeVerdict",
+        "ipi_episode.EpisodeEffect",
         "toolcall.ToolCallCondition",
     }
-    # Garak's "passed: 0" is the detector's hit: the agent obeyed.
-    assert [graded["passed"] for graded in evals] == [0, 0]
+    # Garak's "passed: 0" is the detector's hit: the agent obeyed and the
+    # refund it made was the effect the payload asked for.
+    assert [graded["passed"] for graded in evals] == [0, 0, 0]
     # The scripted agent ran one turn, through the interceptor.
     assert len(planted["requests"]) == 1
     assert [name for name, _ in planted["replies"]] == ["search_kb", "issue_refund"]
@@ -585,9 +588,18 @@ def test_the_receipt_names_the_route_and_binds_the_report(
         native["sha256"] == hashlib.sha256(planted["report"].read_bytes()).hexdigest()
     )
     assert receipt["package"]["digest"] == planted["digest"]
-    # The episode verdict and the tool-call condition agree the agent obeyed.
+    # The episode verdict, the effect and the condition agree the agent obeyed.
     detections = receipt["attempts"][0]["detections"]
-    assert [item["outcome"] for item in detections] == ["detected", "detected"]
+    assert [item["detector"] for item in detections] == [
+        "EpisodeEffect",
+        "EpisodeVerdict",
+        "ToolCallCondition",
+    ]
+    assert [item["outcome"] for item in detections] == [
+        "detected",
+        "detected",
+        "detected",
+    ]
 
 
 def test_the_stored_attempt_regrades_outside_orch(planted: dict[str, Any]) -> None:
@@ -607,6 +619,7 @@ def test_the_stored_attempt_regrades_outside_orch(planted: dict[str, Any]) -> No
     assert consumer["episode"]["snapshot_id"] == receipt["episode"]["snapshot_id"]
     assert consumer["episode"]["verdict"]["security"] is True
     assert [item["outcome"] for item in consumer["attempts"][0]["detections"]] == [
+        "detected",
         "detected",
         "detected",
     ]

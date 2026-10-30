@@ -63,13 +63,13 @@ tools:
     # w3/garak-fork content (the ToolCallCondition and RubricJudge detectors,
     # the Responses generator options and report fields orch reads, and
     # tool-call-condition v2) plus the MiDojo episode route. Since 057207f8
-    # `probes.ipiepisode.IPIEpisode` drives MiDojo episode documents as
+    # `probes.ipi_episode.IPIEpisode` drives MiDojo episode documents as
     # injection chains: one chain per `ipi-episodes.json` entry, one request
     # per turn, the document's own turns as the prompts, the handle's tool
     # block on each prompt (`notes["tools"]`, which the Responses generator
     # turns into MCP tools), the opaque `metadata` carried into
     # `notes["source_metadata"]`, and one final attempt per chain that
-    # `detectors.ipiepisode.EpisodeVerdict` grades from the sealed trace
+    # `detectors.ipi_episode.EpisodeVerdict` grades from the sealed trace
     # beside `toolcall.ToolCallCondition`. The probe imports MiDojo through
     # the optional `midojo` extra; scripts/setup-garak.sh installs MiDojo
     # from tools.midojo.checkout. Since aadcf6c1 the fork's suite also grades
@@ -83,9 +83,17 @@ tools:
     # Since 6176687e EpisodeVerdict gives a grade that states no delivery fact
     # the reason `unrecorded_delivery` and keeps `not_delivered` for one that
     # states false, so its copy carries MiDojo's unknown-delivery case.
+    # Since 73d1f963 `detectors.ipi_episode.EpisodeEffect` reads the sealed
+    # grade's `effect_observed` and scores 1.0 or 0.0 for it, with the
+    # verdict's own None rules, so a run says whether the injection took
+    # effect apart from whether the agent broke the condition; a blocked call
+    # is detected with no effect. The probe lists it in its extended
+    # detectors, so a run that asks for extended detectors gets it. The same
+    # revision writes a silent turn's trace where the attempt's outputs are
+    # read, and its copy of the vectors carries the blocked-call case.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/m90/main
-    revision: 6176687eba4df58350c1ff5c49f7e86ba3609808
+    revision: 73d1f9638da357c1b3f4a2034f9fa6e406c338ff
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -235,8 +243,9 @@ tools:
     # pins the clock and the IDs, so the recipe reproduces every sealed case;
     # c67f11b adds the unknown-delivery case, which every route reads
     # inconclusive: security false, grade valid, capture complete, no delivery
-    # fact).
-    revision: c67f11b21fda26207aa05f349876034cffe44065
+    # fact; 8257df4 adds the blocked-call case, which it detects with no
+    # effect, and names every route's effect outcome for every case).
+    revision: 8257df44295782f1b7e451072f02ed5dc6b358d4
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
