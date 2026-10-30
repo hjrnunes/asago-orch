@@ -94,7 +94,8 @@ tool's run completed, and a run that did not complete is `failed` with its
 reason. The stage counts an item as executed when it produced a readable
 `receipt.json`, whatever the detector outcome. An item
 without one is an item failure; the remaining items still run, and the stage
-becomes `partial` or `failed` (see Run records). `summary.json` (v2) counts
+fails with `failure.kind=item_run_failed` (see Run records). `summary.json` (v2)
+counts
 `packages`, `items`, and each tool's own counts in `counts_by_tool`.
 `comparison.json` compares the tools' verdicts per scenario (`agree`,
 `disagree`, `not_comparable`, `single_tool`, `no_verdict`) and never picks a
@@ -597,17 +598,21 @@ uses `not_planned`: for `score` when the use case has no gold set
 (`declared_target`), and for `score` when the target is declared and a gold
 set exists (`declared_target`; `no_gold_set` takes precedence). Such a stage
 has no `stage.json`. Item-based stages (foreach stages and
-`execute`) are `succeeded` when every item succeeds, `partial` when at least
-one item succeeds and at least one fails, and `failed` when every item fails.
+`execute`) are `succeeded` when every item succeeds. A foreach stage is
+`partial` when at least one item succeeds and at least one fails, and `failed`
+when every item fails. `execute` fails as soon as one item's execution failed,
+because a run is only usable when all its items completed; an item that
+completed with an inconclusive grade is still a success.
 A `capability_gap` item (`adapt`, `execute`) counts as neither, so a stage of
 gaps alone is `succeeded`; its record adds `counts` of executed, gap, and
 failed items.
 A stage with zero items keeps its earlier behavior: foreach fails with
-`no_items`, and `execute` succeeds. A `partial` stage keeps the same
+`no_items`, and `execute` succeeds. A `partial` foreach stage keeps the same
 `item_failures` failure, `failed_ids`, `failed_items`, and failure signature as
-a failed one. The runner continues after `partial`, and downstream stages read
-only the outputs that exist; it stops after `failed` or `blocked` unless you
-pass `--keep-going`. The run outcome is `failed` when a stage failed,
+a failed one; `execute` records the same fields with failure kind
+`item_run_failed`. The runner continues after `partial`, and downstream stages
+read only the outputs that exist; it stops after `failed` or `blocked` unless
+you pass `--keep-going`. The run outcome is `failed` when a stage failed,
 `partial` when a stage was blocked or partial, and otherwise `succeeded`.
 
 A foreach stage may declare `foreach.finalize`, a command that runs once after
