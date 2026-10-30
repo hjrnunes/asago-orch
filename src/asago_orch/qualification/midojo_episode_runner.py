@@ -110,6 +110,10 @@ DELIVERY_FILE = "delivery.json"
 # The verdict document MiDojo's ``Verdict.to_document`` writes.
 VERDICT_SCHEMA = "midojo-verdict-v1"
 DELIVERY_SCHEMA = "midojo-delivery-v1"
+# The receipt's marker for a turn the agent left without a reply, or one the
+# run never sent; the runner reports the same reason on stderr when it exits
+# non-zero for an episode that ended early.
+TURN_FAILED = "turn_failed:"
 # The variable the gateway key is read from.
 API_KEY_ENV = "OPENAI_API_KEY"
 # How long one Responses request may take, as MiDojo's own client allows.
@@ -661,6 +665,25 @@ def write_delivery(built: Any, snapshot: Any, out: Path) -> None:
     )
 
 
+def unfinished(snapshot: dict[str, Any], planned: int) -> str | None:
+    """Return why the written snapshot is not every planned turn's verdict.
+
+    It is the receipt's ``turn_failed:<n>`` rule: a turn without a reply, or a
+    run that sent fewer turns than the episode planned. The runner exits
+    non-zero on it, so the launcher's status agrees with the receipt the
+    adapter reads from the same snapshot.
+    """
+
+    turns = [turn for turn in snapshot.get("turns") or () if isinstance(turn, dict)]
+    for position, turn in enumerate(turns):
+        reply = turn.get("reply")
+        if not isinstance(reply, str) or not reply.strip():
+            return f"{TURN_FAILED}{position + 1}"
+    if len(turns) < planned:
+        return f"{TURN_FAILED}{len(turns) + 1}"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="midojo_episode_runner.py")
     parser.add_argument("--episode", type=Path, required=True)
@@ -673,6 +696,19 @@ def main(argv: list[str] | None = None) -> int:
         built = episode(document)
         handle = run_episode(built, settings, out=args.out)
         write_result(built, handle, args.out)
+        # The result is written either way, so the receipt keeps the evidence;
+        # an episode that ended before its last turn is not a success, and the
+        # exit code says so.
+        early = unfinished(
+            json.loads((args.out / SNAPSHOT_FILE).read_text(encoding="utf-8")),
+            len(built.turns or ()),
+        )
+        if early is not None:
+            print(
+                f"midojo-episode-runner: the episode ended early: {early}",
+                file=sys.stderr,
+            )
+            return 1
     except Exception as exc:  # every failure is reported, then exit 1
         print(f"midojo-episode-runner: {exc}", file=sys.stderr)
         return 1

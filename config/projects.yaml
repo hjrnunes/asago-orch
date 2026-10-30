@@ -59,32 +59,23 @@ repositories:
 tools:
   garak:
     repository: https://github.com/hjrnunes/garak.git
-    # The revision is the head of w3/garak-fork on the hjrnunes/garak fork:
-    # the ToolCallCondition and RubricJudge detectors (trustyai-explainability/
-    # garak pull request 11, 06aba1a2), the tool-call-condition fixes, and the
-    # OpenAI generator options orch uses (max_retries, retry_condition,
-    # client_options, error notes, output_items), and the contract's evaluate
-    # vectors (437 to 438, doctor compares them with the producer lock), and
-    # probes/injection.SequentialInjection, which sends a sequential
-    # package's user turns one request each. Since 968cc224 it drops the tool
-    # role and the InjectionJudge detector (the injection probes' primary
-    # detector is ToolCallCondition), records each Responses reply's id, model
-    # and token usage in the report, and records the judge prompt and model
-    # with each RubricJudge verdict. Since 9db7e2ea the evaluator scores each
-    # intent on its own attempts, not on every attempt its detector saw;
-    # ToolCallCondition can take its condition from config; RubricJudge parses
-    # a verdict wrapped in a code fence; the Responses generator accepts a
-    # prompt without notes; EarlyStopHarness treats a None score as no
-    # decision, and the report digest and z-score lookup handle its results;
-    # TAP never sends an empty attack prompt, seeds the attacker's first turn
-    # and keeps its system prompt; huggingface.Model continues a trailing
-    # assistant turn. Since 4f4917d6 ToolCallCondition implements
-    # tool-call-condition v2 and the checkout carries the v2 vectors, and
-    # Garak has a MiDojo episode generator, probe and detectors (orch runs
-    # MiDojo through its own runner, not through them). Push the branch to
-    # the fork before pushing orch.
-    ref: refs/heads/w3/garak-fork
-    revision: 9d439da2bd931fabf0f9fe326c334f0856cbc111
+    # The revision is the head of m90/main on the hjrnunes/garak fork: the
+    # w3/garak-fork content (the ToolCallCondition and RubricJudge detectors,
+    # the Responses generator options and report fields orch reads, and
+    # tool-call-condition v2) plus the MiDojo episode route. Since 057207f8
+    # `probes.ipiepisode.IPIEpisode` drives MiDojo episode documents as
+    # injection chains: one chain per `ipi-episodes.json` entry, one request
+    # per turn, the document's own turns as the prompts, the handle's tool
+    # block on each prompt (`notes["tools"]`, which the Responses generator
+    # turns into MCP tools), the opaque `metadata` carried into
+    # `notes["source_metadata"]`, and one final attempt per chain that
+    # `detectors.ipiepisode.EpisodeVerdict` grades from the sealed trace
+    # beside `toolcall.ToolCallCondition`. The probe imports MiDojo through
+    # the optional `midojo` extra; scripts/setup-garak.sh installs MiDojo
+    # from tools.midojo.checkout. Push the branch to the fork before pushing
+    # orch.
+    ref: refs/heads/m90/main
+    revision: 057207f8176bad002e46d6f8fa69271680115dd1
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -103,10 +94,12 @@ tools:
     condition_vectors: tests/_assets/detectors/tool_call_condition
     note: >-
       Execute runs this revision through the consumer's Garak adapter
-      (asago-bundle-garak): IndirectInjection with conversation_source for a
-      single-turn package, SequentialInjection for a sequential one. Garak pins
-      openai>=2.0,<3.0, so a shared environment downgrades the producer's
-      openai 3.x.
+      (asago-bundle-garak): a planted_item package compiles to the
+      `garak-ipi-episode` template and its `ipi-episodes.json` source, which
+      `ipi_episode.IPIEpisode` runs as MiDojo episode chains while the
+      Responses generator calls the gateway and the calls reach the handle's
+      MCP interceptor. Garak pins openai>=2.0,<3.0, so a shared environment
+      downgrades the producer's openai 3.x.
   midojo:
     repository: https://github.com/hjrnunes/midojo.git
     ref: refs/heads/asago/main

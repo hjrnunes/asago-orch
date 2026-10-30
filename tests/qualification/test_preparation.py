@@ -218,6 +218,7 @@ def test_the_midojo_build_runs_no_instantiate(tmp_path: Path) -> None:
             "judge_url": "j",
             "judge_model": "j",
             "service_port": 1,
+            "interceptor_ports": [18301, 18302, 18303],
         },
     )
 

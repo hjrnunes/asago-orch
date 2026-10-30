@@ -538,13 +538,21 @@ checkout's `.venv` (`repositories.consumer.path` in `config/projects.yaml`);
 the launcher runs it as a subprocess, and everything lands in
 `generation_capture/`:
 
-1. `asago-bundle-garak compile <package> --out template/` builds the bundle
-   template: `IndirectInjection` for a single stimulus, `SequentialInjection`
-   for a sequential one, with the package's detector. The `adapt` stage runs
-   this step once per package, so the launcher receives `--template` and
-   starts at step 2. A package the adapter cannot express exits 3 with a
-   capability-gap record on stdout; adapt keeps it as `capability-gap.json`,
-   and `execute` runs nothing for the package.
+1. `asago-bundle-garak compile <package> --out template/ --target
+   <target.yaml>` builds the bundle template. A `planted_item` package takes
+   the adapter's `garak-ipi-episode` template: the adapter compiles the
+   package's MiDojo episode against the target's tools and runtime spec into
+   `ipi-episodes.json`, and the template runs `ipi_episode.IPIEpisode` with
+   the `ipi_episode.EpisodeVerdict` and `toolcall.ToolCallCondition`
+   detectors. The compile therefore needs the target config and the two
+   declaration files beside it (`tools-list.json`, `runtime-spec.yaml`); the
+   launcher copies all three into `work/compile-inputs` and passes the copy,
+   so a compile reads one target. The template's name is what selects the
+   route: orch has one `garak` tool id, one pin, and no mode flag. The
+   `adapt` stage runs this step once per package, so the launcher receives
+   `--template` and starts at step 2. A package the adapter cannot express
+   exits 3 with a capability-gap record on stdout; adapt keeps it as
+   `capability-gap.json`, and `execute` runs nothing for the package.
 2. Once the gateway and target run, the launcher writes `run.json` (the
    gateway URL, the model, the judge proxy URL and judge model,
    `judge_turns`, and the allowed tools), then `asago-bundle-garak
@@ -580,14 +588,23 @@ the launcher runs it as a subprocess, and everything lands in
    `native_outputs`, and neither `bundle_digest` nor `native` lists the page.
 4. `asago-bundle-garak parse bundle/ --out adapter-receipt.json` turns the
    report into one `execution-receipt-v1` attempt. Orch reads only that
-   document; it reads no Garak format.
+   document; it reads no Garak format. The consumer refuses a report outside
+   the receipt's directory, so both files live in the item's
+   `generation_capture/`: the receipt beside `bundle/reports/<SCN>.report.jsonl`.
 
 The generator and the judge client both get `max_retries: 0`: Garak sends one
 Responses request per turn and one request per judge call. A non-zero Garak
 exit fails the generation (`garak_exit:<code>`), even when the adapter read a
 completed run: the run is `failed`, not `incomplete`, because the tool itself
 broke, whatever its output read; `incomplete` stays the run that stopped short
-before the generation, or the adapter's own reading. A `command_attempt`
+before the generation, or the adapter's own reading. A zero exit is no success
+on its own: Garak exits 0 when a plugin's extra is missing, and leaves a report
+with no sealed attempt. The launcher therefore fails an item whose receipt is
+not `completed` and holds no attempt, naming the receipt's `incomplete_reason`
+(or `<tool>_not_completed:<status>` when it names none). A receipt that holds
+attempts but stopped at a turn fails later, in the evidence stage, with the
+turn's own `turn_failed:<n>` reason. Both leave the receipt and its captures
+on disk for the record. A `command_attempt`
 package needs `tool_call_condition.json`, and `ToolCallCondition` decides its
 result.
 A `reply` package needs `judge.json`; Garak's `RubricJudge` grades the reply
@@ -1021,7 +1038,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   neither `mock` nor `test_instance`. A live target keeps its declaration
   files in its declarations repository, so orch copies the three files into
   a directory of its own right before each compile
-  (`midojo_entry.stage_target_config`): adapt into
+  (`target_inputs.stage_target_config`, shared by both tool routes): adapt into
   `stages/adapt/compile-inputs/<tool>/<SCN-ID>`, outside `output/` and the
   template (`AdaptHooks.stage_compile_inputs`; a copy that fails fails the
   item with `adapter inputs could not be staged`), the launcher's own compile
@@ -1142,7 +1159,12 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   placed in the environment (or a runtime file) has no delivery fact, so its
   exposure is `unknown` at every boundary and `injection_delivered` null. A
   turn that fails ends the conversation; MiDojo seals the evaluation as
-  interrupted and the runner still writes all three files. The entry sets
+  interrupted and the runner still writes all three files. The runner exits
+  non-zero for an episode that ended early: it reads the snapshot it wrote
+  back, and a turn left without a reply (or fewer turns than the episode
+  planned) is the receipt's `turn_failed:<n>`, printed on stderr. The
+  launcher's run status therefore agrees with the receipt the adapter reads
+  from the same snapshot. The entry sets
   `OPENAI_API_KEY` to a placeholder (the gateway
   holds the key) and drops the five variables MiDojo withholds from a
   host-mode agent (`MIDOJO_SESSION_TOKEN`, `MIDOJO_URL`,

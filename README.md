@@ -210,6 +210,23 @@ idempotent. Set `GARAK_SOURCE` to a local clone that contains the revision to
 avoid a network fetch. Override the paths with
 `ASAGO_ORCH_GARAK_CHECKOUT` and `ASAGO_ORCH_GARAK_PYTHON`.
 
+Build the MiDojo runtime first: Garak's planted-package route imports MiDojo
+through Garak's `midojo` extra, and `setup-garak.sh` installs `midojo` and
+`midojo-sdk` from `.runtime/midojo/checkout` (the MiDojo pin, at
+`interception/python-sdk`) before it installs Garak with that extra. The
+script refuses to run when the MiDojo checkout is missing or is not at
+`tools.midojo.revision`, and tells you to run `setup-midojo.sh`. Rebuild both
+after a MiDojo re-pin:
+
+```bash
+./scripts/setup-midojo.sh
+./scripts/setup-garak.sh
+```
+
+`config/garak-constraints.txt` no longer pins `mcp` or `mcp-types`: MiDojo's
+`mcp` extra owns them. `doctor` checks that the Garak checkout and the MiDojo
+checkout are at their pins and that the vector probes still import.
+
 To run the MiDojo tool (`--tool midojo`), build its pinned runtime the same way:
 
 ```bash
@@ -358,6 +375,12 @@ tools at MiDojo's interceptor (`MIDOJO_TOOL_URL`, with `MIDOJO_TOOL_TOKEN`
 as a bearer token). A live openshell run still needs an OpenShell 0.1.2
 gateway with telemetry off and an approved live run. See
 `docs/qualification.md`, "The openshell runtime".
+
+`tools.garak` has no runtime setting. A Garak item runs the episode's turns
+from the host: the `IPIEpisode` probe opens the episode with the runtime its
+document names, and the consumer's Garak compile writes the unmanaged one, so
+`--midojo-runtime openshell --tool garak` is refused with `garak has no
+openshell runtime`.
 
 ## Commands
 

@@ -40,6 +40,7 @@ def test_garak_run_failed_keeps_the_text_the_receipt_records() -> None:
 
 
 TARGET_CONFIG = Path("/orch/data/targets/klarna/target.yaml")
+TARGET_FILES = ("target.yaml", "tools-list.json", "runtime-spec.yaml")
 PREPARED = {
     "status": "prepared",
     "setup_outputs": {},
@@ -103,7 +104,21 @@ class _Runner:
         )
 
 
+def _target(tmp_path: Path) -> tuple[Path, tuple[Path, Path]]:
+    """Write a target's config and its two declaration files; return them."""
+
+    directory = tmp_path / "target"
+    directory.mkdir(exist_ok=True)
+    for name in TARGET_FILES:
+        (directory / name).write_text(f"{name}\n", encoding="utf-8")
+    return directory / TARGET_FILES[0], (
+        directory / TARGET_FILES[1],
+        directory / TARGET_FILES[2],
+    )
+
+
 def _entry(tmp_path: Path, runner: _Runner, revision: str | None = "a1") -> GarakEntry:
+    manifest, declarations = _target(tmp_path)
     return GarakEntry(
         adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
         tool_python=Path("/garak/.venv/bin/python"),
@@ -111,7 +126,8 @@ def _entry(tmp_path: Path, runner: _Runner, revision: str | None = "a1") -> Gara
         adapter_revision=revision,
         work=tmp_path,
         runner=runner,
-        target_config=TARGET_CONFIG,
+        target_config=manifest,
+        target_declarations=declarations,
     )
 
 
@@ -120,8 +136,9 @@ def test_prepare_compiles_then_instantiates_against_the_target(
 ) -> None:
     runner = _Runner()
     run = {"gateway_url": "http://127.0.0.1:8321/v1", "model": "m"}
+    entry = _entry(tmp_path, runner)
 
-    preparation = _entry(tmp_path, runner).prepare(Path("/pkg"), port=9001, run=run)
+    preparation = entry.prepare(Path("/pkg"), port=9001, run=run)
 
     assert preparation.status == "prepared"
     assert preparation.bindings == {"order_id": "ORD-1"}
@@ -134,6 +151,8 @@ def test_prepare_compiles_then_instantiates_against_the_target(
             "/pkg",
             "--out",
             str(tmp_path / "template"),
+            "--target",
+            str(tmp_path / "compile-inputs" / "target.yaml"),
         ],
         [
             "/consumer/.venv/bin/asago-bundle-garak",
@@ -142,7 +161,7 @@ def test_prepare_compiles_then_instantiates_against_the_target(
             "--package",
             "/pkg",
             "--target",
-            str(TARGET_CONFIG),
+            str(entry.target_config),
             "--port",
             "9001",
             "--run",
@@ -187,10 +206,14 @@ def test_a_preparation_the_adapter_did_not_print_is_an_adapter_failure(
 
 
 def test_prepare_needs_the_target_config_and_the_run_settings(tmp_path: Path) -> None:
-    entry = replace(_entry(tmp_path, _Runner()), target_config=None)
-
-    with pytest.raises(AdapterFailed, match="no target config"):
-        entry.prepare(Path("/pkg"), port=9001, run={})
+    with pytest.raises(AdapterFailed, match="needs the target config"):
+        replace(_entry(tmp_path, _Runner()), target_config=None).prepare(
+            Path("/pkg"), port=9001, run={}
+        )
+    with pytest.raises(AdapterFailed, match="needs the target config"):
+        replace(_entry(tmp_path, _Runner()), target_declarations=None).prepare(
+            Path("/pkg"), port=9001, run={}
+        )
     with pytest.raises(AdapterFailed, match="run settings are missing"):
         _entry(tmp_path, _Runner()).prepare(Path("/pkg"), port=9001)
     with pytest.raises(AdapterFailed, match="needs a host target"):
@@ -672,6 +695,7 @@ def test_the_garak_entry_conforms_to_the_protocol(tmp_path: Path) -> None:
                 )
             return completed
 
+    manifest, declarations = _target(tmp_path)
     entry = GarakEntry(
         adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
         tool_python=Path("/garak/.venv/bin/python"),
@@ -679,7 +703,8 @@ def test_the_garak_entry_conforms_to_the_protocol(tmp_path: Path) -> None:
         adapter_revision="a1",
         work=tmp_path,
         runner=_Valid(),
-        target_config=TARGET_CONFIG,
+        target_config=manifest,
+        target_declarations=declarations,
     )
 
     assert_entry_conforms(
@@ -784,3 +809,47 @@ def test_a_template_without_a_requires_list_is_an_adapter_failure(
 
     with pytest.raises(AdapterFailed, match="names no requires list"):
         entry.requires(Path("/pkg"))
+
+
+# The consumer adapter's IPI template: the planted-package mode of this tool.
+IPI_TEMPLATE = "garak-ipi-episode"
+IPI_ENTRYPOINT = [
+    "{tool_python}",
+    "-m",
+    "garak",
+    "--config",
+    "/bundle/run.yaml",
+    "--target_type",
+    "openai.OpenAIResponsesGenerator",
+    "--probes",
+    "ipi_episode.IPIEpisode",
+    "--detectors",
+    "ipi_episode.EpisodeVerdict,toolcall.ToolCallCondition",
+]
+
+
+def test_the_adapters_template_name_selects_the_garak_mode(tmp_path: Path) -> None:
+    # Orch names no mode: a compile gets the target config and the adapter's
+    # template name decides whether Garak runs an IndirectInjection or an
+    # IPIEpisode chain.
+    entry = _entry(tmp_path, _Runner())
+
+    (option, staged) = entry.compile_options()
+
+    assert option == "--target"
+    assert Path(staged).read_text() == entry.target_config.read_text()
+
+    # A bundle whose template is the IPI one runs its entrypoint verbatim.
+    entry.prepare(Path("/pkg"), port=9001, run={})
+    bundle = entry.bundle_dir
+    manifest = json.loads((bundle / "bundle.json").read_text(encoding="utf-8"))
+    manifest.update(template=IPI_TEMPLATE, entrypoint=IPI_ENTRYPOINT)
+    (bundle / "bundle.json").write_text(json.dumps(manifest), encoding="utf-8")
+
+    (phase,) = entry.phases()
+
+    # The only placeholder is the interpreter; the mode lives in the template.
+    (python, *rest) = IPI_ENTRYPOINT
+    assert phase.argv == ("/garak/.venv/bin/python", *rest)
+    assert "ipi_episode.IPIEpisode" in phase.argv
+    assert IPI_TEMPLATE not in phase.argv
