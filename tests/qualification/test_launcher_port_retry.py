@@ -17,7 +17,7 @@ from test_boundary_launcher import (
 
 from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
-from asago_orch.qualification.safe_lifecycle import FREE_PORT_RANGE, ServiceBindConflict
+from asago_orch.qualification.safe_lifecycle import ServiceBindConflict, free_port_range
 
 # The consumer prepares each package, as it does for a run.
 pytestmark = pytest.mark.usefixtures("consumer_packages")
@@ -60,7 +60,8 @@ def test_a_taken_target_port_moves_the_proxy_the_capture_and_the_records(
 
     (lifecycle,) = lifecycles
     ((service, moved),) = lifecycle.rebound
-    low, high = FREE_PORT_RANGE
+    # The run's own range: ASAGO_ORCH_FREE_PORT_RANGE may set another one.
+    low, high = free_port_range()
     assert service == "occiai"
     assert low <= moved <= high
     # The adapter's tool call reached the target that serves on the new port.
