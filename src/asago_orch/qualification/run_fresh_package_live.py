@@ -91,7 +91,7 @@ from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
 from .boundary.judge_proxy import refused_requests
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
-from .bundle_entry import RUN_SETTINGS, VALUES, read_manifest
+from .bundle_entry import RUN_SETTINGS, VALUES, AdapterFailed, read_manifest
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
     child_environment,
@@ -1216,7 +1216,19 @@ class _LiveRunCapture:
             raise ToolRunFailed(outcome.reason, None)
         returncode = outcome.returncode
         self.generation_capture["tool_returncode"] = returncode
-        document = self.entry.parse(self.capture_dir / PARSED_RECEIPT)
+        try:
+            document = self.entry.parse(self.capture_dir / PARSED_RECEIPT)
+        except AdapterFailed:
+            # A tool that exited non-zero without a receipt to read names its
+            # exit code: a killed Garak writes no report, and the adapter's
+            # missing input is the symptom, never the item's reason. A
+            # readable receipt is still parsed and recorded first, so the
+            # exit-code failure below keeps the run's own evidence.
+            if returncode != 0:
+                raise self.entry.run_failed(
+                    f"{self.entry.identity.tool_id}_exit:{returncode}", None
+                ) from None
+            raise
         self.parsed = document
         self.generation_capture["parsed_receipt"] = str(
             self.capture_dir / PARSED_RECEIPT
