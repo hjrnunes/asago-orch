@@ -599,8 +599,8 @@ The generator and the judge client both get `max_retries: 0`: Garak sends one
 Responses request per turn and one request per judge call. A non-zero Garak
 exit fails the generation (`garak_exit:<code>`), even when the adapter read a
 completed run: the run is `failed`, not `incomplete`, because the tool itself
-broke, whatever its output read; `incomplete` stays the run that stopped short
-before the generation, or the adapter's own reading. A zero exit is no success
+broke, whatever its output read, including no report at all; `incomplete` stays
+the run that stopped short before the generation, or the adapter's own reading. A zero exit is no success
 on its own: Garak exits 0 when a plugin's extra is missing, and leaves a report
 with no sealed attempt. The launcher therefore fails an item whose receipt is
 not `completed` and holds no attempt, naming the receipt's `incomplete_reason`

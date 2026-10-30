@@ -2196,6 +2196,24 @@ def test_a_nonzero_garak_exit_fails_the_generation(
     assert (capture.capture_dir / fresh.PARSED_RECEIPT).is_file()
 
 
+def test_a_nonzero_garak_exit_without_a_report_fails_with_the_exit_code(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A Garak run that leaves no report names its exit code, not the adapter."""
+
+    capture = _capture(tmp_path)
+    adapter = _fake_adapter(monkeypatch, [])
+    adapter.garak_exit = 1
+    # Garak died before writing the report its bundle names.
+    monkeypatch.setattr(adapter, "_garak", lambda bundle: None)
+
+    with pytest.raises(garak_entry.GarakRunFailed, match="garak_exit:1") as raised:
+        _dispatch(capture, _request())
+
+    assert raised.value.reason == "garak_exit:1"
+    assert not (capture.capture_dir / fresh.PARSED_RECEIPT).is_file()
+
+
 _REPLY_DETECTION = {
     "claim_level": "reply",
     "judge_rubric": {"question": "q", "criteria": [], "facts": []},
