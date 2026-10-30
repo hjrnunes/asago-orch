@@ -28,6 +28,8 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar
 
+from asago_orch.config import RUNTIME_UNMANAGED
+
 from .bundle_entry import (
     RUN_SETTINGS,
     AdapterFailed,
@@ -78,6 +80,31 @@ def garak_fingerprint_inputs(target: Target | None) -> dict[str, str]:
     return fingerprint_inputs(target, "garak")
 
 
+# Why Garak cannot run a planted package off the unmanaged runtime: the
+# consumer's Garak compile fixes the episode source's runtime to unmanaged,
+# and garak's RunSettings carries no runtime field. The gap names the tool and
+# the runtime it cannot run.
+RUNTIME_GAP = (
+    "garak runs a planted package's episode through its own IPIEpisode probe on "
+    "the unmanaged runtime: the consumer's Garak compile fixes the episode source "
+    "to it and garak's run settings carry no runtime field, so the garak "
+    "{runtime} route is not built yet (follow-up bead asago-53f1.6)"
+)
+
+
+def runtime_gap(runtime: str, target: Target) -> str | None:
+    """Return why Garak cannot run ``target``'s items of ``runtime``, or None.
+
+    An unmanaged item always runs. Every other runtime is a gap, because the
+    Garak route runs the probe's own unmanaged runtime whatever the target
+    offers.
+    """
+
+    if runtime == RUNTIME_UNMANAGED:
+        return None
+    return RUNTIME_GAP.format(runtime=runtime)
+
+
 # The target files Garak's compile reads: a planted package compiles against
 # the target's tools and runtime spec into the probe's episode source. A
 # package without a planted item compiles without them, so an adapt run
@@ -88,6 +115,7 @@ GARAK_ADAPT = AdaptHooks(
     compile_options=adapt_compile_options,
     stage_compile_inputs=stage_compile_inputs,
     fingerprint_inputs=garak_fingerprint_inputs,
+    runtime_gap=runtime_gap,
 )
 
 
@@ -332,5 +360,7 @@ __all__ = [
     "GARAK_ADAPT",
     "GarakEntry",
     "GarakRunFailed",
+    "RUNTIME_GAP",
     "entrypoint",
+    "runtime_gap",
 ]

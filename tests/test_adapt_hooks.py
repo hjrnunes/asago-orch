@@ -13,7 +13,12 @@ from typing import Any
 import pytest
 from adapt_support import FakeCompile, adapt_config, ledger_with_packages
 
-from asago_orch.config import ConfigError, Tool
+from asago_orch.config import (
+    RUNTIME_OPENSHELL,
+    RUNTIME_UNMANAGED,
+    ConfigError,
+    Tool,
+)
 from asago_orch.qualification import tool_entry
 from asago_orch.qualification.midojo_entry import stage_midojo_compile_inputs
 from asago_orch.qualification.target_inputs import stage_compile_inputs
@@ -208,10 +213,15 @@ def test_the_garak_hooks_pass_the_staged_config_when_a_target_is_set() -> None:
         str(directory / "target.yaml"),
     )
     assert hooks.stage_compile_inputs is stage_compile_inputs
-    # Garak's route runs the turns from the host, so an openshell item is a gap.
-    # Garak has no openshell runtime of its own: the launcher refuses the
-    # item, since the probe runs the episode's own (unmanaged) runtime.
-    assert hooks.runtime_gap is None
+    # Garak runs a planted package's episode through its own probe on the
+    # unmanaged runtime: an item of any other runtime is a named gap, so the
+    # item is recorded without a compile and no sandbox starts.
+    assert hooks.runtime_gap is not None
+    assert hooks.runtime_gap(RUNTIME_UNMANAGED, _target("airbnb")) is None
+    gap = hooks.runtime_gap(RUNTIME_OPENSHELL, _target("airbnb"))
+    assert gap is not None
+    assert "garak openshell" in gap
+    assert "unmanaged runtime" in gap
 
 
 def test_the_garak_staging_copies_the_three_files_byte_for_byte(

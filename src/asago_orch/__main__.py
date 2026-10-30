@@ -22,6 +22,7 @@ from asago_orch.config import (
 )
 from asago_orch.pins import ProjectPins, capture_pins, sha256_file, worktree_dirty
 from asago_orch.qualification.safe_lifecycle import free_port_range
+from asago_orch.qualification.tool_entry import UnknownTool, adapt_hooks
 from asago_orch.reporting import (
     RenderResult,
     ReportInputs,
@@ -197,10 +198,12 @@ def _add_midojo_runtime_flag(parser: argparse.ArgumentParser) -> None:
         choices=TOOL_RUNTIMES,
         default=None,
         help=(
-            "Where MiDojo items run the target, overriding tools.midojo.runtime: "
-            "unmanaged (orch starts the target and the gateway) or openshell "
-            "(MiDojo runs the target in the pinned sandbox image under "
-            "OpenShell; execute runs the OpenShell preflight first)."
+            "Where the run's tools run the target, overriding each tool's "
+            "configured runtime: unmanaged (orch starts the target and the "
+            "gateway) or openshell (the tool runs the target in the pinned "
+            "sandbox image under OpenShell; execute runs the OpenShell preflight "
+            "first). A tool that cannot run the runtime refuses its items as "
+            "capability gaps; the Garak route runs unmanaged only."
         ),
     )
 
@@ -480,10 +483,35 @@ def _load(args: argparse.Namespace) -> ProjectsConfig:
         free_port_range(config.source)
         runtime = getattr(args, "midojo_runtime", None)
         if runtime is not None:
-            config = config.with_tool_runtime("midojo", runtime)
+            config = _with_run_runtime(config, runtime)
         return config
     except ConfigError as exc:
         raise SystemExit(f"configuration error: {exc}") from exc
+
+
+def _with_run_runtime(config: ProjectsConfig, runtime: str) -> ProjectsConfig:
+    """Return ``config`` with every adapter tool on the run option's ``runtime``.
+
+    ``--midojo-runtime`` names where the run's tools run the target. A tool
+    that cannot run a runtime declares it in its adapt hooks and names no
+    sandbox image (``runtime_options`` is None, see ``AdaptHooks``): it takes
+    the runtime so its items are recorded as capability gaps, and it launches
+    no sandbox.
+    """
+
+    for key, tool in config.tools.items():
+        if not tool.adapter:
+            continue
+        try:
+            hooks = adapt_hooks(key, tool.entry or None)
+        except UnknownTool:
+            hooks = None
+        config = config.with_tool_runtime(
+            key,
+            runtime,
+            needs_sandbox=hooks is None or hooks.runtime_options is not None,
+        )
+    return config
 
 
 def command_doctor(args: argparse.Namespace) -> int:
