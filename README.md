@@ -359,8 +359,9 @@ see `docs/qualification.md`) and only warns when a check fails.
 `unmanaged` (the default: orch starts the target and its gateway, as above) or
 `openshell` (the agent in that image, one OpenShell sandbox per evaluation,
 the target still on the host behind MiDojo's interceptor).
-`--midojo-runtime unmanaged|openshell` on `run` or `plan` overrides it for one
-run; `tools.midojo.openshell` sets the OpenShell gateway name (`gateway`,
+`--midojo-runtime unmanaged|openshell` on `run` or `plan` overrides the
+configured runtime of every tool with an adapter for one run;
+`tools.midojo.openshell` sets the OpenShell gateway name (`gateway`,
 default `openshell`) and the agent command's time per turn (`agent_timeout`,
 default 600 seconds). The episode runner builds MiDojo's OpenShell runtime
 from the target's `runtime.openshell` block in its `target.yaml` (agent
@@ -378,9 +379,14 @@ gateway with telemetry off and an approved live run. See
 
 `tools.garak` has no runtime setting. A Garak item runs the episode's turns
 from the host: the `IPIEpisode` probe opens the episode with the runtime its
-document names, and the consumer's Garak compile writes the unmanaged one, so
-`--midojo-runtime openshell --tool garak` is refused with `garak has no
-openshell runtime`.
+document names, and the consumer's Garak compile writes the unmanaged one.
+`--midojo-runtime openshell` therefore names a capability gap for every Garak
+item, before any Garak process, listener or sandbox starts: adapt compiles
+nothing for the item and writes the gap record (`capability-gap.json`, whose
+reason names `garak`, the runtime and the follow-up bead asago-53f1.6), and a
+launcher that is still asked for the runtime refuses the item as the same
+named gap. The run never falls back to the unmanaged runtime. See
+`docs/qualification.md`, "The Garak route".
 
 ## Commands
 

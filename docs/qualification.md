@@ -1879,6 +1879,23 @@ with a stand-in executable: its port, environment and token, its stop after
 a run that succeeded or failed and before the proxy's exchanges are written,
 the scrubbed log, and that no other item starts it.
 
+#### The Garak route
+
+The Garak route runs unmanaged. The `IPIEpisode` probe opens the episode's
+turns from the host with the runtime the episode document names, and the
+consumer's Garak compile writes the unmanaged one, so Garak has no OpenShell
+runtime yet (follow-up bead asago-53f1.6). A tool declares such a limit in its
+adapt hooks (`runtime_gap`): `--midojo-runtime openshell` sets the runtime on
+every tool with an adapter, and a tool that declares no runtime options
+(`AdaptHooks.runtime_options` is None) takes it without a sandbox image so its
+items are refused before anything starts. Refused Garak items are capability
+gaps (see Dependencies and contracts): adapt runs no compile and writes
+`capability-gap.json`, whose `reason` names the tool, the runtime and the
+follow-up bead; execute runs no OpenShell preflight for the tool and no item;
+and the launcher refuses an item it is still asked for with
+`preflight.json` `rejection.kind=capability_gap`. No such run falls back to
+the unmanaged runtime.
+
 ### Multi-turn execution
 
 The stimulus `mode` selects how execute sends it. A stimulus without `mode`

@@ -169,9 +169,18 @@ def test_an_openshell_item_takes_its_settings() -> None:
     )
 
 
-def test_a_tool_without_an_openshell_runtime_is_refused() -> None:
-    with pytest.raises(ValueError, match="garak has no openshell runtime"):
-        fresh._openshell_item(SimpleNamespace(**OPENSHELL_FLAGS), _request("garak"))
+def test_a_garak_item_of_any_other_runtime_is_a_capability_gap() -> None:
+    """Garak runs the episode's own unmanaged runtime: it names the gap."""
+
+    args = SimpleNamespace(**{**OPENSHELL_FLAGS, "target": "klarna", "config": None})
+
+    with pytest.raises(
+        fresh.CapabilityGap, match="the garak openshell route is not built yet"
+    ) as gap:
+        fresh._openshell_item(args, _request("garak"))
+
+    assert str(gap.value).startswith("capability_gap:")
+    assert "asago-53f1.6" in str(gap.value)
 
 
 @pytest.mark.usefixtures("openshell_capable")
