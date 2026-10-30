@@ -2280,6 +2280,35 @@ Garak uses the separate pinned environment under `.runtime/garak/`; its
 environment is not reused as the orch environment. The OpenAI dependency is
 direct in orch because `model_runtime` creates the qualification model client.
 
+`scripts/setup-garak.sh` builds that environment without `pytest`, because
+the runtime runs Garak and never tests it. To check that Garak's tests run in
+an environment built only from the pinned constraints, make a throwaway
+environment the way the script makes the runtime one, adding Garak's `tests`
+extra, and run Garak's own tests in it:
+
+```bash
+GARAK=<garak checkout>
+MIDOJO=<MiDojo checkout at tools.midojo.revision>
+uv venv --python 3.12 /tmp/garak-check
+uv pip install --python /tmp/garak-check/bin/python \
+  --constraints "$(dirname "$MIDOJO")/constraints.txt" \
+  "$MIDOJO" "$MIDOJO/interception/python-sdk[mcp]"
+uv pip install --python /tmp/garak-check/bin/python \
+  --constraints config/garak-constraints.txt \
+  --editable "$GARAK[midojo,tests]"
+uv pip check --python /tmp/garak-check/bin/python
+cd "$GARAK"
+/tmp/garak-check/bin/python -m pytest \
+  tests/probes/test_probe_ipi_episode.py \
+  tests/detectors/test_detectors_ipi_episode.py \
+  tests/detectors -k "toolcall or ipi_episode or detector_detect" -q
+```
+
+The run must finish with no failure and no skip that names a missing MiDojo.
+Skips the detectors ask for themselves, such as an unavailable API key, do not
+count. The probe and the episode verdict detector then load in an environment
+built from the same constraints the runtime uses.
+
 The artifact-package contract is consumer-authoritative and mirrored at
 `contracts/artifact-package/`. Its `CONTRACT.lock` and schema files are
 verified by `asago-orch doctor`. The qualification runtime validates the
