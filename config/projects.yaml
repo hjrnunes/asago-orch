@@ -59,7 +59,7 @@ repositories:
 tools:
   garak:
     repository: https://github.com/hjrnunes/garak.git
-    # The revision is the head of m90/main on the hjrnunes/garak fork: the
+    # The revision is a commit on m90/main of the hjrnunes/garak fork: the
     # w3/garak-fork content (the ToolCallCondition and RubricJudge detectors,
     # the Responses generator options and report fields orch reads, and
     # tool-call-condition v2) plus the MiDojo episode route. Since 057207f8
