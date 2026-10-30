@@ -28,7 +28,10 @@ from consumer_preparation import KLARNA_TARGET
 from test_multi_turn import _TURNS, v4_package
 
 from asago_orch.qualification.garak_entry import GarakEntry
-from asago_orch.qualification.run_fresh_package_live import configured_adapter
+from asago_orch.qualification.run_fresh_package_live import (
+    configured_adapter,
+    configured_declarations,
+)
 from asago_orch.qualification.tool_runner import run_tool
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -167,6 +170,7 @@ def _run(
         work=work,
         run_timeout_s=300.0,
         target_config=KLARNA_TARGET,
+        target_declarations=configured_declarations("klarna"),
     )
     # The target config's MCP URL, {port} filled, is the scripted server's.
     preparation = entry.prepare(

@@ -1660,6 +1660,12 @@ def _capture(
         judge=_JUDGE,
     )
     manifest = json.loads((package / "manifest.json").read_text(encoding="utf-8"))
+    declared = tmp_path / "declared"
+    declared.mkdir()
+    (declared / "tools-list.json").write_text('{"tools": []}\n', encoding="utf-8")
+    (declared / "runtime-spec.yaml").write_text(
+        "schema_version: declared-runtime-v1\n", encoding="utf-8"
+    )
     args = SimpleNamespace(
         template=template,
         package=package,
@@ -1671,6 +1677,11 @@ def _capture(
         tool_checkout=tmp_path / "garak-checkout",
         tool_python=tmp_path / "garak-python",
         target_config=KLARNA_TARGET,
+        # A compile stages the target config beside its two declaration files.
+        target_declarations=(
+            declared / "tools-list.json",
+            declared / "runtime-spec.yaml",
+        ),
         consumer_python=tmp_path / "consumer-python",
     )
     validation = SimpleNamespace(
@@ -1929,6 +1940,49 @@ def test_generation_dispatch_runs_the_adapter_and_garak_once(
     with pytest.raises(RuntimeError, match="allowance already consumed"):
         capture.generation_dispatch(_request(stimulus=stimulus))
     assert len(adapter.environments) == 1
+
+
+def test_the_service_port_is_chosen_once_for_every_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    capture = _capture(tmp_path)
+    chosen: list[set[int]] = []
+
+    def port(excluded: set[int] | None = None) -> int:
+        chosen.append(set(excluded or ()))
+        return 18300 + len(chosen)
+
+    monkeypatch.setattr(fresh, "select_free_port", port)
+
+    first = capture._service_port({8892})
+    second = capture._service_port({8892})
+
+    # Every reader of the value sees one port, and only one port was chosen.
+    assert (first, second) == (18301, 18301)
+    assert capture.service_port == 18301
+    assert len(chosen) == 1
+
+
+def test_a_garak_run_that_exits_zero_without_a_completed_receipt_fails(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Garak exits 0 when a plugin's extra is missing; the receipt it leaves
+    # names no finished attempt.
+    capture = _capture(tmp_path)
+    adapter = FakeAdapter(
+        fake_garak.ScriptedTarget([]), fake_garak.FakeJudge("contradicted")
+    )
+    install(monkeypatch, adapter)
+    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: {"KEY": a[0], **k})
+
+    with pytest.raises(garak_entry.GarakRunFailed) as raised:
+        _dispatch(capture, _request())
+
+    assert capture.generation_capture["tool_returncode"] == 0
+    assert raised.value.reason == "no_finished_attempt"
+    # The receipt and its evidence stay on disk for the record.
+    assert capture.parsed is not None
+    assert capture.parsed["execution_status"] == "failed"
 
 
 def test_generation_dispatch_discards_unread_output_after_garak_and_before_parse(

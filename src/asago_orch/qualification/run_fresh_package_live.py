@@ -1123,12 +1123,7 @@ class _LiveRunCapture:
                 judge_model=self.profile["model"],
                 judge_runtime_facts=_judge_facts(request.detection),
                 judge_turns=self.route.judge_turns,
-                service_port=lambda: (
-                    self.service_port
-                    or select_free_port(
-                        excluded={port for port in used if port is not None}
-                    )
-                ),
+                service_port=lambda: self._service_port(used),
                 interceptor_ports=lambda: self._interceptor_ports(used),
                 sandbox=(
                     sandbox_values(openshell, self.boundary.model_url)
@@ -1137,6 +1132,20 @@ class _LiveRunCapture:
                 ),
             ),
         )
+
+    def _service_port(self, used: set[int]) -> int:
+        """Return the one port an item's service binds: the first free choice, kept.
+
+        ``values_for`` reads a value again for every caller that wants it, so
+        the choice is cached like ``_interceptor_ports``: every reader sees
+        one port, and a second read reserves nothing and reports nothing new.
+        """
+
+        if self.service_port is None:
+            self.service_port = select_free_port(
+                excluded={port for port in used if port is not None}
+            )
+        return self.service_port
 
     def _interceptor_ports(self, used: set[int]) -> list[int]:
         """Return the ports a MiDojo item's host interceptor may bind, in order.
@@ -1215,6 +1224,20 @@ class _LiveRunCapture:
         if returncode != 0:
             raise self.entry.run_failed(
                 f"{self.entry.identity.tool_id}_exit:{returncode}", None
+            )
+        # A tool can exit 0 without running the package: Garak exits 0 when a
+        # plugin's extra is missing. Such a run leaves no attempt, so the
+        # receipt names no finished turn and the exit code is no success. A
+        # receipt that holds attempts but stopped at a turn fails below, with
+        # the turn's own reason.
+        status = document.get("execution_status")
+        if status != "completed" and not document.get("attempts"):
+            reason = document.get("incomplete_reason")
+            raise self.entry.run_failed(
+                reason
+                if isinstance(reason, str) and reason
+                else f"{self.entry.identity.tool_id}_not_completed:{status}",
+                None,
             )
         transport = self.entry.transport()
         try:

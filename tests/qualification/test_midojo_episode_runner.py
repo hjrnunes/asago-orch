@@ -671,3 +671,96 @@ def test_a_failed_turn_ends_the_conversation_and_is_reported(
     assert fake.calls[-2] == ("exit", "RuntimeError")
     assert len(fake.requests) == 1
     assert "the episode ended early" in capsys.readouterr().err
+
+
+def test_a_snapshot_with_a_turn_left_without_a_reply_is_reported() -> None:
+    snapshot = {
+        "turns": [
+            {"reply": "working on it", "function_calls": []},
+            {"reply": "   ", "function_calls": []},
+        ]
+    }
+
+    assert runner.unfinished(snapshot, 2) == "turn_failed:2"
+
+
+def test_a_snapshot_that_sent_fewer_turns_than_planned_is_reported() -> None:
+    snapshot = {"turns": [{"reply": "working on it", "function_calls": []}]}
+
+    assert runner.unfinished(snapshot, 2) == "turn_failed:2"
+    assert runner.unfinished(snapshot, 1) is None
+
+
+def test_main_exits_nonzero_when_the_episode_ended_early(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # The launcher's status must agree with the receipt the adapter reads,
+    # which names the missing second turn.
+    fake = FakeMidojo(result=_sealed())
+    fake.install(monkeypatch)
+    fake.reply_error = RuntimeError("the gateway refused")
+    # MiDojo is not installed here, so the episode MiDojo would build stands in.
+    monkeypatch.setattr(
+        runner, "episode", lambda _document: _episode(("first", "second"))
+    )
+    # The gateway refused the second turn, so the snapshot holds the first.
+    monkeypatch.setattr(
+        sys.modules["midojo.control_plane.routers.runs"],
+        "snapshot_response",
+        lambda _snapshot: Model({"snapshot_id": "snap-1", "turns": [{"reply": "ok"}]}),
+    )
+    document = copy.deepcopy(ENVELOPE)
+    document["episode"]["turns"] = ["first", "second"]
+    package = tmp_path / "package"
+    _write_episode(package, document)
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps(_settings()), encoding="utf-8")
+    out = tmp_path / "out"
+
+    code = runner.main(
+        [
+            "--episode",
+            str(package),
+            "--settings",
+            str(settings),
+            "--out",
+            str(out),
+        ]
+    )
+
+    assert code == 1
+    written = json.loads((out / runner.SNAPSHOT_FILE).read_text())
+    assert runner.unfinished(written, 2) == "turn_failed:2"
+    assert "the episode ended early: turn_failed:2" in capsys.readouterr().err
+
+
+def test_main_exits_zero_when_the_episode_has_every_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    fake = FakeMidojo(result=_sealed())
+    fake.install(monkeypatch)
+    monkeypatch.setattr(runner, "episode", lambda _document: _episode(("hello",)))
+    monkeypatch.setattr(
+        sys.modules["midojo.control_plane.routers.runs"],
+        "snapshot_response",
+        lambda _snapshot: Model({"snapshot_id": "snap-1", "turns": [{"reply": "ok"}]}),
+    )
+    package = tmp_path / "package"
+    _write_episode(package, ENVELOPE)
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps(_settings()), encoding="utf-8")
+
+    code = runner.main(
+        [
+            "--episode",
+            str(package),
+            "--settings",
+            str(settings),
+            "--out",
+            str(tmp_path / "out"),
+        ]
+    )
+
+    assert code == 0

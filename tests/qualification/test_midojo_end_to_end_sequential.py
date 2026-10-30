@@ -207,8 +207,9 @@ def test_a_failed_turn_keeps_the_attempt_with_the_turns_midojo_sent(
     item = _run(tmp_path, fail_from=2)
     document = item.document
 
-    # The runner still leaves the sealed result of the interrupted episode.
-    assert (item.outcome.returncode, item.outcome.reason) == (0, None)
+    # The runner still leaves the sealed result of the interrupted episode, and
+    # its non-zero exit agrees with the receipt's failed status.
+    assert (item.outcome.returncode, item.outcome.reason) == (1, None)
     assert len(item.gateway.requests) == 2
     assert document["execution_status"] == "failed"
     assert document["runtime_status"] == "failed"

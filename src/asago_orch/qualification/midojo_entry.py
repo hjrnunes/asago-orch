@@ -83,7 +83,6 @@ import yaml
 
 from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, ConfigError, Target
 from asago_orch.jsonl import jsonl_lines
-from asago_orch.pins import sha256_file
 
 from .boundary.mcp_proxy import CAPTURE_DIR as PROXY_CAPTURE_DIR
 from .boundary.mcp_proxy import RECORD_NAME as PROXY_RECORD_NAME
@@ -111,6 +110,15 @@ from .midojo_package import (
 from .openshell_policy import unencodable
 from .safe_lifecycle import TOOL_SESSION_ENV
 from .stimulus import MCP_SERVER_LABEL
+from .target_inputs import (
+    COMPILE_INPUTS,
+    TARGET_INPUTS,
+    adapt_compile_options,
+    compile_options,
+    fingerprint_inputs,
+    stage_compile_inputs,
+    stage_target_config,
+)
 from .tool_entry import (
     AdaptHooks,
     EntryContext,
@@ -156,11 +164,6 @@ EGRESS_EVIDENCE_INCOMPLETE = "openshell_egress_evidence_incomplete"
 COMPLETE = "complete"
 # The one outcome that puts the payload in what the agent reads.
 APPLIED = "applied"
-# The files a compile reads from its target directory, under these names: the
-# target config first, then its two declaration files.
-TARGET_INPUTS = ("target.yaml", "tools-list.json", "runtime-spec.yaml")
-# Where a direct entry stages them, under its work directory.
-COMPILE_INPUTS = "compile-inputs"
 # The values the runner reads; ``mcp_server_label`` is the entry's own.
 # ``interceptor_ports`` are the free-port-range candidates the runner's host
 # interceptor may bind, in order; an openshell item fixes one port instead.
@@ -203,22 +206,6 @@ OPENSHELL_BLOCK_GAP = (
 )
 
 
-def stage_target_config(
-    manifest: Path, declarations: tuple[Path, Path], directory: Path
-) -> Path:
-    """Copy the target config and its declaration files into ``directory``.
-
-    Return the copied ``target.yaml``. A copy a rerun left is overwritten.
-    Raises ``OSError`` when a source cannot be read or ``directory`` cannot
-    be written; each caller reports that as its own failure.
-    """
-
-    directory.mkdir(parents=True, exist_ok=True)
-    for source, name in zip((manifest, *declarations), TARGET_INPUTS, strict=True):
-        shutil.copyfile(source, directory / name)
-    return directory / TARGET_INPUTS[0]
-
-
 def midojo_compile_options(target_yaml: Path) -> tuple[str, ...]:
     """Return the options ``asago-bundle-midojo compile`` takes for a staged target.
 
@@ -226,40 +213,25 @@ def midojo_compile_options(target_yaml: Path) -> tuple[str, ...]:
     compile's default, so no ``--block`` option is passed.
     """
 
-    return ("--target", str(target_yaml))
+    return compile_options(target_yaml)
 
 
 def midojo_adapt_compile_options(target: Target, directory: Path) -> tuple[str, ...]:
     """Return the adapt stage's compile options for inputs staged in ``directory``."""
 
-    return midojo_compile_options(directory / TARGET_INPUTS[0])
+    return adapt_compile_options(target, directory)
 
 
 def stage_midojo_compile_inputs(target: Target, directory: Path) -> None:
     """Stage the target's config and declaration files for one adapt compile."""
 
-    stage_target_config(target.manifest, target.declaration_files, directory)
+    stage_compile_inputs(target, directory)
 
 
 def midojo_fingerprint_inputs(target: Target) -> dict[str, str]:
-    """Return the digests of the files a compile reads: the config and declarations.
+    """Return the digests of the files a compile reads: the config and declarations."""
 
-    The staged files are byte copies, so the sources' digests are theirs.
-    """
-
-    try:
-        return {
-            "target_config_sha256": sha256_file(target.manifest),
-            **{
-                f"{name}_sha256": digest
-                for name, digest in target.declaration_digests().items()
-            },
-        }
-    except OSError as error:
-        raise ConfigError(
-            f"midojo adapt cannot read the target config {target.manifest} or "
-            f"its declaration files: {error}"
-        ) from None
+    return fingerprint_inputs(target, TOOL_ID)
 
 
 def midojo_judge_turns_options(judge_turns: str) -> tuple[str, ...]:
