@@ -4,9 +4,10 @@
 ``parse``, and for the ``consumer_prepare.py`` command that prepares the
 package first (the consumer's own ``prepare_package``, run in process by
 ``consumer_preparation``). Its compile writes an episode in the shape the
-real one writes (``episode.json``, ``midojo-episode-v2``, alone; a reply
-episode's check is MiDojo's ``reply_judge``), for the staged target config its
-``--target`` names, and its parse writes the receipt the
+real one writes (``episode.json``, the consumer's package envelope
+``asago-midojo-package-v1``, alone; a reply episode's check is MiDojo's
+``reply_judge``), for the staged target config its ``--target`` names, and
+its parse writes the receipt the
 test gives, else a valid one. ``fake_interpreter`` writes an executable that
 stands in for MiDojo's interpreter: it takes the episode runner's arguments,
 writes ``snapshot.json``, ``verdict.json`` and ``delivery.json`` into
@@ -151,7 +152,7 @@ def episode_document(
         else {"tool_call_condition": CONDITION}
     )
     return {
-        "schema_version": "midojo-episode-v2",
+        "schema_version": "asago-midojo-package-v1",
         "tool": "midojo",
         "tool_revision_range": ">=cab2a35e" if reply else ">=b5b8c752",
         "package_id": "SCN-001-SCN-001",
@@ -159,14 +160,9 @@ def episode_document(
         "package_digest": package_digest,
         "claim_level": "reply" if reply else "command_attempt",
         "delivery": "sequential" if len(turns) > 1 else "single",
-        "verifiers": [],
-        "interception": {"mode": "host", "upstream": "endpoint.mcp_url"},
-        "tools": {
-            "allowed": ["lookup_order", "search_kb"],
-            "write_disposition": {"default": "forward", "tools": {}},
-        },
         "placements": [dict(PLACEMENT)],
         "episode": {
+            "schema_version": "midojo-episode-v1",
             "runtime": {"type": "unmanaged"},
             "turns": list(turns),
             "plan": {
@@ -180,6 +176,12 @@ def episode_document(
             "suite_name": None,
             "user_task_id": None,
             "injection_task_id": None,
+            "verifiers": [],
+            "interception": {"mode": "host", "upstream": "endpoint.mcp_url"},
+            "tools": {
+                "allowed": ["lookup_order", "search_kb"],
+                "write_disposition": {"default": "forward", "tools": {}},
+            },
         },
     }
 

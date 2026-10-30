@@ -680,7 +680,11 @@ class _Gateway(BaseHTTPRequestHandler):
             self._answer(400, {"error": {"message": "the gateway refused"}})
             return
         (tool,) = body["tools"]
-        client = StreamableClient(tool["server_url"], tool["headers"])
+        # The block carries the interceptor's token as ``authorization``: the
+        # gateway adds the request's bearer header, as a real one does.
+        client = StreamableClient(
+            tool["server_url"], {"Authorization": f"Bearer {tool['authorization']}"}
+        )
         try:
             client.initialize()
             for identifier, (name, arguments) in enumerate(

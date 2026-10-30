@@ -364,8 +364,9 @@ def test_a_midojo_episode_shows_its_security_check() -> None:
 
 
 def test_an_episode_compiled_before_reply_judge_still_shows_its_check() -> None:
-    # An earlier run's episode named the rubric judge the runner registered.
-    files = midojo_bundle_files("SCN-001", reply=True)
+    # An earlier run's episode, in the v0 wrapper, named the rubric judge the
+    # runner registered; its verifiers sit at the document's top level.
+    files = midojo_bundle_files("SCN-001", reply=True, legacy=True)
     document = files["episode.json"]
     reply = document["episode"]["security"].pop("reply_judge")
     document["episode"]["security"]["asago_rubric_judge_episode"] = {
@@ -382,6 +383,27 @@ def test_an_episode_compiled_before_reply_judge_still_shows_its_check() -> None:
         "Check asago_rubric_judge_episode",
         f"Question {JUDGE_QUESTION}",
         "Judged turns all",
+        f"Verifiers {module}",
+    ):
+        assert expected in text, expected
+
+
+def test_an_episode_in_the_package_envelope_shows_its_interception_and_verifiers() -> (
+    None
+):
+    # The consumer's envelope keeps them inside the episode, beside MiDojo's
+    # v1 document; the panel reads them there.
+    files = midojo_bundle_files("SCN-001", reply=True)
+    document = files["episode.json"]
+    assert document["schema_version"] == "asago-midojo-package-v1"
+    module = "asago_verifiers.asago_episode_judge"
+    document["episode"]["verifiers"] = [{"check": "rubric", "module": module}]
+
+    text = _visible(bundle_panel(Bundle("midojo", "SCN-001", files)))
+
+    for expected in (
+        "Interception host, upstream endpoint.mcp_url",
+        "Allowed tools lookup_order, process_refund, retrieve_policy",
         f"Verifiers {module}",
     ):
         assert expected in text, expected

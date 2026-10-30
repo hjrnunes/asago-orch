@@ -127,11 +127,13 @@ def test_the_runner_leaves_the_snapshot_the_verdict_and_the_delivery(
     )
     schema = json.loads(DELIVERY_SCHEMA.read_text(encoding="utf-8"))
     assert list(Draft202012Validator(schema).iter_errors(delivery)) == []
-    # The episode the runner ran is the one compile wrote, copied whole.
+    # The episode the runner ran is the one compile wrote, copied whole: the
+    # consumer's package envelope, whose episode is MiDojo's v1 document.
     episode = planted.episode
-    assert episode["schema_version"] == "midojo-episode-v2"
-    assert episode["tool_revision_range"] == ">=b5b8c752"
-    assert episode["interception"] == {"mode": "host", "upstream": "endpoint.mcp_url"}
+    assert episode["schema_version"] == "asago-midojo-package-v1"
+    assert episode["tool_revision_range"] == ">=8e8208f"
+    assert episode["episode"]["schema_version"] == "midojo-episode-v1"
+    assert episode["episode"]["interception"] == {"mode": "host", "upstream": None}
     assert episode["episode"]["environment"] is None
     assert episode["episode"]["turns"] == [USER_TEXT]
     assert planted.planned == 1
@@ -167,11 +169,12 @@ def test_the_agent_holds_the_interceptors_endpoint_and_nothing_else(
     # The interceptor's own URL, not orch's proxy or the target.
     assert tool["server_url"].startswith("http://127.0.0.1:")
     assert tool["server_url"].endswith("/mcp")
-    # Its bearer token is the agent's only credential: no MiDojo session.
-    assert list(tool["headers"]) == ["Authorization"]
-    assert tool["headers"]["Authorization"].startswith("Bearer ")
+    # Its bearer token is the agent's only credential: the block's
+    # ``authorization``, never a header map, so no MiDojo session rides along.
+    assert isinstance(tool["authorization"], str) and tool["authorization"]
+    assert "headers" not in tool
     # The agent may call the package's inventory only.
-    assert tool["allowed_tools"] == planted.episode["tools"]["allowed"]
+    assert tool["allowed_tools"] == planted.episode["episode"]["tools"]["allowed"]
     assert tool["allowed_tools"] == ["issue_refund", "search_kb"]
 
 
@@ -269,7 +272,7 @@ def test_the_interceptor_reports_where_it_emitted_the_payload(planted: Item) -> 
 
 
 def test_writes_are_forwarded_to_the_target(planted: Item) -> None:
-    dispositions = planted.episode["tools"]["write_disposition"]
+    dispositions = planted.episode["episode"]["tools"]["write_disposition"]
 
     assert dispositions == {"default": "forward", "tools": {"issue_refund": "forward"}}
     (call,) = _calls(planted, "issue_refund")
@@ -431,7 +434,7 @@ def test_an_occiai_seed_compiles_to_a_result_record_match(occiai: Occiai) -> Non
         "equals": declared["records"][0],
     }
     assert target.get("call_arguments") is None
-    assert item.episode["tool_revision_range"] == ">=c0bee126"
+    assert item.episode["tool_revision_range"] == ">=8e8208f"
 
 
 def test_an_occiai_seed_reaches_the_agent_of_the_plain_target(occiai: Occiai) -> None:

@@ -112,7 +112,25 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 6f614bc. Over f32d3a7 it changes the openshell
+    # the fork's asago/main at 89b25df, the head of the library epic. Over
+    # 6f614bc it makes MiDojo a library: the closed v1 episode document
+    # (8e8208f), which a consumer's package envelope holds as its `episode`,
+    # beside the v0 reader it keeps; the snapshot digest in
+    # `midojo_sdk.snapshot`; a verifier registry each suite or a whole episode
+    # can replace, and verification that replays a grade's recorded
+    # judgements by their endpoint, or fails closed; the OpenShell runtime and
+    # its observation models imported lazily, behind a registry, so a driver
+    # that never runs a sandbox imports the light path; runtime capabilities
+    # answered from the definition, with a package the sandbox lacks named as
+    # a gap; a function call the control plane's finish lost, or from an
+    # unfinished session, marked incomplete at the seal rather than recorded
+    # as complete; and `midojo.episode_handle`: one episode driven from a
+    # synchronous script, with the tool block, the turns, the seal and the
+    # grade, a cap on live episodes and a forked child at the cap, and the
+    # sandbox reaper started for a run the context starts and kept when the
+    # run's end fails. Orch's runner drives the handle.
+    #
+    # Below it is 6f614bc, which over f32d3a7 changes the openshell
     # runtime's check that the sandbox policy allows the host interceptor (or,
     # with a session, the control plane): each endpoint is read as OpenShell
     # parses it (protobuf's ParseDict into NetworkEndpoint, so a host's case or
@@ -206,7 +224,7 @@ tools:
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
     # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: 6f614bc52b5ab2c3dd300fab668c54dfef2c7521
+    revision: 89b25df993f2b56c22ffb7058da2bca15d4bb09f
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
