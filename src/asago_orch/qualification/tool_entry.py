@@ -210,13 +210,16 @@ class AdaptHooks:
     """What a tool's compile needs from orch, beyond the package.
 
     ``needs_target`` makes the adapt stage refuse a selection without a
-    target. ``compile_options`` maps the target and a package's compile-inputs
-    directory to extra ``compile`` arguments that read that directory; it has
-    no side effect, so a plan can show them. ``stage_compile_inputs`` fills
-    that directory for the target right before the compile runs, and may
-    raise ``OSError``. ``fingerprint_inputs`` maps the target to extra entries
-    of the adapt stage's fingerprint; it sees the target only, never the
-    run's directory, so an output stays reusable across runs. ``runtime_options``
+    target. A tool whose compile reads the target only for some packages
+    leaves it False and accepts ``None``: ``compile_options`` then returns the
+    options of a run without one. ``compile_options`` maps the target and a
+    package's compile-inputs directory to extra ``compile`` arguments that
+    read that directory; it has no side effect, so a plan can show them.
+    ``stage_compile_inputs`` fills that directory for the target right before
+    the compile runs, and may raise ``OSError``. ``fingerprint_inputs`` maps
+    the target to extra entries of the adapt stage's fingerprint; it sees the
+    target only, never the run's directory, so an output stays reusable
+    across runs. ``runtime_options``
     maps the tool's configured runtime (``tools.<id>.runtime``) to extra
     ``compile`` arguments; a tool without it runs only the default runtime.
     ``judge_turns_options`` maps the turns the judge grades (execute's
@@ -230,9 +233,9 @@ class AdaptHooks:
     """
 
     needs_target: bool = False
-    compile_options: Callable[[Target, Path], tuple[str, ...]] | None = None
-    stage_compile_inputs: Callable[[Target, Path], None] | None = None
-    fingerprint_inputs: Callable[[Target], Mapping[str, str]] | None = None
+    compile_options: Callable[[Target | None, Path], tuple[str, ...]] | None = None
+    stage_compile_inputs: Callable[[Target | None, Path], None] | None = None
+    fingerprint_inputs: Callable[[Target | None], Mapping[str, str]] | None = None
     runtime_options: Callable[[str], tuple[str, ...]] | None = None
     judge_turns_options: Callable[[str], tuple[str, ...]] | None = None
     runtime_gap: Callable[[str, Target], str | None] | None = None

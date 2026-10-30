@@ -194,12 +194,15 @@ def test_extra_fingerprint_inputs_come_from_the_entry(
     }
 
 
-def test_the_garak_hooks_need_a_target_and_pass_the_staged_config() -> None:
+def test_the_garak_hooks_pass_the_staged_config_when_a_target_is_set() -> None:
     hooks = adapt_hooks("garak")
     directory = Path("/run/stages/adapt/compile-inputs/garak/SCN-1")
 
-    assert hooks.needs_target is True
+    # A package without a planted item compiles without a target config, so an
+    # adapt run without one still compiles the tool.
+    assert hooks.needs_target is False
     assert hooks.compile_options is not None
+    assert hooks.compile_options(None, directory) == ()
     assert hooks.compile_options(_target("airbnb"), directory) == (
         "--target",
         str(directory / "target.yaml"),

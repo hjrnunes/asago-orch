@@ -547,7 +547,10 @@ the launcher runs it as a subprocess, and everything lands in
    detectors. The compile therefore needs the target config and the two
    declaration files beside it (`tools-list.json`, `runtime-spec.yaml`); the
    launcher copies all three into `work/compile-inputs` and passes the copy,
-   so a compile reads one target. The template's name is what selects the
+   so a compile reads one target. A package without a planted item compiles
+   without those files, so the stage compiles `garak` even when the run names
+   no target config; the consumer then refuses the planted package, and the
+   item fails with its message. The template's name is what selects the
    route: orch has one `garak` tool id, one pin, and no mode flag. The
    `adapt` stage runs this step once per package, so the launcher receives
    `--template` and starts at step 2. A package the adapter cannot express

@@ -50,25 +50,37 @@ def compile_options(target_yaml: Path) -> tuple[str, ...]:
     return ("--target", str(target_yaml))
 
 
-def adapt_compile_options(target: Target, directory: Path) -> tuple[str, ...]:
-    """Return the adapt stage's compile options for inputs staged in ``directory``."""
+def adapt_compile_options(target: Target | None, directory: Path) -> tuple[str, ...]:
+    """Return the adapt stage's compile options for inputs staged in ``directory``.
 
+    A run without a target config passes no ``--target``: the tool's compile
+    then decides whether the package needs one.
+    """
+
+    if target is None:
+        return ()
     return compile_options(directory / TARGET_INPUTS[0])
 
 
-def stage_compile_inputs(target: Target, directory: Path) -> None:
+def stage_compile_inputs(target: Target | None, directory: Path) -> None:
     """Stage the target's config and declaration files for one adapt compile."""
 
+    if target is None:
+        return
     stage_target_config(target.manifest, target.declaration_files, directory)
 
 
-def fingerprint_inputs(target: Target, tool: str) -> dict[str, str]:
+def fingerprint_inputs(target: Target | None, tool: str) -> dict[str, str]:
     """Return the digests of the files a compile reads: the config and declarations.
 
     The staged files are byte copies, so the sources' digests are theirs.
     ``tool`` names the tool in the error, so a caller sees which compile
-    could not read its target.
+    could not read its target. A run without a target config reads no such
+    file, so it adds no entry.
     """
+
+    if target is None:
+        return {}
 
     try:
         return {
