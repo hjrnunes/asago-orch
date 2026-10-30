@@ -29,6 +29,11 @@ EXIT_PARTIAL = 3
 
 
 CAPABILITY_GAP = "capability_gap"
+# The failure kind of an execute stage whose items did not complete. Execute
+# measures every package, so a run is only usable when all of them completed:
+# this kind fails the stage outright, unlike a foreach stage's
+# ``item_failures``, and the downstream stages do not start.
+ITEM_RUN_FAILED = "item_run_failed"
 
 
 def is_capability_gap(item: Mapping[str, Any]) -> bool:

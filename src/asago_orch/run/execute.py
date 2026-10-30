@@ -119,7 +119,7 @@ from asago_orch.run.stage_runner import (
     StageFailure,
     StageResult,
 )
-from asago_orch.run.status import CAPABILITY_GAP
+from asago_orch.run.status import CAPABILITY_GAP, ITEM_RUN_FAILED
 
 _GAP_CONTRACT_VERSION = "capability-gap-v1"
 _VIOLATION_LIMIT = 200
@@ -495,7 +495,12 @@ class ExecuteRunner(StageDefaults):
         """Execute every (tool, package) item, continuing after item failures.
 
         The manifest is written before the first item, so an interrupted
-        stage still lists every item it meant to run.
+        stage still lists every item it meant to run. The stage fails when an
+        item's run did not complete, whether the launcher left no readable
+        receipt or its receipt's execution status is anything but
+        ``completed``; that failure kind fails the stage, so the downstream
+        stages do not start. An item that completed with an inconclusive
+        verdict still counts as executed and leaves the stage succeeded.
         """
 
         settings = self.settings(stage, ledger)
@@ -565,7 +570,7 @@ class ExecuteRunner(StageDefaults):
         # would derive it, so it is written once the items and summary are.
         write_comparison(output_dir)
 
-        failed = [item for item in items if _failed(item)]
+        failed = [item for item in items if _run_failed(item)]
         if failed:
             failure = _item_failures(stage, failed)
             with stage_log.open("a", encoding="utf-8") as log:
@@ -924,7 +929,7 @@ def _item_failures(stage: Stage, failed: Sequence[Mapping[str, Any]]) -> Failure
         {
             "id": item["id"],
             "exit_code": item["exit_code"],
-            "reason": item["failure_reason"],
+            "reason": _item_failure_reason(item),
         }
         for item in failed
     ]
@@ -932,19 +937,38 @@ def _item_failures(stage: Stage, failed: Sequence[Mapping[str, Any]]) -> Failure
         f"{item['id']} (exit_code={item['exit_code']})" for item in failed
     )
     return Failure(
-        "item_failures",
+        ITEM_RUN_FAILED,
         detail,
         fields={
             "failed_ids": [str(item["id"]) for item in failed_items],
             "failed_items": failed_items,
         },
         signature={
-            "kind": "item_failures",
+            "kind": ITEM_RUN_FAILED,
             "failed_items": [
                 {"id": str(item["id"]), "exit_code": item["exit_code"]}
                 for item in failed_items
             ],
         },
+    )
+
+
+def _item_failure_reason(item: Mapping[str, Any]) -> str:
+    """Return why an item failed; never blank.
+
+    An item with no readable receipt records the launcher's failure reason.
+    An executed one failed by its execution status, and the receipt's
+    ``incomplete_reason`` says why when it recorded one.
+    """
+
+    if item.get("failure_reason"):
+        return str(item["failure_reason"])
+    status = item.get("execution_status") or "unknown"
+    incomplete = item.get("incomplete_reason")
+    return (
+        f"execution_status={status}"
+        if not incomplete
+        else f"execution_status={status}: {incomplete}"
     )
 
 

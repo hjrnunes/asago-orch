@@ -101,7 +101,7 @@ def case_discover_unexpected_exception(pipe: Pipeline) -> dict[str, Any]:
 
 
 @case
-def case_execute_partial(pipe: Pipeline) -> dict[str, Any]:
+def case_execute_item_failure(pipe: Pipeline) -> dict[str, Any]:
     pipe.go("run-1", pipe.registry(launcher={"B": "preflight"}))
     return pipe.snapshot()
 
