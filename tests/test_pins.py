@@ -175,7 +175,7 @@ def test_capture_names_each_mirror_lock_of_a_contract_with_several(
 def test_capture_records_the_pinned_garak_revision(config) -> None:
     pins = capture_pins(config)
     assert pins.tools["garak"]["revision"] == (
-        "9d439da2bd931fabf0f9fe326c334f0856cbc111"
+        "057207f8176bad002e46d6f8fa69271680115dd1"
     )
 
 
