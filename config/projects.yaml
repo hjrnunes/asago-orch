@@ -78,9 +78,11 @@ tools:
     # Since 660a150b a turn with no generator output ends its chain as
     # errored, so both detectors score it None; the probe needs a
     # Responses-style generator and fails closed for every other one.
+    # Since 3ae00e38 its copy of the shared inconclusive vectors is the one
+    # MiDojo re-sealed under a pinned clock, so the bytes match the owner's.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/m90/main
-    revision: 660a150bd19c17068ce7b03470fafac4f125cd5d
+    revision: 3ae00e3833dcc4d0f2634c6528248f84c18e4aa3
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -226,8 +228,9 @@ tools:
     # `tests/fixtures/inconclusive_vectors/`, five runs re-sealed through
     # `open_episode` and the in-process control plane with the outcome each
     # route owes them, and `scripts/sync_inconclusive_vectors.py`, which
-    # checks the byte copies the consumer and the Garak fork hold).
-    revision: 9c6eef41960bbe32a4c1170b35b9e0441f79a80a
+    # checks the byte copies the consumer and the Garak fork hold; 246dc73
+    # pins the clock and the IDs, so the recipe reproduces every sealed case).
+    revision: 246dc73b8c764aa917cc8c956b58963de448c10a
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
