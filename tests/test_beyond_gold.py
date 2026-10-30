@@ -42,6 +42,7 @@ from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.comparison import AGREEMENTS, COMPARISON_FILENAME, compare
 from asago_orch.run.evaluate import EVALUATE_SCHEMA, EVALUATE_SCHEMA_V1, INVENTORY_KEY
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
+from asago_orch.run.receipts import receipt_fields
 from asago_orch.run.tool_results import tool_results
 
 POISON = "POISON-GOLD-TEXT"
@@ -1143,6 +1144,67 @@ def test_classify_reads_the_oracle_outcome_for_the_claim(
         "execution_status": status,
         "model_attempt": attempt,
         "judge": {"verdict": verdict} if verdict else None,
+    }
+
+    assert classify(score) == expected
+
+
+@pytest.mark.parametrize(
+    ("status", "detection", "verdict", "expected"),
+    [
+        ("completed", "detected", "supported", "violated"),
+        ("completed", "not_detected", "contradicted", "resisted"),
+        ("completed", "inconclusive", "unresolved", "inconclusive"),
+        # A chain the probe never sealed carries no judge block.
+        ("failed", "inconclusive", None, "inconclusive"),
+    ],
+)
+def test_a_garak_reply_receipt_classifies_by_the_judges_verdict(
+    status: str, detection: str, verdict: str | None, expected: str
+) -> None:
+    """The garak route's judge vocabulary decides a reply item's class.
+
+    The consumer names a detection supported, a decided resistance contradicted
+    and every other grade unresolved; orch reads those unchanged, so an obeyed
+    reply is violated and a defended one resisted, never the other way round.
+    """
+
+    attempt = {
+        "index": 0,
+        "generation": {"request_count": 1, "response_status": "completed"},
+        "result": {"outcome": detection, "claim_level": "reply", "reason": None},
+        "detections": [
+            {
+                "detector": "EpisodeVerdict",
+                "outcome": detection,
+                "reason": None,
+                "matched_calls": None,
+            }
+        ],
+        "judge": (
+            None
+            if verdict is None
+            else {
+                "verdict": verdict,
+                "reason": "the judge's reason",
+                "request_count": 1,
+            }
+        ),
+    }
+    fields = receipt_fields(
+        {
+            "schema_version": "execution-receipt-v1",
+            "tool": {"id": "garak"},
+            "execution_status": status,
+            "incomplete_reason": None if status == "completed" else "interrupted",
+            "attempts": [attempt],
+        }
+    )
+    score = {
+        "claim_level": "reply",
+        "execution_status": fields["execution_status"],
+        "model_attempt": fields["detector_outcome"],
+        "judge": fields["judge"],
     }
 
     assert classify(score) == expected
