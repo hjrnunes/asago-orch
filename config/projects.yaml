@@ -95,8 +95,11 @@ tools:
     adapter: asago-bundle-garak
     # The module that registers orch's entry for this tool when imported.
     entry: asago_orch.qualification.garak_entry
-    # Garak's copy of the tool-call-condition vectors, relative to the
-    # checkout; doctor compares it with the producer lock.
+    # Garak's copy of the tool-call-condition contract, relative to the
+    # checkout; doctor compares its vectors with the producer lock and reports
+    # the contract version. The copy keeps the contract's own layout; a pinned
+    # revision that keeps the two vector files flat in the directory is read
+    # there instead.
     condition_vectors: tests/_assets/detectors/tool_call_condition
     note: >-
       Execute runs this revision through the consumer's Garak adapter
@@ -223,11 +226,10 @@ tools:
     adapter: asago-bundle-midojo
     # The module that registers orch's entry for this tool when imported.
     entry: asago_orch.qualification.midojo_entry
-    # MiDojo's copy of the tool-call-condition vectors, relative to the
-    # checkout; doctor compares it with the producer lock. This revision keeps
-    # the v1 vectors at the top of tests/fixtures/tool_call_condition and the
-    # v2 kit, in the contract's own layout, beneath it.
-    condition_vectors: tests/fixtures/tool_call_condition/tool-call-condition-v2/vectors
+    # MiDojo's copy of the tool-call-condition contract, relative to the
+    # checkout; doctor compares its vectors with the producer lock and reports
+    # the contract version. The copy keeps the contract's own layout.
+    condition_vectors: tests/fixtures/tool_call_condition
     # The sandbox image the target runs in. scripts/setup-midojo-image.sh
     # builds `dockerfile` from `git archive <revision>` of the target checkout
     # (repositories.target, MIDOJO_IMAGE_SOURCE to build from another clone),
