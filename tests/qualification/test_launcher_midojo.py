@@ -230,6 +230,41 @@ def test_the_values_use_a_service_port_the_launcher_fixed(tmp_path: Path) -> Non
     assert capture._values(request)["service_port"] == 4321
 
 
+def test_the_values_choose_one_service_port_and_keep_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18300-18399")
+    asked: list[int] = []
+
+    def choose(*, excluded: Any = ()) -> int:
+        asked.append(len(asked))
+        return 18310 + len(asked)
+
+    monkeypatch.setattr(fresh, "select_free_port", choose)
+    capture = fresh._LiveRunCapture.__new__(fresh._LiveRunCapture)
+    capture.boundary = _BOUNDARY
+    capture.entry = SimpleNamespace(requires=lambda package: ["service_port"])
+    capture.package_dir = tmp_path
+    capture.allowed_tools = []
+    capture.model = "m"
+    capture.profile = {"model": "judge"}
+    capture.route = SimpleNamespace(judge_turns="final")
+    capture.service_port = None
+    request = SimpleNamespace(
+        target_port=1,
+        gateway_port=2,
+        stimulus={"user_text": "hello"},
+        model_url="http://127.0.0.1:2/v1",
+        detection={},
+    )
+
+    first = capture._values(request)["service_port"]
+    second = capture._values(request)["service_port"]
+
+    assert first == second == 18311
+    assert len(asked) == 1
+
+
 def test_the_values_offer_interceptor_ports_from_the_free_port_range(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
