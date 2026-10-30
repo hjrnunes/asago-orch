@@ -162,8 +162,11 @@ TARGET_INPUTS = ("target.yaml", "tools-list.json", "runtime-spec.yaml")
 # Where a direct entry stages them, under its work directory.
 COMPILE_INPUTS = "compile-inputs"
 # The values the runner reads; ``mcp_server_label`` is the entry's own.
+# ``interceptor_ports`` are the free-port-range candidates the runner's host
+# interceptor may bind, in order; an openshell item fixes one port instead.
 RUN_VALUES = (
     "gateway_url",
+    "interceptor_ports",
     "mcp_url",
     "model",
 )

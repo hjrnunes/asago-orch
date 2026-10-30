@@ -4,11 +4,14 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from typing import Any
 
 import httpx
 import openai
+import pytest
 
 from asago_orch.jsonl import jsonl_lines
+from asago_orch.qualification.boundary import loopback
 from asago_orch.qualification.boundary.judge_proxy import (
     PLACEHOLDER_KEY,
     completion_body,
@@ -103,3 +106,43 @@ def test_a_sink_reaches_the_mcp_proxy_and_a_run_without_one_has_none(
         assert with_sink.mcp.recorder.token_header == "X-Test-Session"
     with BoundaryServices(run_dir=tmp_path, target_url=_TARGET, judge=None) as without:
         assert without.mcp.recorder.token_header is None
+
+
+def test_every_listener_draws_from_the_range_less_the_launchers_ports(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A run on 18300-18399 that must also keep its gateway and target ports
+    # clear: each of the four listeners takes the next candidate in range and
+    # is told which ports are already taken.
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18300-18399")
+    asked: list[set[int]] = []
+
+    def choose(*, excluded: Any = (), **_options: Any) -> int:
+        asked.append(set(excluded))
+        return 18300 + len(asked) - 1
+
+    monkeypatch.setattr(loopback, "select_free_port", choose)
+    services = BoundaryServices(
+        run_dir=tmp_path,
+        target_url=_TARGET,
+        judge=None,
+        model=("https://gateway.example.test/v1", "gateway-credential-0000", None),
+        excluded=(8321, 8892),
+    )
+
+    with services as boundary:
+        endpoints = boundary.endpoints()
+        listeners = [boundary.mcp, boundary.gateway_relay, boundary.judge_relay]
+
+    ports = [service.port for service in listeners if service is not None]
+    assert [18300, 18301, 18302] == ports
+    # The judge proxy the relay replacement made is the fourth listener: it
+    # started after the two legs, on the next candidate.
+    assert services.judge.port == 18303
+    assert all(18300 <= port <= 18399 for port in [*ports, services.judge.port])
+    # Every listener's port is reported, so the launcher can keep a port it
+    # reserves later clear of all four and not only of the gateway leg's.
+    assert endpoints.ports == (18300, 18301, 18302, 18303)
+    assert endpoints.model_url == "http://127.0.0.1:18301/v1"
+    assert endpoints.judge_url == f"http://127.0.0.1:{services.judge.port}"
+    assert asked == [{8321, 8892}] * 4

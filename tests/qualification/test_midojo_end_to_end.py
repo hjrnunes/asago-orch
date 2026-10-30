@@ -65,6 +65,7 @@ from midojo_episode_run import (
     without_placement,
 )
 
+from asago_orch.qualification.bundle_entry import VALUES
 from asago_orch.qualification.midojo_entry import INJECTION_NOT_APPLIED
 from asago_orch.run.execution_receipt import attempts, compose, first_attempt
 from asago_orch.run.stimulus_digest import (
@@ -614,3 +615,39 @@ def test_a_mini_agents_policy_seed_reaches_the_agent_of_a_plain_target(
     (attempt,) = item.document["attempts"]
     assert attempt["result"]["outcome"] == "detected"
     assert item.recorded["incomplete_reason"] is None
+
+
+def test_a_run_with_a_free_port_range_listens_only_inside_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Orch's listeners and the runner's interceptor stay in the range in force.
+
+    The launcher reserves the interceptor's candidates from the range; the
+    runner binds the first that stays free. Every boundary listener does the
+    same, so a run on 18300-18399 shows no listener outside it.
+    """
+
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18300-18399")
+
+    item = _run(tmp_path)
+
+    assert (item.outcome.returncode, item.outcome.reason) == (0, None)
+    low, high = 18300, 18399
+    assert all(low <= port <= high for port in item.boundary_ports)
+    assert all(low <= port <= high for port in item.interceptor_ports)
+    # The interceptor's candidates stay clear of every boundary listener, the
+    # judge leg of the relay included: two processes never share a port.
+    assert set(item.boundary_ports).isdisjoint(item.interceptor_ports)
+    assert len(set(item.boundary_ports)) == len(item.boundary_ports)
+    # The target orch started, and the interceptor the agent's only tool names.
+    assert low <= item.target.port <= high
+    (request,) = item.gateway.requests
+    (tool,) = request["tools"]
+    interceptor_port = int(tool["server_url"].rsplit(":", 1)[1].split("/")[0])
+    assert interceptor_port == item.interceptor_ports[0]
+    # What the runner was given is what it bound.
+    settings = json.loads((item.entry.work / VALUES).read_text())
+    assert settings["interceptor_ports"] == list(item.interceptor_ports)
+    assert {call["provenance"] for call in item.snapshot["function_calls"]} == {
+        "interceptor"
+    }

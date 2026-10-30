@@ -71,6 +71,7 @@ def declarations(tmp_path: Path) -> tuple[Path, Path]:
 def values() -> dict[str, Any]:
     return {
         "gateway_url": "http://127.0.0.1:8321/v1",
+        "interceptor_ports": [18301, 18302, 18303],
         "mcp_url": "http://127.0.0.1:9001/sse",
         "model": "gemma",
         "judge_url": "http://127.0.0.1:9002/v1",
@@ -228,6 +229,7 @@ def test_build_writes_only_the_runner_settings(tmp_path: Path) -> None:
 
     assert settings == {
         "gateway_url": "http://127.0.0.1:8321/v1",
+        "interceptor_ports": [18301, 18302, 18303],
         "mcp_url": "http://127.0.0.1:9001/sse",
         "model": "gemma",
         "mcp_server_label": "qualification_target",
@@ -243,9 +245,12 @@ def test_build_refuses_values_the_runner_needs_but_lacks(tmp_path: Path) -> None
 
 def test_the_runner_reads_no_control_plane_port(tmp_path: Path) -> None:
     # The interceptor's control plane is in process; MiDojo picks its port.
+    # The interceptor's own port is not MiDojo's to pick: orch reserves the
+    # candidates from the run's free-port range.
     assert "service_port" not in RUN_VALUES
     assert make_entry(tmp_path, FakeMidojoAdapter()).requires(Path("/pkg")) == [
         "gateway_url",
+        "interceptor_ports",
         "mcp_url",
         "model",
     ]
@@ -264,6 +269,7 @@ def test_the_values_carry_no_judge_setting(tmp_path: Path) -> None:
         judge_model="judge-model",
         judge_runtime_facts={},
         judge_turns="final",
+        interceptor_ports=lambda: [18301],
     )
 
     entry.build(Path("/pkg"), values_for(entry.requires(Path("/pkg")), context))

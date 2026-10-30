@@ -1864,6 +1864,7 @@ def _dispatch(capture: Any, request: GenerationRequest) -> dict[str, Any]:
 # The values a MiDojo item's runner reads, as the launcher supplies them.
 MIDOJO_VALUES = {
     "gateway_url": "http://127.0.0.1:1/v1/",
+    "interceptor_ports": [18301, 18302, 18303],
     "mcp_url": "http://127.0.0.1:2/sse",
     "model": "m",
     "judge_url": "http://127.0.0.1:3/v1",

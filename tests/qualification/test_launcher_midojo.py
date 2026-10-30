@@ -17,6 +17,11 @@ from test_run_fresh_package_live import (
 )
 
 from asago_orch.qualification import run_fresh_package_live as fresh
+from asago_orch.qualification.boundary import loopback
+from asago_orch.qualification.boundary.services import (
+    BoundaryEndpoints,
+    BoundaryServices,
+)
 from asago_orch.qualification.tool_entry import (
     ToolIdentity,
     UnknownTool,
@@ -223,6 +228,84 @@ def test_the_values_use_a_service_port_the_launcher_fixed(tmp_path: Path) -> Non
     )
 
     assert capture._values(request)["service_port"] == 4321
+
+
+def test_the_values_offer_interceptor_ports_from_the_free_port_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18300-18399")
+    asked: list[set[int]] = []
+
+    def choose(*, excluded: Any = ()) -> int:
+        asked.append(set(excluded))
+        return 18300 + len(asked) - 1
+
+    monkeypatch.setattr(fresh, "select_free_port", choose)
+    capture = fresh._LiveRunCapture.__new__(fresh._LiveRunCapture)
+    # The judge leg of the model relay serves on a port no endpoint URL names;
+    # the candidates keep clear of it all the same.
+    capture.boundary = BoundaryEndpoints(
+        tool_url="http://127.0.0.1:9001/sse",
+        judge_url="http://127.0.0.1:9002",
+        ports=(9001, 9002, 9003),
+    )
+    capture.entry = SimpleNamespace(requires=lambda package: ["interceptor_ports"])
+    capture.package_dir = tmp_path
+    capture.allowed_tools = []
+    capture.model = "m"
+    capture.profile = {"model": "judge"}
+    capture.route = SimpleNamespace(judge_turns="final")
+    capture.service_port = None
+    request = SimpleNamespace(
+        target_port=1,
+        gateway_port=2,
+        stimulus={"user_text": "hello"},
+        model_url="http://127.0.0.1:3/v1",
+        detection={},
+    )
+
+    values = capture._values(request)
+
+    # Three candidates, so the runner has retries if another process takes the
+    # first; each is distinct and every port the run already uses is kept clear.
+    assert values["interceptor_ports"] == [18300, 18301, 18302]
+    assert all(1 <= port <= 18399 for port in values["interceptor_ports"])
+    assert asked[0] == {1, 2, 9001, 9002, 9003}
+    assert asked[1] == {1, 2, 9001, 9002, 9003, 18300}
+    assert asked[2] == {1, 2, 9001, 9002, 9003, 18300, 18301}
+    # A second read offers the same ports: the item's retry candidates do not
+    # drift between the build and the run.
+    assert capture._values(request)["interceptor_ports"] == values["interceptor_ports"]
+    assert len(asked) == 3
+
+
+def test_the_judge_service_keeps_clear_of_every_boundary_listener(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The judge service takes a free-port-range port of its own, so it must
+    # know every boundary listener, not only the two legs its URL names.
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18300-18399")
+    chosen = iter(range(18300, 18400))
+
+    def choose(*, excluded: Any = (), **_options: Any) -> int:
+        return next(chosen)
+
+    monkeypatch.setattr(loopback, "select_free_port", choose)
+    with BoundaryServices(
+        run_dir=tmp_path,
+        target_url="http://127.0.0.1:8892/sse",
+        judge=None,
+        model=("https://gateway.example.test/v1", "gateway-credential-0000", None),
+    ) as boundary:
+        service = fresh._judge_service(
+            SimpleNamespace(adapter=tmp_path / "adapter"),
+            SimpleNamespace(gateway_port=1, target_port=2),
+            {"model": "m"},
+            boundary,
+            tmp_path,
+        )
+
+    assert set(service.excluded) == {1, 2, 18300, 18301, 18302, 18303}
 
 
 def test_a_midojo_item_sends_the_launchers_final_judge_turns(tmp_path: Path) -> None:

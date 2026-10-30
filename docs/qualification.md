@@ -34,8 +34,8 @@ Every listener the launcher starts binds `127.0.0.1`:
 | Gateway (`ogx run`) | `server.host: 127.0.0.1` in the rendered `runtime_state/gateway-safe.yaml`; OGX binds every interface when the key is missing | `select_free_port` |
 | Safe MCP target (`python -m mini_agents`) | `--host 127.0.0.1` | `select_free_port` |
 | Twin target | `--host 127.0.0.1` | `select_free_port` |
-| MCP recording proxy, model relay (gateway and judge legs), judge proxy | `127.0.0.1`, bound by the server itself | The OS assigns the port at bind, so no race |
-| MiDojo's host interceptor (the episode runner's) | `127.0.0.1`, MiDojo's default | Unmanaged item: the OS assigns the port at bind, so no race. `openshell` item: `select_free_port` reserves it (the item's `service_port`), because the sandbox policy names it before the run; it is released before MiDojo binds it, so another process can take it in between (see "The openshell runtime") |
+| MCP recording proxy, model relay (gateway and judge legs), judge proxy | `127.0.0.1`, bound by the server itself | `select_free_port`, with a bind retry when another process takes the port first |
+| MiDojo's host interceptor (the episode runner's) | `127.0.0.1`, MiDojo's default | Unmanaged item: `select_free_port` reserves three candidates, and the runner binds the first that stays free, retrying on the next. `openshell` item: `select_free_port` reserves it (the item's `service_port`), because the sandbox policy names it before the run, so the runner cannot move it; it is released before MiDojo binds it, so another process can take it in between (see "The openshell runtime") |
 
 `select_free_port` picks a random port from 20000-32767, below the OS ephemeral
 range (macOS takes outgoing source ports from 49152-65535), and checks each
@@ -46,9 +46,14 @@ service's bind.
 Set `ASAGO_ORCH_FREE_PORT_RANGE` (`"18300-18399"`) or the `free_port_range` key
 (`[18300, 18399]`) of `config/projects.local.yaml` to choose another range. The
 variable wins over the overlay, and every port orch picks comes from the range
-in force: the gateway, the target, the twin, and the service port an openshell
-item reserves. The launcher publishes the range to the services it starts, so
-the judge service and the frozen dispatch pick from it too. A value that is
+in force: the gateway, the target, the twin, the boundary services (the MCP
+recording proxy, both model relay legs and the judge proxy), the unmanaged
+item's interceptor candidates, and the service port an openshell item reserves.
+The launcher publishes the range to the services it starts, so the judge
+service and the frozen dispatch pick from it too. A port the launcher reserves
+after the boundary services started stays clear of every boundary listener, the
+judge leg of the model relay included, so no two processes listen on one port
+even where the platform allows it. A value that is
 not two ports, lies outside 1024-65535, or puts the higher port first stops the
 run with a message naming the setting. `asago-orch doctor` prints the range in
 force as `free ports: <low>-<high>`. The configured `safe_gateway_port` (8321)
@@ -66,8 +71,16 @@ of a service adds `asago-orch: restart <n> of <service> on port <port>` to its
 `service.log`. The receipt keeps its shape and records the ports the services
 ended on in `live_dispatch.target`, `live_dispatch.route` and
 `launcher_controls.ports`. The proxy and the capture follow a moved target port.
-MiDojo's control plane runs inside the episode runner's process and serves no
-port; its host interceptor binds a port the OS assigns.
+
+The boundary services and the unmanaged interceptor retry the bind themselves,
+so they never need a restart. Each boundary listener draws a fresh candidate
+and binds again when the bind raises "address already in use", up to five
+binds in all, and the runner walks its reserved interceptor candidates in
+order; a listener that finds no free port fails the item and names the
+conflict. MiDojo's control plane runs inside
+the episode runner's process and serves no port. The judge service picks its
+port before its child process starts and that child binds it, so a lost race
+there leaves the item incomplete (`judge_service_unavailable`) without a retry.
 
 ## Command templates
 
@@ -722,8 +735,11 @@ values its runner reads (`midojo_entry.RUN_VALUES`). The conformance helper reje
 is not a list of distinct names. The ten base
 values (gateway URL, MCP proxy URL, allowed tools, model, rendered messages,
 `user_turn_<n>`, judge proxy URL and model, runtime facts, `judge_turns`) are
-always written; `service_port` is written only when a tool requires it, and
-the launcher refuses any other name. `tests/qualification/tool_entry_conformance.py`
+always written. Two extras are written only when a tool requires them:
+`service_port`, the port an openshell item reserves for its interceptor, and
+`interceptor_ports`, the free-port-range candidates an unmanaged item's
+interceptor may bind. The launcher refuses any other name.
+`tests/qualification/tool_entry_conformance.py`
 holds the conformance checks that every entry must pass.
 
 The phase runner (`tool_runner.run_tool`) runs every entry's phases, Garak's
@@ -1081,7 +1097,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   bundle (`generation_capture/bundle/episode/`) and writes the runner's
   settings to `values.json`: `gateway_url`, `mcp_url` (the target's MCP
   endpoint as the interceptor's upstream: orch's recording proxy, which
-  forwards to the target), `model`, and the MCP server label: no judge
+  forwards to the target), `model`, `interceptor_ports` (the free-port-range
+  candidates the host interceptor may bind, the first of which it takes), and
+  the MCP server label: no judge
   setting, since a reply's judge is the judge service, whose URL and token
   reach the runner in its environment alone. No message, turn, runtime fact
   or other value reaches the adapter. The one `run` phase is
@@ -1097,7 +1115,8 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `midojo.episode.Episode` from the envelope's `episode` member with MiDojo's
   document reader, and opens it as MiDojo's synchronous handle,
   `midojo.episode_handle.open` (an `UnmanagedRuntime`, an in-process control
-  plane, and MiDojo's `HostInterception` whose upstream is `mcp_url`; a tool
+  plane, and MiDojo's `HostInterception` whose upstream is `mcp_url` and whose
+  port is the first of `interceptor_ports` that stays free; a tool
   whose write disposition is `block` is blocked on the interceptor). It sends
   the episode's turns one at a time as Responses requests of its own, each
   later turn chained by `previous_response_id`, with the handle's MCP tool
@@ -1450,8 +1469,9 @@ settings: the gateway name, the keyword arguments of MiDojo's
 policy with both slots filled with the ports as integers, the agent's
 environment and the agent timeout, no seeded files, and
 `require_policy_allows: true`), the interceptor's
-listener (loopback, on a free port orch reserves (`service_port`),
-advertised as `host.openshell.internal`) and `sandbox_check`, the command
+listener (loopback, on a port orch reserves from the run's free-port range
+(`service_port`), advertised as `host.openshell.internal`) and `sandbox_check`,
+the command
 that checks the sandbox's telemetry (`midojo_openshell.SANDBOX_TELEMETRY_CHECK`:
 orch's interpreter, `-I -m asago_orch.openshell_preflight
 sandbox-telemetry`). The sandbox reaches it, and the

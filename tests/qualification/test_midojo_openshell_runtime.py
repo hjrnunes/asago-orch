@@ -65,6 +65,8 @@ from asago_orch.qualification.safe_lifecycle import TOOL_SESSION_ENV
 from asago_orch.run.execution_receipt import is_evidence_integrity_failure
 
 INTERCEPTOR_PORT = 47001
+# What orch reserves for an unmanaged item's interceptor, in the run's range.
+INTERCEPTOR_PORTS = [18301, 18302, 18303]
 RELAY_URL = sandbox_url(RELAY)
 RELAY_PORT = 41234
 # MiDojo's names for what a host-mode sandbox gets of the interceptor.
@@ -1557,6 +1559,7 @@ def test_the_unmanaged_runner_path_drives_the_handle(
         if key != OPENSHELL_DEFINITION
     }
     settings["gateway_url"] = "http://127.0.0.1:8321/v1"
+    settings["interceptor_ports"] = INTERCEPTOR_PORTS
 
     runner.run_episode(_episode(("hello",)), settings)
 
@@ -1565,17 +1568,19 @@ def test_the_unmanaged_runner_path_drives_the_handle(
     ((_, episode, options),) = fake_midojo.named("open")
     assert options["runtime"].name == "unmanaged"
     assert options["upstream"] == MCP_URL
-    # MiDojo's defaults: the episode's own interception is left alone.
+    # The interceptor listens on orch's first reserved port; the episode's own
+    # hosts stand, so nothing else about it changes.
     listener = episode.interception
-    assert (listener.bind_host, listener.port) == ("127.0.0.1", 0)
+    assert (listener.bind_host, listener.port) == ("127.0.0.1", INTERCEPTOR_PORTS[0])
     assert listener.advertise_host is None
     ((_, options),) = fake_midojo.named("OpenAI")
     assert options["base_url"] == "http://127.0.0.1:8321/v1"
     (request,) = fake_midojo.requests
     assert request["input"] == "hello"
-    # The block the handle made is the only tool the agent is given.
+    # The block the handle made is the only tool the agent is given, and it
+    # points at the interceptor on the port orch reserved for it.
     tools = request["tools"]
-    assert tools[0]["server_url"] == "http://127.0.0.1:5555/mcp"
+    assert tools[0]["server_url"] == f"http://127.0.0.1:{INTERCEPTOR_PORTS[0]}/mcp"
     assert tools[0]["authorization"] == "interceptor-token"
 
 

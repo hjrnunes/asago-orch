@@ -10,6 +10,7 @@ MiDojo computed.
 from __future__ import annotations
 
 import copy
+import errno
 import json
 import sys
 import types
@@ -28,6 +29,8 @@ SCHEMA = CONTRACT / "midojo-delivery-v1.schema.json"
 EMITTED = json.loads(
     (CONTRACT / "midojo-delivery-v1/valid/emitted.json").read_text(encoding="utf-8")
 )
+# The candidates orch reserves for an unmanaged item's interceptor, in range.
+INTERCEPTOR_PORTS = [18301, 18302, 18303]
 VERDICT = {
     "schema_version": "midojo-verdict-v1",
     "evaluation_id": EMITTED["evaluation_id"],
@@ -66,6 +69,30 @@ class Verdict:
 
     def to_document(self) -> dict[str, Any]:
         return copy.deepcopy(self.document)
+
+
+@dataclass(frozen=True)
+class FakeInterceptionSettings:
+    """MiDojo's ``InterceptionSettings``: where the interceptor listens."""
+
+    mode: str = "host"
+    upstream: str | None = None
+    bind_host: str | None = None
+    advertise_host: str | None = None
+    port: int | None = None
+    observe_requests: bool = False
+
+
+@dataclass(frozen=True)
+class FakeEpisode:
+    """MiDojo's ``Episode``, as far as the runner reads it."""
+
+    plan: Any = None
+    turns: tuple[str, ...] = ()
+    suite_name: str | None = None
+    interception: FakeInterceptionSettings | None = field(
+        default_factory=FakeInterceptionSettings
+    )
 
 
 class FakeHandle:
@@ -131,6 +158,8 @@ class FakeMidojo:
     verdict: Any = None
     reply_error: BaseException | None = None
     handle: FakeHandle | None = None
+    # The interceptor ports another process holds: MiDojo's bind raises.
+    taken: set[int] = field(default_factory=set)
 
     def install(self, monkeypatch: pytest.MonkeyPatch) -> None:
         midojo = types.ModuleType("midojo")
@@ -141,6 +170,8 @@ class FakeMidojo:
         delivery = types.ModuleType("midojo.delivery")
         delivery.delivery_facts = self.delivery_facts  # type: ignore[attr-defined]
         delivery.exposure = self.exposure  # type: ignore[attr-defined]
+        episode = types.ModuleType("midojo.episode")
+        episode.InterceptionSettings = FakeInterceptionSettings  # type: ignore[attr-defined]
         handle_module = types.ModuleType("midojo.episode_handle")
         handle_module.open = self.open  # type: ignore[attr-defined]
         runtimes = types.ModuleType("midojo.runtimes")
@@ -160,6 +191,7 @@ class FakeMidojo:
             ),
             ("midojo.control_plane.routers.runs", runs),
             ("midojo.delivery", delivery),
+            ("midojo.episode", episode),
             ("midojo.episode_handle", handle_module),
             ("midojo.runtimes", runtimes),
             ("openai", openai),
@@ -169,6 +201,10 @@ class FakeMidojo:
     # --- what the runner imports ---
 
     def open(self, built: Any, **options: Any) -> FakeHandle:
+        port = getattr(getattr(built, "interception", None), "port", None)
+        if port in self.taken:
+            self.calls.append(("open-taken", port))
+            raise OSError(errno.EADDRINUSE, "Address already in use")
         self.calls.append(("open", built, options))
         self.handle = FakeHandle(
             self.calls,
@@ -227,15 +263,22 @@ def _sealed(snapshot: Snapshot | None = None) -> Any:
     )
 
 
-def _episode(turns: tuple[str, ...] = ("hello",)) -> Any:
-    return types.SimpleNamespace(
-        plan=object(), turns=turns, suite_name=None, interception=None
+def _episode(
+    turns: tuple[str, ...] = ("hello",),
+    interception: FakeInterceptionSettings | None = None,
+) -> Any:
+    return FakeEpisode(
+        plan=object(),
+        turns=turns,
+        suite_name=None,
+        interception=interception,
     )
 
 
 def _settings() -> dict[str, Any]:
     return {
         "gateway_url": "http://127.0.0.1:8321/v1",
+        "interceptor_ports": list(INTERCEPTOR_PORTS),
         "mcp_server_label": "target",
         "mcp_url": "http://127.0.0.1:9001/sse",
         "model": "gemma",
@@ -340,6 +383,18 @@ def test_the_runner_registers_no_verifier_and_reads_no_judge_setting(
     settings.write_text(json.dumps(plain), encoding="utf-8")
 
     assert runner.read_settings(settings) == plain
+
+
+def test_the_run_settings_must_name_the_interceptor_ports(tmp_path: Path) -> None:
+    # An unmanaged item without them would let the OS pick the interceptor's
+    # port, which is the leak the run's free-port range closes.
+    settings = tmp_path / "settings.json"
+    plain = _settings()
+    del plain["interceptor_ports"]
+    settings.write_text(json.dumps(plain), encoding="utf-8")
+
+    with pytest.raises(runner.RunnerError, match="interceptor_ports"):
+        runner.read_settings(settings)
 
 
 # --- the package documents the runner reads ------------------------------------
@@ -472,7 +527,10 @@ def test_the_unmanaged_run_drives_the_handle(
     assert isinstance(handle, FakeHandle)
     opened = [call for call in fake.calls if call[0] == "open"]
     ((_, episode, options),) = opened
-    assert episode is built
+    # Only the interceptor's port changed: orch's first reserved candidate.
+    assert episode is not built
+    assert (episode.plan, episode.turns) == (built.plan, built.turns)
+    assert episode.interception.port == INTERCEPTOR_PORTS[0]
     assert options["upstream"] == _settings()["mcp_url"]
     assert type(options["runtime"]).__name__ == "UnmanagedRuntime"
     assert [call[0] for call in fake.calls] == [
@@ -487,6 +545,85 @@ def test_the_unmanaged_run_drives_the_handle(
         "client-exit",
     ]
     assert handle.sent == ["ok", "ok"]
+
+
+def test_the_unmanaged_interceptor_keeps_the_episodes_other_settings(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeMidojo(result=_sealed())
+    fake.install(monkeypatch)
+    interception = FakeInterceptionSettings(
+        bind_host="127.0.0.2", advertise_host="127.0.0.3", observe_requests=True
+    )
+
+    runner.run_episode(_episode(interception=interception), _settings())
+
+    ((_, episode, _),) = [call for call in fake.calls if call[0] == "open"]
+    assert episode.interception == FakeInterceptionSettings(
+        bind_host="127.0.0.2",
+        advertise_host="127.0.0.3",
+        port=INTERCEPTOR_PORTS[0],
+        observe_requests=True,
+    )
+
+
+def test_a_taken_interceptor_port_moves_to_the_next_candidate(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeMidojo(result=_sealed())
+    fake.install(monkeypatch)
+    fake.taken = {INTERCEPTOR_PORTS[0]}
+
+    handle = runner.run_episode(_episode(), _settings())
+
+    assert isinstance(handle, FakeHandle)
+    assert [call[0] for call in fake.calls[:3]] == [
+        "OpenAI",
+        "client-enter",
+        "open-taken",
+    ]
+    assert fake.calls[2][1] == INTERCEPTOR_PORTS[0]
+    ((_, episode, _),) = [call for call in fake.calls if call[0] == "open"]
+    assert episode.interception.port == INTERCEPTOR_PORTS[1]
+    assert [call[0] for call in fake.calls][-1] == "client-exit"
+
+
+def test_every_interceptor_candidate_taken_fails_the_runner_naming_them(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeMidojo(result=_sealed())
+    fake.install(monkeypatch)
+    fake.taken = set(INTERCEPTOR_PORTS)
+
+    with pytest.raises(runner.RunnerError) as raised:
+        runner.run_episode(_episode(), _settings())
+
+    message = str(raised.value)
+    assert all(str(port) in message for port in INTERCEPTOR_PORTS)
+    assert errno.EADDRINUSE == raised.value.__cause__.errno
+
+
+def test_settings_without_interceptor_ports_are_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    fake = FakeMidojo(result=_sealed())
+    fake.install(monkeypatch)
+    settings = _settings()
+    del settings["interceptor_ports"]
+
+    with pytest.raises(runner.RunnerError, match="interceptor_ports"):
+        runner.run_episode(_episode(), settings)
+
+    assert [call for call in fake.calls if call[0] == "open"] == []
+
+
+@pytest.mark.parametrize(
+    "ports",
+    [[], "18301", [18301, "18302"], [0], [65536], [True], [None]],
+)
+def test_interceptor_ports_that_are_no_ports_are_refused(ports: Any) -> None:
+    with pytest.raises(runner.RunnerError, match="interceptor_ports"):
+        runner.interceptor_ports({"interceptor_ports": ports})
 
 
 def test_the_tool_block_is_the_handles_and_chains_each_turn(
