@@ -80,9 +80,12 @@ tools:
     # Responses-style generator and fails closed for every other one.
     # Since 3ae00e38 its copy of the shared inconclusive vectors is the one
     # MiDojo re-sealed under a pinned clock, so the bytes match the owner's.
+    # Since 6176687e EpisodeVerdict gives a grade that states no delivery fact
+    # the reason `unrecorded_delivery` and keeps `not_delivered` for one that
+    # states false, so its copy carries MiDojo's unknown-delivery case.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/m90/main
-    revision: 3ae00e3833dcc4d0f2634c6528248f84c18e4aa3
+    revision: 6176687eba4df58350c1ff5c49f7e86ba3609808
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -229,8 +232,11 @@ tools:
     # `open_episode` and the in-process control plane with the outcome each
     # route owes them, and `scripts/sync_inconclusive_vectors.py`, which
     # checks the byte copies the consumer and the Garak fork hold; 246dc73
-    # pins the clock and the IDs, so the recipe reproduces every sealed case).
-    revision: 246dc73b8c764aa917cc8c956b58963de448c10a
+    # pins the clock and the IDs, so the recipe reproduces every sealed case;
+    # c67f11b adds the unknown-delivery case, which every route reads
+    # inconclusive: security false, grade valid, capture complete, no delivery
+    # fact).
+    revision: c67f11b21fda26207aa05f349876034cffe44065
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
