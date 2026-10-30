@@ -75,9 +75,12 @@ tools:
     # from tools.midojo.checkout. Since aadcf6c1 the fork's suite also grades
     # the shared inconclusive vectors in
     # tests/_assets/detectors/inconclusive_vectors (a byte copy of MiDojo's).
+    # Since 660a150b a turn with no generator output ends its chain as
+    # errored, so both detectors score it None; the probe needs a
+    # Responses-style generator and fails closed for every other one.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/m90/main
-    revision: aadcf6c1ffe7ef34c07417a845dea5da60d69782
+    revision: 660a150bd19c17068ce7b03470fafac4f125cd5d
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
