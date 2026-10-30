@@ -102,10 +102,10 @@ tools:
       downgrades the producer's openai 3.x.
   midojo:
     repository: https://github.com/hjrnunes/midojo.git
-    ref: refs/heads/asago/main
+    ref: refs/heads/m90/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 89b25df, the head of the library epic. Over
+    # the fork's m90/main at 89b25df, the head of the library epic. Over
     # 6f614bc it makes MiDojo a library: the closed v1 episode document
     # (8e8208f), which a consumer's package envelope holds as its `episode`,
     # beside the v0 reader it keeps; the snapshot digest in
