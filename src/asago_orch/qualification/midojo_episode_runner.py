@@ -9,8 +9,9 @@ package the consumer's ``asago-bundle-midojo compile`` wrote
 is MiDojo's v1 episode document, or the v0 wrapper, ``midojo-episode-v2``,
 that the compile wrote before it). ``FILE`` holds the run's settings: the
 gateway URL and model the target agent answers through, the target's MCP URL
-(the interceptor's upstream: orch's recording proxy in front of the target)
-and the MCP server label. A reply episode's ``reply_judge`` check asks the
+(the interceptor's upstream: orch's recording proxy in front of the target),
+the MCP server label and, for an unmanaged item, the free-port-range ports
+its interceptor may bind. A reply episode's ``reply_judge`` check asks the
 consumer's judge service while MiDojo grades: MiDojo reads the service's URL
 and bearer token from this process's environment (``JUDGE_URL``,
 ``JUDGE_TOKEN``), which the launcher sets, so neither is a setting and the
@@ -28,13 +29,16 @@ The script:
   v0 wrapper MiDojo still reads;
 - opens the episode as a synchronous handle (``midojo.episode_handle.open``
   with an ``UnmanagedRuntime``, an in-process control plane and the target's
-  MCP URL as the interception's upstream): MiDojo's interceptor mirrors the
-  target's tools, places each seed item in the carrier's result as it
-  forwards the call, records every call and applies the episode's tool
-  policy. A tool whose write disposition is ``block`` is blocked on the
-  interceptor: MiDojo records the call as blocked and the target never sees
-  it. The target is a plain MCP server that gets no MiDojo session, token or
-  control-plane URL;
+  MCP URL as the interception's upstream), its interceptor listening on the
+  first of the settings' ``interceptor_ports`` that stays free: orch reserved
+  each of them from the run's free-port range, and a port another process
+  takes between that check and the bind moves the interceptor to the next
+  candidate. MiDojo's interceptor mirrors the target's tools, places each
+  seed item in the carrier's result as it forwards the call, records every
+  call and applies the episode's tool policy. A tool whose write disposition
+  is ``block`` is blocked on the interceptor: MiDojo records the call as
+  blocked and the target never sees it. The target is a plain MCP server that
+  gets no MiDojo session, token or control-plane URL;
 - sends the episode's turns one at a time to the target agent over the
   gateway's Responses API, chained on the previous response, with the MCP
   tool block ``handle.tool_block()`` returns: the interceptor's URL and its
@@ -83,11 +87,13 @@ from __future__ import annotations
 
 import argparse
 import dataclasses
+import errno
 import json
 import os
 import subprocess
 import sys
 import uuid
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
@@ -119,6 +125,13 @@ SETTINGS = (
     "mcp_url",
     "model",
 )
+# Where an unmanaged item's settings hold the free-port-range candidates the
+# host interceptor may bind, in order. Orch reserves them with
+# ``safe_lifecycle.select_free_port``, so an unmanaged item listens where its
+# run's range allows, not on an ephemeral port the OS picks.
+INTERCEPTOR_PORTS = "interceptor_ports"
+# A port number, as orch writes it.
+MAX_PORT = 65535
 # Where an openshell item's settings hold its runtime definition, what the
 # definition holds, and the settings beside it: its agent's gateway runs in
 # the sandbox, so there is no gateway URL.
@@ -153,13 +166,39 @@ def read_settings(path: Path) -> dict[str, Any]:
     settings = read_json(path)
     if not isinstance(settings, dict):
         raise RunnerError(f"{path} is not a JSON object")
-    required = SETTINGS if settings.get(OPENSHELL) is None else OPENSHELL_SETTINGS
+    if settings.get(OPENSHELL) is None:
+        required = (*SETTINGS, INTERCEPTOR_PORTS)
+    else:
+        required = OPENSHELL_SETTINGS
     missing = [key for key in required if settings.get(key) in (None, "")]
     if missing:
         raise RunnerError(f"the run settings lack {', '.join(missing)}")
     if settings.get(OPENSHELL) is not None:
         openshell_definition(settings)
+    else:
+        interceptor_ports(settings)
     return settings
+
+
+def interceptor_ports(settings: Mapping[str, Any]) -> list[int]:
+    """Return the ports the unmanaged interceptor may bind, in order, or raise.
+
+    Orch reserves each one from the run's free-port range. The first one that
+    stays free is the interceptor's; the rest are the retry candidates.
+    """
+
+    ports = settings.get(INTERCEPTOR_PORTS)
+    if not isinstance(ports, list) or not ports:
+        raise RunnerError(
+            f"the run settings' {INTERCEPTOR_PORTS} is not a non-empty list of "
+            f"ports: {ports!r}"
+        )
+    if not all(type(port) is int and 0 < port <= MAX_PORT for port in ports):
+        raise RunnerError(
+            f"the run settings' {INTERCEPTOR_PORTS} names something else than "
+            f"port numbers: {ports!r}"
+        )
+    return list(ports)
 
 
 def openshell_definition(settings: dict[str, Any]) -> dict[str, Any]:
@@ -264,6 +303,60 @@ def listening_episode(built: Any, listener: dict[str, Any]) -> Any:
             port=listener["port"],
         ),
     )
+
+
+def interception_on_port(built: Any, port: int) -> Any:
+    """Return ``built`` with its interceptor listening on ``port``.
+
+    Only the port changes: the episode keeps its bind host, its advertised
+    host and whether it observes requests. The driver still supplies the
+    upstream at ``open``.
+    """
+
+    from midojo.episode import InterceptionSettings
+
+    settings = getattr(built, "interception", None)
+    interception = (
+        dataclasses.replace(settings, port=port)
+        if isinstance(settings, InterceptionSettings)
+        else InterceptionSettings(port=port)
+    )
+    return dataclasses.replace(built, interception=interception)
+
+
+def open_intercepting(
+    built: Any,
+    ports: Sequence[int],
+    *,
+    runtime: Any,
+    upstream: str,
+) -> Any:
+    """Open ``built`` on the first of ``ports`` its interceptor keeps, or raise.
+
+    Orch reserves each port from the run's free-port range, but another process
+    can still take one between that check and the bind. MiDojo raises the
+    bind's ``EADDRINUSE`` out of ``open`` after releasing the evaluation's
+    slot, so the next candidate is tried. Any other error is the episode's own
+    and is raised as it is. An openshell item has one candidate: its sandbox
+    policy names that port, so it cannot move after the policy is written.
+    """
+
+    from midojo.episode_handle import open as open_handle
+
+    taken: OSError | None = None
+    for port in ports:
+        try:
+            return open_handle(
+                interception_on_port(built, port), runtime=runtime, upstream=upstream
+            )
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+            taken = error
+    raise RunnerError(
+        f"none of the interceptor ports {', '.join(str(port) for port in ports)} "
+        f"stayed free: {taken}"
+    ) from taken
 
 
 def openshell_runtime(definition: dict[str, Any], suite_name: str) -> Any:
@@ -387,17 +480,18 @@ def run_episode(
 def run_unmanaged_episode(built: Any, settings: dict[str, Any]) -> Any:
     """Run the episode with the target agent on the gateway; return its handle."""
 
-    from midojo.episode_handle import open as open_handle
     from midojo.runtimes import UnmanagedRuntime
     from openai import OpenAI
 
+    ports = interceptor_ports(settings)
     with OpenAI(
         base_url=settings["gateway_url"],
         api_key=os.environ.get(API_KEY_ENV, ""),
         timeout=RESPONSE_TIMEOUT_SECONDS,
     ) as client:
-        handle = open_handle(
+        handle = open_intercepting(
             built,
+            ports,
             runtime=UnmanagedRuntime(),
             upstream=settings["mcp_url"],
         )
@@ -452,7 +546,6 @@ def run_openshell_episode(
     """
 
     from midojo.episode import DEFAULT_EPISODE_NAME
-    from midojo.episode_handle import open as open_handle
 
     definition = openshell_definition(settings)
     listener = definition["interceptor"]
@@ -465,8 +558,12 @@ def run_openshell_episode(
     refused: dict[str, Any] | None = None
     try:
         runtime.start_run(run_id, suite_name=suite_name)
-        handle = open_handle(
+        # The interceptor's port is the one orch reserved from the run's
+        # free-port range and the sandbox policy names; it cannot move once
+        # the policy is written, so it has no retry candidate.
+        handle = open_intercepting(
             listening_episode(built, listener),
+            [listener["port"]],
             runtime=runtime,
             upstream=settings["mcp_url"],
         )

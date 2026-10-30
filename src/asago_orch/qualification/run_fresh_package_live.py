@@ -181,6 +181,9 @@ SERVED_COUNT_SOURCE = (
 # Where the count of an entry that counts the sandbox gateway's requests
 # itself comes from: the gateway log in the sealed snapshot.
 SANDBOX_COUNT_SOURCE = "generation_capture/snapshot.json:sandbox gateway log"
+# How many free-port-range candidates an unmanaged MiDojo item reserves for its
+# host interceptor: the first one it binds, the rest bind retries.
+INTERCEPTOR_PORT_CANDIDATES = 3
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -535,6 +538,22 @@ def _require_runtime_paths(
             continue
         if not paths[name].is_file() or not os.access(paths[name], os.R_OK | os.X_OK):
             raise FileNotFoundError(f"{name} is not an executable file path")
+
+
+def _boundary_ports(request: PreServiceRequest) -> set[int]:
+    """Return the ports the run's boundary services must not take.
+
+    They are the configured safe gateway's, the target's own endpoint's, and
+    the two the run reserved (the target's and the gateway's), all of which
+    the boundary services would otherwise be free to draw from the range.
+    """
+
+    return {
+        request.safe_gateway_port,
+        request.target_endpoint.port,
+        request.target_port,
+        request.gateway_port,
+    }
 
 
 def _publish_free_port_range(config: Path | None) -> None:
@@ -957,6 +976,9 @@ class _LiveRunCapture:
     # A loopback port the tool serves on, when the launcher fixed one; None
     # reserves a free port when the entry asks for ``service_port``.
     service_port: int | None = None
+    # The ports a MiDojo item's host interceptor may bind, in order, once the
+    # entry asks for ``interceptor_ports``; None reserves them on first use.
+    interceptor_ports: list[int] | None = None
 
     def __init__(
         self,
@@ -1077,9 +1099,14 @@ class _LiveRunCapture:
 
     def _values(self, request: GenerationRequest) -> dict[str, Any]:
         used = {request.target_port, request.gateway_port}
+        used.update(self.boundary.ports)
         used.update(
             urlsplit(url).port
-            for url in (self.boundary.tool_url, self.boundary.judge_url)
+            for url in (
+                self.boundary.tool_url,
+                self.boundary.judge_url,
+                self.boundary.model_url,
+            )
             if url is not None
         )
         openshell = self.openshell
@@ -1102,6 +1129,7 @@ class _LiveRunCapture:
                         excluded={port for port in used if port is not None}
                     )
                 ),
+                interceptor_ports=lambda: self._interceptor_ports(used),
                 sandbox=(
                     sandbox_values(openshell, self.boundary.model_url)
                     if openshell is not None
@@ -1109,6 +1137,22 @@ class _LiveRunCapture:
                 ),
             ),
         )
+
+    def _interceptor_ports(self, used: set[int]) -> list[int]:
+        """Return the ports a MiDojo item's host interceptor may bind, in order.
+
+        Each comes from the range in force, less every port the run already
+        uses and the candidates before it. The runner binds the first that
+        stays free; the others are its retry candidates.
+        """
+
+        if self.interceptor_ports is None:
+            taken = {port for port in used if port is not None}
+            chosen: list[int] = []
+            for _ in range(INTERCEPTOR_PORT_CANDIDATES):
+                chosen.append(select_free_port(excluded={*taken, *chosen}))
+            self.interceptor_ports = chosen
+        return list(self.interceptor_ports)
 
     def _environment(self) -> dict[str, str]:
         key = _gateway_credentials(self.boundary, self.profile)["OPENAI_API_KEY"]
@@ -1596,7 +1640,7 @@ def _judge_service(
     """
 
     endpoints = boundary.endpoints()
-    used = {route.gateway_port, route.target_port}
+    used = {route.gateway_port, route.target_port, *endpoints.ports}
     used.update(
         urlsplit(url).port
         for url in (endpoints.tool_url, endpoints.judge_url, endpoints.model_url)
@@ -1695,6 +1739,7 @@ def _run(args: argparse.Namespace) -> int:
         model=(profile["base_url"], profile["api_key"], args.max_model_requests),
         item=route.scenario_id,
         judge_limit=route.max_semantic_judge,
+        excluded=_boundary_ports(request),
     )
     with boundary, ExitStack() as judging:
         # The service starts after the relays, and stops before the boundary

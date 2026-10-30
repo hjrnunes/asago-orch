@@ -69,7 +69,10 @@ from asago_orch.qualification.judge_service import (
     judge_request_bound,
 )
 from asago_orch.qualification.midojo_entry import MidojoEntry
-from asago_orch.qualification.run_fresh_package_live import configured_adapter
+from asago_orch.qualification.run_fresh_package_live import (
+    INTERCEPTOR_PORT_CANDIDATES,
+    configured_adapter,
+)
 from asago_orch.qualification.safe_lifecycle import (
     SafeService,
     select_free_port,
@@ -977,6 +980,9 @@ class Item:
     """What one item left: both receipts, the item's records and MiDojo's files.
 
     ``service`` is the judge service a reply item's grading asked.
+    ``boundary_ports`` are the loopback ports orch's boundary services bound,
+    and ``interceptor_ports`` the candidates orch reserved for the runner's
+    host interceptor, the first of which it binds.
     """
 
     document: dict[str, Any]
@@ -989,6 +995,8 @@ class Item:
     planned: int
     target: SafeService
     service: JudgeService | None = None
+    boundary_ports: tuple[int, ...] = ()
+    interceptor_ports: tuple[int, ...] = ()
 
     @property
     def bundle(self) -> Path:
@@ -1088,6 +1096,7 @@ def run_item(
                 if reply
                 else 0
             ),
+            excluded=(target_port,),
         )
         with boundary, ExitStack() as judging:
             endpoints = boundary.endpoints()
@@ -1110,6 +1119,12 @@ def run_item(
                 )
                 entry = dataclasses.replace(entry, judge_service=given)
             exempted = _localhost if unreachable_proxy else (lambda url: url)
+            # The interceptor's candidates come from the range, as the
+            # launcher reserves them: the first stays free, the rest retry.
+            used = {target_port, *endpoints.ports}
+            candidates: list[int] = []
+            while len(candidates) < INTERCEPTOR_PORT_CANDIDATES:
+                candidates.append(select_free_port(excluded={*used, *candidates}))
             entry.build(
                 package_dir,
                 values_for(
@@ -1124,12 +1139,14 @@ def run_item(
                         judge_model="fixed-judge",
                         judge_runtime_facts={},
                         judge_turns=judge_turns,
+                        interceptor_ports=lambda: list(candidates),
                     ),
                 ),
             )
             planned = entry.transport()["gateway_responses_request_count"]
             # The launcher enforces the planned count, as for a completed run.
             boundary.expected_request_count = lambda: planned
+            boundary_ports = endpoints.ports
             base = {"PATH": os.environ["PATH"]}
             if unreachable_proxy:
                 base.update(proxies, **exempt)
@@ -1148,6 +1165,8 @@ def run_item(
         planned,
         target,
         service,
+        boundary_ports,
+        tuple(candidates),
     )
 
 
