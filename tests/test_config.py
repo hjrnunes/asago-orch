@@ -1176,7 +1176,7 @@ def test_missing_repository_reports_the_missing_interpreter(
 
 def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
     garak = config.tools["garak"]
-    assert garak.revision == "057207f8176bad002e46d6f8fa69271680115dd1"
+    assert garak.revision == "aadcf6c1ffe7ef34c07417a845dea5da60d69782"
     assert "hjrnunes/garak" in garak.repository
     assert garak.ref == "refs/heads/m90/main"
 
@@ -1184,7 +1184,7 @@ def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
 def test_the_midojo_tool_pins_the_epic_branch_head(config: ProjectsConfig) -> None:
     midojo = config.tools["midojo"]
     assert midojo.ref == "refs/heads/m90/main"
-    assert midojo.revision == "89b25df993f2b56c22ffb7058da2bca15d4bb09f"
+    assert midojo.revision == "9c6eef41960bbe32a4c1170b35b9e0441f79a80a"
 
 
 def test_no_stage_has_a_garak_specific_tool_accessor() -> None:

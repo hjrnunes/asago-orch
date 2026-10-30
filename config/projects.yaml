@@ -72,10 +72,12 @@ tools:
     # `detectors.ipiepisode.EpisodeVerdict` grades from the sealed trace
     # beside `toolcall.ToolCallCondition`. The probe imports MiDojo through
     # the optional `midojo` extra; scripts/setup-garak.sh installs MiDojo
-    # from tools.midojo.checkout. Push the branch to the fork before pushing
-    # orch.
+    # from tools.midojo.checkout. Since aadcf6c1 the fork's suite also grades
+    # the shared inconclusive vectors in
+    # tests/_assets/detectors/inconclusive_vectors (a byte copy of MiDojo's).
+    # Push the branch to the fork before pushing orch.
     ref: refs/heads/m90/main
-    revision: 057207f8176bad002e46d6f8fa69271680115dd1
+    revision: aadcf6c1ffe7ef34c07417a845dea5da60d69782
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -216,8 +218,13 @@ tools:
     # `midojo.episode.Episode`, its frozen injection plan, `midojo.open_episode`
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
-    # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: 89b25df993f2b56c22ffb7058da2bca15d4bb09f
+    # call's `turn`, unfinished calls and the three-valued tool_call_condition,
+    # and the shared inconclusive vectors (9c6eef4:
+    # `tests/fixtures/inconclusive_vectors/`, five runs re-sealed through
+    # `open_episode` and the in-process control plane with the outcome each
+    # route owes them, and `scripts/sync_inconclusive_vectors.py`, which
+    # checks the byte copies the consumer and the Garak fork hold).
+    revision: 9c6eef41960bbe32a4c1170b35b9e0441f79a80a
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
