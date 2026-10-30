@@ -128,8 +128,9 @@ is an item failure that records the preflight rejection reason when
 (`asago-orch-execute-summary-v2`) with the per-item records, `counts`
 (`packages`, then `items` and the other counts of items) and `counts_by_tool`,
 then `comparison.json`, which compares the tools' verdicts per scenario. If
-any item failed, it records `failure.kind=item_failures`; the stage is
-`partial` when at least one item executed and `failed` when none did. Zero
+any item's run did not complete, it records `failure.kind=item_run_failed` and
+the stage is `failed`, because a run is only usable when every item completed;
+an item that completed with an inconclusive grade is not a failure. Zero
 packages is a success with an empty summary. An execute output without
 `manifest.json` is the old layout, one tool per run and one directory per
 scenario (`stages/execute/output/<SCN-ID>/`), and still reads; `docs/qualification.md`,
@@ -575,14 +576,18 @@ for `execute` when its target is declared (`declared_target`), and for `score`
 when the target is declared and a gold set exists (`declared_target`;
 `no_gold_set` takes precedence). Such a stage has no `stage.json`. An
 item-based stage (a foreach
-stage or `execute`) is `succeeded` when every item succeeds, `partial` when at
-least one item succeeds and at least one fails, and `failed` when every item
-fails; capability-gap items count toward neither side, so a stage of gaps
+stage or `execute`) is `succeeded` when every item succeeds. A foreach stage is
+`partial` when at least one item succeeds and at least one fails, and `failed`
+when every item fails; `execute` is `failed` as soon as one item's run did not
+complete, and an item that completed with an inconclusive grade still
+succeeds. Capability-gap items count toward neither side, so a stage of gaps
 alone is `succeeded`. A foreach item succeeds with exit code 0; an `execute` item succeeds
-when it produced a readable receipt. Zero items keeps the earlier behavior:
+when it produced a readable receipt and its execution status is `completed`.
+Zero items keeps the earlier behavior:
 foreach fails with `no_items`, and `execute` succeeds. A `partial` record
 carries the same `failure` (`kind=item_failures`, `failed_ids`,
-`failed_items`) and `failure_signature` as a failed one. The runner continues
+`failed_items`) and `failure_signature` as a failed one; an `execute` failure
+has the same fields with `kind=item_run_failed`. The runner continues
 after `partial`, so downstream stages read only the outputs that exist, and it
 stops after `failed` or `blocked` unless `--keep-going` is set.
 

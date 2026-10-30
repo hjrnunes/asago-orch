@@ -43,6 +43,17 @@ candidate with `port_is_available` against the ports the run already uses. A
 busy client on the machine cannot then hold the port between the check and the
 service's bind.
 
+Set `ASAGO_ORCH_FREE_PORT_RANGE` (`"18300-18399"`) or the `free_port_range` key
+(`[18300, 18399]`) of `config/projects.local.yaml` to choose another range. The
+variable wins over the overlay, and every port orch picks comes from the range
+in force: the gateway, the target, the twin, and the service port an openshell
+item reserves. The launcher publishes the range to the services it starts, so
+the judge service and the frozen dispatch pick from it too. A value that is
+not two ports, lies outside 1024-65535, or puts the higher port first stops the
+run with a message naming the setting. `asago-orch doctor` prints the range in
+force as `free ports: <low>-<high>`. The configured `safe_gateway_port` (8321)
+and the target's own port stay excluded from every choice.
+
 Another process can still take a chosen port before the service binds. When the
 gateway or the target exits because of that, the launcher starts it again on a
 fresh port. It detects the conflict from the service's own exit and its
@@ -242,9 +253,10 @@ any), and the
 `failed` counts every item whose run did not complete, as the comparison
 reads it: an item that left no readable receipt, and an executed item whose
 execution status is anything but `completed`; `failed_ids` names those items.
-So an executed item may be counted failed too, while the stage's own item
-failures (`stage.json`) stay the items without a receipt. A
-capability gap is neither executed nor failed. `counts_by_tool` has one entry
+The stage fails with the same ids (`stage.json` `failure.kind=item_run_failed`,
+`failed_ids`, `failed_items`), so the run stops before `evaluate`; an item that
+completed with an inconclusive grade is not a failure.
+A capability gap is neither executed nor failed. `counts_by_tool` has one entry
 for each tool in `tools`, with the same keys except `packages`, and each item
 count in `counts` is the sum of the tools' own. The v1 summary (one tool, no
 `tools` or `counts_by_tool`, `counts.packages` counting items) still reads.
@@ -1823,7 +1835,7 @@ A capability gap has two sources, and they differ in outcome:
 | Source | When | Result |
 | --- | --- | --- |
 | The adapter (`adapt`) | `compile` exits 3: the tool cannot express the package. | A `capability_gap` item in `adapt` and `execute`. No stage fails; `execute` runs nothing for the package. |
-| The launcher preflight | The package is refused before services start. | An `execute` item failure with the rejection reason from `preflight.json`. |
+| The launcher preflight | The package is refused before services start. | An `execute` item failure with the rejection reason from `preflight.json`; the `execute` stage then fails and the run stops. |
 
 The launcher keeps its own refusals (for example `forged_transcript_unsupported`
 and `turn_count_unsupported`) because they depend on the target runtime, which
