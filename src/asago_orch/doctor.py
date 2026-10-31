@@ -243,21 +243,12 @@ def _vector_problems(
     if not recorded:
         return [f"{prefix}: the producer lock lists no vector file for its version"]
     checks = (
-        _vector_copy_problem(prefix, _vector_candidates(copy, locked), digest)
+        _vector_copy_problem(
+            prefix, copy.joinpath(*PurePosixPath(locked).parts), digest
+        )
         for locked, digest in sorted(recorded.items())
     )
     return [problem for problem in checks if problem is not None]
-
-
-def _vector_candidates(copy: Path, locked: str) -> tuple[Path, ...]:
-    """Where a tool may keep one locked vector file, the contract's layout first.
-
-    The contract layout is ``<copy>/<version>/vectors/<file>``. A tool revision
-    that predates it keeps the two vector files flat in ``<copy>``.
-    """
-
-    parts = PurePosixPath(locked)
-    return (copy.joinpath(*parts.parts), copy / parts.name)
 
 
 def _locked_vectors(contract: SharedContract) -> tuple[str, dict[str, str]] | None:
@@ -286,10 +277,7 @@ def _locked_vectors(contract: SharedContract) -> tuple[str, dict[str, str]] | No
     return version, vectors
 
 
-def _vector_copy_problem(
-    prefix: str, candidates: tuple[Path, ...], recorded: str
-) -> str | None:
-    copy = next((path for path in candidates if path.is_file()), candidates[0])
+def _vector_copy_problem(prefix: str, copy: Path, recorded: str) -> str | None:
     if not copy.is_file():
         return f"{prefix}: {copy.name} is missing from the checkout: {copy}"
     live = sha256_file(copy)

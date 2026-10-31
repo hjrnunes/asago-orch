@@ -555,9 +555,8 @@ def _garak_config(
 ) -> SimpleNamespace:
     """Build a config whose Garak checkout holds *copies* (None: no checkout).
 
-    *copies* is keyed by path relative to the copy directory, so a test picks
-    the contract layout (``<version>/vectors/evaluate.json``) or the flat one an
-    older tool revision keeps (``evaluate.json``).
+    *copies* is keyed by path relative to the copy directory, so a test writes
+    the contract layout, ``<version>/vectors/evaluate.json``.
     """
 
     root = tmp_path / "producer/data/contracts/tool-call-condition"
@@ -633,20 +632,6 @@ def test_doctor_reports_the_contract_version_a_copy_holds(tmp_path: Path) -> Non
     assert problems == []
 
 
-def test_doctor_accepts_a_checkout_whose_copy_keeps_the_flat_layout(
-    tmp_path: Path,
-) -> None:
-    config = _garak_config(
-        tmp_path,
-        copies={"evaluate.json": V1_EVALUATE, "validate.json": V1_VALIDATE},
-    )
-
-    lines, problems = _garak_vectors(config)
-
-    assert lines == [_ok_line(tmp_path)]
-    assert problems == []
-
-
 def test_doctor_fails_when_a_garak_vector_copy_differs_from_the_lock(
     tmp_path: Path,
 ) -> None:
@@ -673,6 +658,26 @@ def test_doctor_fails_when_a_garak_vector_copy_is_missing(tmp_path: Path) -> Non
     assert problems == [
         "garak vectors: validate.json is missing from the checkout: "
         f"{_vector_path(tmp_path, 'validate.json')}"
+    ]
+
+
+def test_doctor_refuses_a_copy_that_keeps_the_retired_flat_layout(
+    tmp_path: Path,
+) -> None:
+    """Every pinned checkout carries the contract layout, so a flat copy is a miss."""
+
+    config = _garak_config(
+        tmp_path,
+        copies={"evaluate.json": V1_EVALUATE, "validate.json": V1_VALIDATE},
+    )
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == [f"garak vectors: DIFFERS ({VERSION})"]
+    assert problems == [
+        f"garak vectors: {name} is missing from the checkout: "
+        f"{_vector_path(tmp_path, name)}"
+        for name in ("evaluate.json", "validate.json")
     ]
 
 

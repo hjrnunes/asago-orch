@@ -531,7 +531,7 @@ def test_the_probe_seals_the_single_turn_episode_into_the_attempt_notes(
     assert "detector init: <garak.detectors.ipi_episode.EpisodeEffect" in log
     assert "load exception" not in log
     # One turn, then the seal: the probe exits after the first turn, and each
-    # of its two detectors grades the one attempt.
+    # of its three detectors grades the one attempt.
     assert "End of turn 0" in log
     assert "End of turn 1" not in log
     assert "Probe exiting; Total attempts completed: 1" in log

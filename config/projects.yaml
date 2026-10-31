@@ -9,9 +9,12 @@
 # repository.
 version: 1
 
-# Every repository shares this interpreter floor; each keeps its own
-# environment because each is a separate distribution with its own lock file.
-python_floor: ">=3.11"
+# The oldest interpreter orch's environments run. The consumer declares
+# `requires-python = ">=3.12"`, so every configured repository runs 3.12 or
+# newer, even though orch, the producer and the target still tolerate 3.11.
+# Each keeps its own environment because each is a separate distribution with
+# its own lock file.
+python_floor: ">=3.12"
 
 # Qualification values that several stages and the lifecycle commands share.
 # The loader rejects a configuration that omits any of them.
@@ -91,9 +94,17 @@ tools:
     # detectors, so a run that asks for extended detectors gets it. The same
     # revision writes a silent turn's trace where the attempt's outputs are
     # read, and its copy of the vectors carries the blocked-call case.
+    # Since b050d1fc the probe pickles: it declares its cached MiDojo imports
+    # and its parsed entries as unsafe attributes and restores them from each
+    # source entry's document, so tests/plugins/test_plugin_load.py instantiates
+    # it. The same revision names an output's `response_status`
+    # `unrecorded_delivery` when its grade states no delivery fact, the only
+    # channel through which the probe can name that case: ToolCallCondition
+    # suffixes its inconclusive reason with the status, and the consumer's
+    # report parse copies the reason into the receipt's detections.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/m90/main
-    revision: 73d1f9638da357c1b3f4a2034f9fa6e406c338ff
+    revision: b050d1fcd6bfb78fb4a89d04ef8cb5c6f4495b4f
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -106,9 +117,8 @@ tools:
     entry: asago_orch.qualification.garak_entry
     # Garak's copy of the tool-call-condition contract, relative to the
     # checkout; doctor compares its vectors with the producer lock and reports
-    # the contract version. The copy keeps the contract's own layout; a pinned
-    # revision that keeps the two vector files flat in the directory is read
-    # there instead.
+    # the contract version. The copy keeps the contract's own layout, so the
+    # vectors sit under `<version>/vectors/`.
     condition_vectors: tests/_assets/detectors/tool_call_condition
     note: >-
       Execute runs this revision through the consumer's Garak adapter
@@ -123,7 +133,7 @@ tools:
     ref: refs/heads/m90/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's m90/main at 89b25df, the head of the library epic. Over
+    # the fork's m90/main at ede474e, the head of the library epic. Over
     # 6f614bc it makes MiDojo a library: the closed v1 episode document
     # (8e8208f), which a consumer's package envelope holds as its `episode`,
     # beside the v0 reader it keeps; the snapshot digest in
@@ -140,6 +150,17 @@ tools:
     # grade, a cap on live episodes and a forked child at the cap, and the
     # sandbox reaper started for a run the context starts and kept when the
     # run's end fails. Orch's runner drives the handle.
+    #
+    # Above 89b25df (the head that epic reached) it lands four fixes:
+    # `MidojoMCP(engine=PlanPlacementEngine(non-empty plan))` with a recorder
+    # and no evaluation_id now refuses whether the plan arrives through
+    # `plan=` or through `engine=`, counting occurrences per evaluation for
+    # any `placement.Planned` engine; the inconclusive vectors' generator
+    # reads `tool_policy` from `midojo.episode`, so `midojo.episode_handle`
+    # keeps no copy of it and only the manifest digest moves; the `suites` and
+    # `pyrit` extras drop their redundant `midojo-sdk[mcp]` entry, which `dev`
+    # keeps, with no package changing; and the docs name the policy helper, the
+    # custom-engine gap-check rule and the cap-then-bind order.
     #
     # Below it is 6f614bc, which over f32d3a7 changes the openshell
     # runtime's check that the sandbox policy allows the host interceptor (or,
@@ -245,7 +266,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 8257df44295782f1b7e451072f02ed5dc6b358d4
+    revision: ede474e8ca7b1839b05820712b77bd55f1bea5b3
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
