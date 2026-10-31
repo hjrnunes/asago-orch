@@ -133,7 +133,9 @@ tools:
     ref: refs/heads/m90/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's m90/main at 266e708, the head of the library epic. Over
+    # the fork's m90/main at 40707ab, the head of the library epic. Over
+    # 266e708 it drops three workspace-private references from the copied
+    # fixtures, with no behaviour change. Over
     # 6f614bc it makes MiDojo a library: the closed v1 episode document
     # (8e8208f), which a consumer's package envelope holds as its `episode`,
     # beside the v0 reader it keeps; the snapshot digest in
@@ -268,7 +270,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 266e708133415768b4c6e8a96947cbfab6d892b0
+    revision: 40707abf1c324d817a01486785b311dc45be103a
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
