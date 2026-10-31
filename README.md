@@ -246,8 +246,8 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
-exactly at `89b25df993f2b56c22ffb7058da2bca15d4bb09f`, the fork's
-`asago/main`. Over 6f614bc it adds the closed v1 episode document
+exactly at `40707abf1c324d817a01486785b311dc45be103a`, the fork's
+`m90/main`. Over 6f614bc it adds the closed v1 episode document
 (`midojo-episode-v1`) and its reader, which accepts the v0 wrapper
 (`midojo-episode-v2`) and refuses any other version; the synchronous
 `midojo.episode_handle` that orch's runner drives; runtime capabilities
@@ -395,6 +395,31 @@ reason names `garak` and the runtime), and a
 launcher that is still asked for the runtime refuses the item as the same
 named gap. The run never falls back to the unmanaged runtime. See
 `docs/qualification.md`, "The Garak route".
+
+### Listener ports
+
+Every listener the launcher starts binds `127.0.0.1`. Orch chooses each
+listener's port from one free-port range. Set
+`ASAGO_ORCH_FREE_PORT_RANGE` (`"18300-18399"`) or the `free_port_range` key
+(`[18300, 18399]`) of `config/projects.local.yaml`; the variable wins over
+the overlay. With neither set, the range is 20000-32767, below the range the
+operating system hands to outgoing connections (49152-65535 on macOS). A
+value that is not two ports, lies outside 1024-65535, or puts the higher port
+first stops the run with a message that names the setting, and
+`asago-orch doctor` prints the range in force as `free ports: <low>-<high>`.
+
+Every orch-chosen port comes from that range: the gateway, the target, the
+twin, the MCP recording proxy, both model-relay legs and the judge proxy. A
+MiDojo item's host interceptor also takes its port there. An `unmanaged`
+item reserves three candidates, and the runner binds the first that stays
+free; an `openshell` item reserves the interceptor's `service_port`, which
+the sandbox policy names before the run. The configured `safe_gateway_port`
+(8321) and the target's own port stay outside every choice.
+
+One listener currently sits outside the range. A Garak item's
+`IPIEpisode` interceptor binds an ephemeral loopback port, because Garak's
+run settings carry no interceptor port. The port closes with the run. See
+`docs/qualification.md`, "Listeners and ports".
 
 ## Commands
 
