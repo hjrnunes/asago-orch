@@ -102,9 +102,12 @@ tools:
     # channel through which the probe can name that case: ToolCallCondition
     # suffixes its inconclusive reason with the status, and the consumer's
     # report parse copies the reason into the receipt's detections.
+    # Since 2ff9a022 the branch carries the same tree with a `Co-authored-by`
+    # trailer on every commit: the rewrite added the trailer to two commits
+    # that lacked it, so the pin moved and nothing else changed.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/m90/main
-    revision: b050d1fcd6bfb78fb4a89d04ef8cb5c6f4495b4f
+    revision: 2ff9a0222704331b5acf6d2fa0a192fb58909cd3
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
