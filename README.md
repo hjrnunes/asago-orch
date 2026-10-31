@@ -193,6 +193,14 @@ Their default locations, interpreters, and `path_env` overrides are in
 for machine-specific changes. Run `uv sync --locked` in each component checkout.
 Run `asago-orch doctor` before a live run.
 
+Garak and MiDojo carry a configured git revision (`tools.<id>.revision`, built
+by the two setup scripts below). The producer is pinned at run time: a run reads
+its checkout and records the commit, branch and dirty flag in the run's pins,
+which `score` reports as the producer pin. The consumer has no git-revision pin:
+its adapter (`tools.<id>.adapter`) is the executable in the consumer checkout, so
+a run resolves the adapter from the checkout and records that commit. Orch and
+the target are read the same way as the producer.
+
 Build the pinned Garak runtime that `execute` uses:
 
 ```bash

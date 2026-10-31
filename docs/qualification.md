@@ -623,6 +623,13 @@ carry `source-hashes.json` and the authoring request copies under
 `authoring/`; a v5 package that carries one is rejected. Runs with older packages, or with packages built from an older
 handoff, are read-only history: the package loader rejects them.
 
+Garak's report also carries one `eval` entry per probe and detector, and its
+`passed` and `fails` counts are per evaluation, not per hit: a detector that
+ran once and scored 0.0 reports `passed: 1` and `fails: 0`, because either
+decision counts as one evaluation. Read the result from the attempt's
+`detector_results` in the report and from the receipt's `detections[]`; the
+`eval` line only says how many evaluations the detector made.
+
 After the boundary services stop, the adapter parses the report again with
 `--records <run dir>`, so the MCP proxy's calls and the gateway and judge
 counts replace Garak's own; the result is `adapter-receipt-recorded.json`.
@@ -2341,8 +2348,8 @@ layout, so the vectors sit under `<version>/vectors/`, and its `CONTRACT.lock`
 references the producer's contract. For every configured tool that sets it,
 doctor compares each file that the producer's `CONTRACT.lock` lists under the
 tool's version's `vectors/` with the copy, by digest, and fails on a differing
-or missing file. A tool revision that keeps the two vector files flat in the
-directory is read there instead. Its lines are prefixed with the tool's key and
+or missing file. Every pinned checkout carries that layout, so doctor reads a
+copy only there. Its lines are prefixed with the tool's key and
 name the contract version the copy holds, as in
 `garak vectors: ok (tool-call-condition-v2: 2 files match the producer lock in
 <checkout>)`. It skips a tool's comparison and reports "not checked" when the
