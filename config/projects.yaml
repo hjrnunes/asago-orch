@@ -133,7 +133,7 @@ tools:
     ref: refs/heads/m90/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's m90/main at ede474e, the head of the library epic. Over
+    # the fork's m90/main at 266e708, the head of the library epic. Over
     # 6f614bc it makes MiDojo a library: the closed v1 episode document
     # (8e8208f), which a consumer's package envelope holds as its `episode`,
     # beside the v0 reader it keeps; the snapshot digest in
@@ -151,7 +151,7 @@ tools:
     # sandbox reaper started for a run the context starts and kept when the
     # run's end fails. Orch's runner drives the handle.
     #
-    # Above 89b25df (the head that epic reached) it lands four fixes:
+    # Above 89b25df (the head that epic reached) it lands five fixes:
     # `MidojoMCP(engine=PlanPlacementEngine(non-empty plan))` with a recorder
     # and no evaluation_id now refuses whether the plan arrives through
     # `plan=` or through `engine=`, counting occurrences per evaluation for
@@ -159,8 +159,10 @@ tools:
     # reads `tool_policy` from `midojo.episode`, so `midojo.episode_handle`
     # keeps no copy of it and only the manifest digest moves; the `suites` and
     # `pyrit` extras drop their redundant `midojo-sdk[mcp]` entry, which `dev`
-    # keeps, with no package changing; and the docs name the policy helper, the
-    # custom-engine gap-check rule and the cap-then-bind order.
+    # keeps, with no package changing; the docs name the policy helper, the
+    # custom-engine gap-check rule and the cap-then-bind order; and that
+    # refusal reads the engine's `injection_plan` property, so pyright no
+    # longer warns that the concrete engine class overlaps the protocol.
     #
     # Below it is 6f614bc, which over f32d3a7 changes the openshell
     # runtime's check that the sandbox policy allows the host interceptor (or,
@@ -266,7 +268,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: ede474e8ca7b1839b05820712b77bd55f1bea5b3
+    revision: 266e708133415768b4c6e8a96947cbfab6d892b0
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
