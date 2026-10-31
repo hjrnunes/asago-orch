@@ -1184,7 +1184,7 @@ def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
 def test_the_midojo_tool_pins_the_epic_branch_head(config: ProjectsConfig) -> None:
     midojo = config.tools["midojo"]
     assert midojo.ref == "refs/heads/m90/main"
-    assert midojo.revision == "ede474e8ca7b1839b05820712b77bd55f1bea5b3"
+    assert midojo.revision == "266e708133415768b4c6e8a96947cbfab6d892b0"
 
 
 def test_no_stage_has_a_garak_specific_tool_accessor() -> None:
