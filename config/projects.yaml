@@ -105,9 +105,12 @@ tools:
     # Since 2ff9a022 the branch carries the same tree with a `Co-authored-by`
     # trailer on every commit: the rewrite added the trailer to two commits
     # that lacked it, so the pin moved and nothing else changed.
+    # Since cccdf591 the branch adds one README commit, naming the `midojo`
+    # extra, its install command and `midojo_sdk[mcp]`; the code is
+    # 2ff9a022's tree.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/m90/main
-    revision: 2ff9a0222704331b5acf6d2fa0a192fb58909cd3
+    revision: cccdf59132854f0a556da56d92a17712768b7aa0
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
