@@ -88,7 +88,7 @@ RUNTIME_GAP = (
     "garak runs a planted package's episode through its own IPIEpisode probe on "
     "the unmanaged runtime: the consumer's Garak compile fixes the episode source "
     "to it and garak's run settings carry no runtime field, so the garak "
-    "{runtime} route is not built yet (follow-up bead asago-53f1.6)"
+    "{runtime} route is not built yet"
 )
 
 

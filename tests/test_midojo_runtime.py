@@ -359,7 +359,7 @@ def test_adapt_records_a_garak_openshell_item_as_a_capability_gap(
     assert gap["tool"] == "garak"
     assert gap["scenario_id"] == "SCN-001"
     assert "the garak openshell route is not built yet" in gap["reason"]
-    assert "asago-53f1.6" in gap["reason"]
+    assert "carry no runtime field" in gap["reason"]
 
 
 def _execute(config, calls, **options: Any):
