@@ -180,7 +180,7 @@ def test_a_garak_item_of_any_other_runtime_is_a_capability_gap() -> None:
         fresh._openshell_item(args, _request("garak"))
 
     assert str(gap.value).startswith("capability_gap:")
-    assert "asago-53f1.6" in str(gap.value)
+    assert "carry no runtime field" in str(gap.value)
 
 
 @pytest.mark.usefixtures("openshell_capable")

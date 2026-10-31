@@ -391,7 +391,7 @@ document names, and the consumer's Garak compile writes the unmanaged one.
 `--midojo-runtime openshell` therefore names a capability gap for every Garak
 item, before any Garak process, listener or sandbox starts: adapt compiles
 nothing for the item and writes the gap record (`capability-gap.json`, whose
-reason names `garak`, the runtime and the follow-up bead asago-53f1.6), and a
+reason names `garak` and the runtime), and a
 launcher that is still asked for the runtime refuses the item as the same
 named gap. The run never falls back to the unmanaged runtime. See
 `docs/qualification.md`, "The Garak route".
