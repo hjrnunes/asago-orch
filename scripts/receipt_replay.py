@@ -21,7 +21,8 @@ not depend on the warning.
 
 Both execute layouts are read. A run whose execute output holds
 ``manifest.json`` keeps each package in ``output/<tool>/<SCN>/``; an older
-run keeps it in ``output/<SCN>/``. A Garak baseline key is always the
+run keeps it in ``output/<SCN>/``, or in ``output/<tool>/<SCN>/`` when only
+one tool ran. A Garak baseline key is always the
 old-layout path (``<run>/stages/execute/output/<SCN>``), so a package that
 moved to the per-tool layout is compared with the digest recorded before it
 moved; a MiDojo package's key keeps its ``midojo/`` directory, which has no
@@ -121,7 +122,13 @@ def _output_packages(output: Path) -> list[Path]:
 
     manifest = read_manifest(output)
     if manifest is None:
-        return sorted(output.iterdir())
+        packages = []
+        for child in sorted(output.iterdir()):
+            if child.is_dir() and child.name in TOOLS:
+                packages.extend(sorted(child.iterdir()))
+            else:
+                packages.append(child)
+        return packages
     tools = [tool for tool in manifest["tools"] if tool in TOOLS]
     return [
         item_dir(output, tool, scenario)

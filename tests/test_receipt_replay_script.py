@@ -621,6 +621,25 @@ def test_a_package_moved_to_the_per_tool_layout_checks_the_same(
     }
 
 
+def test_a_midojo_only_run_without_a_manifest_is_replayed(
+    replay: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A run from before the per-tool manifest keeps its packages in ``midojo/``."""
+
+    _midojo_package(replay.runs, "run-a", "SCN-051")
+    before = _tree(replay.runs)
+
+    assert _run(replay, "record") == 0
+    capsys.readouterr()
+    code = _run(replay, "check")
+
+    assert code == 0
+    assert _counts(capsys.readouterr().out)["same"] == 1
+    line = json.loads((replay.baseline / "baseline.jsonl").read_text())
+    assert line["package"] == f"run-a/{OUTPUT}/midojo/SCN-051"
+    assert _tree(replay.runs) == before
+
+
 def test_a_per_tool_run_with_only_midojo_items_is_replayed(
     replay: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
