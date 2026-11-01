@@ -57,10 +57,24 @@ TOOL_SESSION_ENV = (
     "UPSTREAM_MCP_URL",
     "MCP_SERVER_URL",
 )
+# What no gateway inherits from this process: the console variables that make
+# its logger (Rich) report a terminal for the captured log file. Rich then
+# folds a long record at the console width, which hides the access line that
+# gateway accounting counts (``gateway_accounting.parse_gateway_log``).
+GATEWAY_CONSOLE_ENV = (
+    "FORCE_COLOR",
+    "NO_COLOR",
+    "CLICOLOR_FORCE",
+    "TTY_COMPATIBLE",
+)
 
 
 def gateway_service(root: Path, *, gateway_config: Path, port: int) -> SafeService:
-    """Build the OGX gateway service from the checkout at ``root``."""
+    """Build the OGX gateway service from the checkout at ``root``.
+
+    The gateway's log is the captured file gateway accounting reads, so the
+    service withholds the console variables that would fold it.
+    """
 
     validate_port(port, label="gateway port")
     executable = Path(root) / ".venv" / "bin" / "ogx"
@@ -72,6 +86,7 @@ def gateway_service(root: Path, *, gateway_config: Path, port: int) -> SafeServi
         stop=("pid", str(port)),
         healthcheck=("port", str(port)),
         cwd=str(root),
+        unset_env=GATEWAY_CONSOLE_ENV,
     )
 
 
@@ -1067,6 +1082,7 @@ def current_identity_or_none(pid: int) -> dict[str, Any] | None:
 
 
 __all__ = [
+    "GATEWAY_CONSOLE_ENV",
     "IDENTITY_FILENAME",
     "IDENTITY_SCHEMA",
     "PortInUseError",

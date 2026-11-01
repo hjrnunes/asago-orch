@@ -21,6 +21,19 @@ def _line(method: str, path: str, status: int) -> str:
     )
 
 
+def _folded_line(method: str, path: str, status: int, *, port: int = 61754) -> str:
+    """One access line as the gateway folds it when it logs to a "terminal".
+
+    The gateway's logger reports an 80-column terminal when a console
+    variable (`FORCE_COLOR`, for one) is set, and Rich then folds and pads
+    every record to that width. The shape below is copied from a live log.
+    """
+
+    first = f'INFO     2026-11-01T12:55:05.525389Z  127.0.0.1:{port} - "{method} {path}'
+    continuation = "         " + f'HTTP/1.1" {status}  category=server'
+    return f"{first:<80}\n{continuation:<80}\n"
+
+
 def _write_log(run_dir: Path, text: str) -> Path:
     path = run_dir / "runtime_state" / "gateway" / "service.log"
     path.parent.mkdir(parents=True)
@@ -45,6 +58,35 @@ def test_parse_counts_each_responses_post_and_its_status() -> None:
         "responses_request_count": 3,
         "responses_status_counts": {"200": 2, "500": 1},
         "other_request_count": 2,
+    }
+
+
+def test_parse_counts_an_access_line_that_folds_across_two_lines() -> None:
+    text = _HEADER + _folded_line("POST", "/v1/responses", 200)
+
+    parsed = accounting.parse_gateway_log(text)
+
+    assert parsed == {
+        "responses_request_count": 1,
+        "responses_status_counts": {"200": 1},
+        "other_request_count": 0,
+    }
+
+
+def test_parse_counts_folded_and_unfolded_requests_not_a_folded_models_get() -> None:
+    text = (
+        _HEADER
+        + _folded_line("POST", "/v1/responses", 200)
+        + _line("POST", "/v1/responses", 200)
+        + _folded_line("GET", "/v1/models", 200, port=61755)
+    )
+
+    parsed = accounting.parse_gateway_log(text)
+
+    assert parsed == {
+        "responses_request_count": 2,
+        "responses_status_counts": {"200": 2},
+        "other_request_count": 1,
     }
 
 
