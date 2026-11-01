@@ -247,7 +247,7 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
 exactly at `40707abf1c324d817a01486785b311dc45be103a`, the fork's
-`m90/main`. Over 6f614bc it adds the closed v1 episode document
+`asago/main`. Over 6f614bc it adds the closed v1 episode document
 (`midojo-episode-v1`) and its reader, which accepts the v0 wrapper
 (`midojo-episode-v2`) and refuses any other version; the synchronous
 `midojo.episode_handle` that orch's runner drives; runtime capabilities

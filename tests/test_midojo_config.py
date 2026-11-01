@@ -8,13 +8,30 @@ import subprocess
 from pathlib import Path
 
 import pytest
+import yaml
 from test_tool_selection import ADAPT_STAGE, BASE, _load
 
 from asago_orch.config import ConfigError, ToolImage
 from asago_orch.doctor import Finding, check_tool, check_tool_image
 from asago_orch.sandbox_image import check_image_record, write_image_record
 
-REVISION = "246dc73b8c764aa917cc8c956b58963de448c10a"
+REPO_ROOT = Path(__file__).resolve().parents[1]
+
+
+def _committed_midojo_revision() -> str:
+    """The MiDojo revision the committed configuration pins, read from the file.
+
+    Reading it keeps this module's fixture and the committed-config test in
+    step with each re-pin.
+    """
+
+    document = yaml.safe_load(
+        (REPO_ROOT / "config" / "projects.yaml").read_text(encoding="utf-8")
+    )
+    return document["tools"]["midojo"]["revision"]
+
+
+REVISION = _committed_midojo_revision()
 
 MIDOJO = f"""tools:
   garak:
