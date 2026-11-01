@@ -1174,17 +1174,34 @@ def test_missing_repository_reports_the_missing_interpreter(
         loaded.repository("target").require()
 
 
+def _committed_tool(key: str) -> dict[str, Any]:
+    """The tool entry as the committed configuration document writes it.
+
+    The tests read the revision from the file rather than hard-coding it, so a
+    re-pin updates the expectation with the commit that moves the pin.
+    """
+
+    document = yaml.safe_load(
+        (REPO_ROOT / "config" / "projects.yaml").read_text(encoding="utf-8")
+    )
+    return document["tools"][key]
+
+
 def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
+    pinned = _committed_tool("garak")
     garak = config.tools["garak"]
-    assert garak.revision == "cccdf59132854f0a556da56d92a17712768b7aa0"
+    assert garak.ref == "refs/heads/w3/garak-fork"
+    assert garak.revision == pinned["revision"]
+    assert re.fullmatch(r"[0-9a-f]{40}", garak.revision)
     assert "hjrnunes/garak" in garak.repository
-    assert garak.ref == "refs/heads/m90/main"
 
 
-def test_the_midojo_tool_pins_the_epic_branch_head(config: ProjectsConfig) -> None:
+def test_the_midojo_tool_pins_the_working_branch_head(config: ProjectsConfig) -> None:
+    pinned = _committed_tool("midojo")
     midojo = config.tools["midojo"]
-    assert midojo.ref == "refs/heads/m90/main"
-    assert midojo.revision == "40707abf1c324d817a01486785b311dc45be103a"
+    assert midojo.ref == "refs/heads/asago/main"
+    assert midojo.revision == pinned["revision"]
+    assert re.fullmatch(r"[0-9a-f]{40}", midojo.revision)
 
 
 def test_no_stage_has_a_garak_specific_tool_accessor() -> None:
