@@ -2,9 +2,12 @@
 
 The consumer's adapter (``asago-bundle-midojo``) compiles a ``planted_item``
 package, for the target's config, into one resolved MiDojo episode:
-``episode.json`` (``midojo-episode-v2``), alone: a reply package's check is
-MiDojo's built-in ``reply_judge``, so no verifier code comes with it and the
-episode's ``verifiers`` list is empty. The compile reads
+``episode.json``, alone. The document is the consumer's package envelope
+(``asago-midojo-package-v1``), whose ``episode`` is MiDojo's v1 episode
+document (``midojo-episode-v1``); the v0 wrapper the adapter wrote before
+(``midojo-episode-v2``) is still read. A reply package's check is MiDojo's
+built-in ``reply_judge``, so no verifier code comes with it and the episode's
+``verifiers`` list is empty. The compile reads
 ``tools-list.json`` and ``runtime-spec.yaml`` beside the ``target.yaml`` it
 is given, and a live target keeps those two in its declarations repository,
 so orch stages the three files in a directory of its own before each compile
@@ -15,15 +18,19 @@ item's is refused before the tool starts. The adapter has no
 
 The entry copies the episode into the item's concrete bundle and runs
 ``midojo_episode_runner.py`` in MiDojo's interpreter. The runner builds
-``midojo.episode.Episode``,
-opens it with MiDojo's host interceptor in front of the target's MCP
-endpoint (orch's MCP recording proxy, which forwards to the target), sends
-the episode's turns to the target agent through the gateway, seals, and
-leaves ``snapshot.json``, ``verdict.json`` and ``delivery.json`` (its
-delivery facts and the plan's exposure, ``midojo-delivery-v1``).
+``midojo.episode.Episode`` from the package's episode and drives it through
+MiDojo's synchronous handle (``midojo.episode_handle.open``): the handle
+opens MiDojo's host interceptor in front of the target's MCP
+endpoint (orch's MCP recording proxy, which forwards to the target), gives
+the agent the interceptor's ``tool_block()``, sends the episode's turns to it
+through the gateway, and seals. The runner leaves ``snapshot.json``,
+``verdict.json`` (MiDojo's ``midojo-verdict-v1`` document) and
+``delivery.json`` (its delivery facts and the plan's exposure,
+``midojo-delivery-v1``).
 The target runs plain: it gets no MiDojo session, token or control-plane
-URL, and neither does the agent, whose MCP tool block names only the
-interceptor's URL and bearer token. A reply episode's ``reply_judge`` asks
+URL, and neither does the agent, whose MCP tool block carries the
+interceptor's URL and its bearer token as the block's ``authorization``. A
+reply episode's ``reply_judge`` asks
 the consumer's judge service as MiDojo grades: the launcher runs it for the
 item (``judge_service.JudgeService``) and gives the entry its endpoint, whose
 URL and token :meth:`MidojoEntry.environment` puts in the run's environment
@@ -76,7 +83,6 @@ import yaml
 
 from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, ConfigError, Target
 from asago_orch.jsonl import jsonl_lines
-from asago_orch.pins import sha256_file
 
 from .boundary.mcp_proxy import CAPTURE_DIR as PROXY_CAPTURE_DIR
 from .boundary.mcp_proxy import RECORD_NAME as PROXY_RECORD_NAME
@@ -95,9 +101,24 @@ from .midojo_openshell import (
     openshell_definition,
     unexpected_blocked,
 )
+from .midojo_package import (
+    ENVELOPE_SCHEMA,
+    ENVELOPE_SCHEMAS,
+    LEGACY_ENVELOPE_SCHEMA,
+    episode_envelope_problem,
+)
 from .openshell_policy import unencodable
 from .safe_lifecycle import TOOL_SESSION_ENV
 from .stimulus import MCP_SERVER_LABEL
+from .target_inputs import (
+    COMPILE_INPUTS,
+    TARGET_INPUTS,
+    adapt_compile_options,
+    compile_options,
+    fingerprint_inputs,
+    stage_compile_inputs,
+    stage_target_config,
+)
 from .tool_entry import (
     AdaptHooks,
     EntryContext,
@@ -112,7 +133,9 @@ from .tool_values import SANDBOX_KEYS
 TOOL_ID = "midojo"
 ADAPTER = "asago-bundle-midojo"
 EPISODE_MANIFEST = "episode.json"
-EPISODE_SCHEMA = "midojo-episode-v2"
+# The episode document MiDojo itself writes and reads; a package envelope
+# carries it at ``episode``.
+EPISODE_SCHEMA = "midojo-episode-v1"
 # Where the bundle holds the episode, and the files the runner leaves beside it.
 EPISODE_DIR = "episode"
 SNAPSHOT = "snapshot.json"
@@ -141,14 +164,12 @@ EGRESS_EVIDENCE_INCOMPLETE = "openshell_egress_evidence_incomplete"
 COMPLETE = "complete"
 # The one outcome that puts the payload in what the agent reads.
 APPLIED = "applied"
-# The files a compile reads from its target directory, under these names: the
-# target config first, then its two declaration files.
-TARGET_INPUTS = ("target.yaml", "tools-list.json", "runtime-spec.yaml")
-# Where a direct entry stages them, under its work directory.
-COMPILE_INPUTS = "compile-inputs"
 # The values the runner reads; ``mcp_server_label`` is the entry's own.
+# ``interceptor_ports`` are the free-port-range candidates the runner's host
+# interceptor may bind, in order; an openshell item fixes one port instead.
 RUN_VALUES = (
     "gateway_url",
+    "interceptor_ports",
     "mcp_url",
     "model",
 )
@@ -185,22 +206,6 @@ OPENSHELL_BLOCK_GAP = (
 )
 
 
-def stage_target_config(
-    manifest: Path, declarations: tuple[Path, Path], directory: Path
-) -> Path:
-    """Copy the target config and its declaration files into ``directory``.
-
-    Return the copied ``target.yaml``. A copy a rerun left is overwritten.
-    Raises ``OSError`` when a source cannot be read or ``directory`` cannot
-    be written; each caller reports that as its own failure.
-    """
-
-    directory.mkdir(parents=True, exist_ok=True)
-    for source, name in zip((manifest, *declarations), TARGET_INPUTS, strict=True):
-        shutil.copyfile(source, directory / name)
-    return directory / TARGET_INPUTS[0]
-
-
 def midojo_compile_options(target_yaml: Path) -> tuple[str, ...]:
     """Return the options ``asago-bundle-midojo compile`` takes for a staged target.
 
@@ -208,40 +213,25 @@ def midojo_compile_options(target_yaml: Path) -> tuple[str, ...]:
     compile's default, so no ``--block`` option is passed.
     """
 
-    return ("--target", str(target_yaml))
+    return compile_options(target_yaml)
 
 
 def midojo_adapt_compile_options(target: Target, directory: Path) -> tuple[str, ...]:
     """Return the adapt stage's compile options for inputs staged in ``directory``."""
 
-    return midojo_compile_options(directory / TARGET_INPUTS[0])
+    return adapt_compile_options(target, directory)
 
 
 def stage_midojo_compile_inputs(target: Target, directory: Path) -> None:
     """Stage the target's config and declaration files for one adapt compile."""
 
-    stage_target_config(target.manifest, target.declaration_files, directory)
+    stage_compile_inputs(target, directory)
 
 
 def midojo_fingerprint_inputs(target: Target) -> dict[str, str]:
-    """Return the digests of the files a compile reads: the config and declarations.
+    """Return the digests of the files a compile reads: the config and declarations."""
 
-    The staged files are byte copies, so the sources' digests are theirs.
-    """
-
-    try:
-        return {
-            "target_config_sha256": sha256_file(target.manifest),
-            **{
-                f"{name}_sha256": digest
-                for name, digest in target.declaration_digests().items()
-            },
-        }
-    except OSError as error:
-        raise ConfigError(
-            f"midojo adapt cannot read the target config {target.manifest} or "
-            f"its declaration files: {error}"
-        ) from None
+    return fingerprint_inputs(target, TOOL_ID)
 
 
 def midojo_judge_turns_options(judge_turns: str) -> tuple[str, ...]:
@@ -278,7 +268,7 @@ def midojo_runtime_options(runtime: str) -> tuple[str, ...]:
 
 
 def read_episode(directory: Path) -> dict[str, Any]:
-    """Return the ``midojo-episode-v2`` document in ``directory``, or raise."""
+    """Return the package document in ``directory``, or raise."""
 
     try:
         document = json.loads(
@@ -286,12 +276,11 @@ def read_episode(directory: Path) -> dict[str, Any]:
         )
     except (OSError, ValueError):
         raise _refuse(f"the episode has no readable {EPISODE_MANIFEST}") from None
-    if not isinstance(document, dict) or document.get("schema_version") != (
-        EPISODE_SCHEMA
-    ):
-        raise _refuse(f"{EPISODE_MANIFEST} is not a {EPISODE_SCHEMA} document")
-    if not isinstance(document.get("episode"), dict):
-        raise _refuse(f"{EPISODE_MANIFEST} holds no episode")
+    if not isinstance(document, dict):
+        raise _refuse(f"{EPISODE_MANIFEST} is not a JSON object")
+    problem = episode_envelope_problem(document)
+    if problem is not None:
+        raise _refuse(f"{EPISODE_MANIFEST} {problem}")
     return document
 
 
@@ -832,11 +821,15 @@ __all__ = [
     "ADAPTER",
     "CONTROL_TOKEN_ENV",
     "EGRESS_EVIDENCE_INCOMPLETE",
+    "ENVELOPE_SCHEMAS",
+    "ENVELOPE_SCHEMA",
     "EPISODE_MANIFEST",
+    "EPISODE_SCHEMA",
     "HOST_MODE_WITHHELD_ENV",
     "INJECTION_NOT_APPLIED",
     "JUDGE_SERVICE_ENV",
     "KEY_PLACEHOLDER",
+    "LEGACY_ENVELOPE_SCHEMA",
     "MidojoEntry",
     "OPENSHELL_DEFINITION",
     "OPENSHELL_RUN_VALUES",
@@ -849,6 +842,7 @@ __all__ = [
     "compiled_judge_turns",
     "delivered",
     "entry_factory",
+    "episode_envelope_problem",
     "judge_service_request_count",
     "midojo_adapt_compile_options",
     "midojo_compile_options",

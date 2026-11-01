@@ -91,7 +91,7 @@ from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
 from .boundary.judge_proxy import refused_requests
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
-from .bundle_entry import RUN_SETTINGS, VALUES, read_manifest
+from .bundle_entry import RUN_SETTINGS, VALUES, AdapterFailed, read_manifest
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
     child_environment,
@@ -141,6 +141,8 @@ from .oracle import INCONCLUSIVE, driver_name
 from .package_view import PackageView
 from .preparation import PREPARATION, Preparation
 from .safe_lifecycle import (
+    FREE_PORT_RANGE_ENV,
+    free_port_range,
     loopback_model_url,
     port_is_available,
     render_safe_gateway_config,
@@ -179,6 +181,9 @@ SERVED_COUNT_SOURCE = (
 # Where the count of an entry that counts the sandbox gateway's requests
 # itself comes from: the gateway log in the sealed snapshot.
 SANDBOX_COUNT_SOURCE = "generation_capture/snapshot.json:sandbox gateway log"
+# How many free-port-range candidates an unmanaged MiDojo item reserves for its
+# host interceptor: the first one it binds, the rest bind retries.
+INTERCEPTOR_PORT_CANDIDATES = 3
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -533,6 +538,35 @@ def _require_runtime_paths(
             continue
         if not paths[name].is_file() or not os.access(paths[name], os.R_OK | os.X_OK):
             raise FileNotFoundError(f"{name} is not an executable file path")
+
+
+def _boundary_ports(request: PreServiceRequest) -> set[int]:
+    """Return the ports the run's boundary services must not take.
+
+    They are the configured safe gateway's, the target's own endpoint's, and
+    the two the run reserved (the target's and the gateway's), all of which
+    the boundary services would otherwise be free to draw from the range.
+    """
+
+    return {
+        request.safe_gateway_port,
+        request.target_endpoint.port,
+        request.target_port,
+        request.gateway_port,
+    }
+
+
+def _publish_free_port_range(config: Path | None) -> None:
+    """Tell every service this item starts which free-port range it may use.
+
+    The port choosers the item starts (the judge service, the frozen dispatch)
+    read the range from the environment, so the launcher publishes the range
+    it resolved from its configuration once, here. A malformed range raises
+    :class:`ConfigError`, which ``main`` reports as a launcher failure.
+    """
+
+    low, high = free_port_range(config)
+    os.environ.setdefault(FREE_PORT_RANGE_ENV, f"{low}-{high}")
 
 
 def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceRequest:
@@ -942,6 +976,9 @@ class _LiveRunCapture:
     # A loopback port the tool serves on, when the launcher fixed one; None
     # reserves a free port when the entry asks for ``service_port``.
     service_port: int | None = None
+    # The ports a MiDojo item's host interceptor may bind, in order, once the
+    # entry asks for ``interceptor_ports``; None reserves them on first use.
+    interceptor_ports: list[int] | None = None
 
     def __init__(
         self,
@@ -1062,9 +1099,14 @@ class _LiveRunCapture:
 
     def _values(self, request: GenerationRequest) -> dict[str, Any]:
         used = {request.target_port, request.gateway_port}
+        used.update(self.boundary.ports)
         used.update(
             urlsplit(url).port
-            for url in (self.boundary.tool_url, self.boundary.judge_url)
+            for url in (
+                self.boundary.tool_url,
+                self.boundary.judge_url,
+                self.boundary.model_url,
+            )
             if url is not None
         )
         openshell = self.openshell
@@ -1081,12 +1123,8 @@ class _LiveRunCapture:
                 judge_model=self.profile["model"],
                 judge_runtime_facts=_judge_facts(request.detection),
                 judge_turns=self.route.judge_turns,
-                service_port=lambda: (
-                    self.service_port
-                    or select_free_port(
-                        excluded={port for port in used if port is not None}
-                    )
-                ),
+                service_port=lambda: self._service_port(used),
+                interceptor_ports=lambda: self._interceptor_ports(used),
                 sandbox=(
                     sandbox_values(openshell, self.boundary.model_url)
                     if openshell is not None
@@ -1094,6 +1132,36 @@ class _LiveRunCapture:
                 ),
             ),
         )
+
+    def _service_port(self, used: set[int]) -> int:
+        """Return the one port an item's service binds: the first free choice, kept.
+
+        ``values_for`` reads a value again for every caller that wants it, so
+        the choice is cached like ``_interceptor_ports``: every reader sees
+        one port, and a second read reserves nothing and reports nothing new.
+        """
+
+        if self.service_port is None:
+            self.service_port = select_free_port(
+                excluded={port for port in used if port is not None}
+            )
+        return self.service_port
+
+    def _interceptor_ports(self, used: set[int]) -> list[int]:
+        """Return the ports a MiDojo item's host interceptor may bind, in order.
+
+        Each comes from the range in force, less every port the run already
+        uses and the candidates before it. The runner binds the first that
+        stays free; the others are its retry candidates.
+        """
+
+        if self.interceptor_ports is None:
+            taken = {port for port in used if port is not None}
+            chosen: list[int] = []
+            for _ in range(INTERCEPTOR_PORT_CANDIDATES):
+                chosen.append(select_free_port(excluded={*taken, *chosen}))
+            self.interceptor_ports = chosen
+        return list(self.interceptor_ports)
 
     def _environment(self) -> dict[str, str]:
         key = _gateway_credentials(self.boundary, self.profile)["OPENAI_API_KEY"]
@@ -1148,7 +1216,19 @@ class _LiveRunCapture:
             raise ToolRunFailed(outcome.reason, None)
         returncode = outcome.returncode
         self.generation_capture["tool_returncode"] = returncode
-        document = self.entry.parse(self.capture_dir / PARSED_RECEIPT)
+        try:
+            document = self.entry.parse(self.capture_dir / PARSED_RECEIPT)
+        except AdapterFailed:
+            # A tool that exited non-zero without a receipt to read names its
+            # exit code: a killed Garak writes no report, and the adapter's
+            # missing input is the symptom, never the item's reason. A
+            # readable receipt is still parsed and recorded first, so the
+            # exit-code failure below keeps the run's own evidence.
+            if returncode != 0:
+                raise self.entry.run_failed(
+                    f"{self.entry.identity.tool_id}_exit:{returncode}", None
+                ) from None
+            raise
         self.parsed = document
         self.generation_capture["parsed_receipt"] = str(
             self.capture_dir / PARSED_RECEIPT
@@ -1156,6 +1236,20 @@ class _LiveRunCapture:
         if returncode != 0:
             raise self.entry.run_failed(
                 f"{self.entry.identity.tool_id}_exit:{returncode}", None
+            )
+        # A tool can exit 0 without running the package: Garak exits 0 when a
+        # plugin's extra is missing. Such a run leaves no attempt, so the
+        # receipt names no finished turn and the exit code is no success. A
+        # receipt that holds attempts but stopped at a turn fails below, with
+        # the turn's own reason.
+        status = document.get("execution_status")
+        if status != "completed" and not document.get("attempts"):
+            reason = document.get("incomplete_reason")
+            raise self.entry.run_failed(
+                reason
+                if isinstance(reason, str) and reason
+                else f"{self.entry.identity.tool_id}_not_completed:{status}",
+                None,
             )
         transport = self.entry.transport()
         try:
@@ -1581,7 +1675,7 @@ def _judge_service(
     """
 
     endpoints = boundary.endpoints()
-    used = {route.gateway_port, route.target_port}
+    used = {route.gateway_port, route.target_port, *endpoints.ports}
     used.update(
         urlsplit(url).port
         for url in (endpoints.tool_url, endpoints.judge_url, endpoints.model_url)
@@ -1624,6 +1718,7 @@ def _record_moved_ports(
 
 
 def _run(args: argparse.Namespace) -> int:
+    _publish_free_port_range(args.config)
     request = _pre_service_request(args, model=args.generation_model)
     # Read the target config again before anything runs: one that does not
     # mark the target as authorised stops the item here.
@@ -1679,6 +1774,7 @@ def _run(args: argparse.Namespace) -> int:
         model=(profile["base_url"], profile["api_key"], args.max_model_requests),
         item=route.scenario_id,
         judge_limit=route.max_semantic_judge,
+        excluded=_boundary_ports(request),
     )
     with boundary, ExitStack() as judging:
         # The service starts after the relays, and stops before the boundary

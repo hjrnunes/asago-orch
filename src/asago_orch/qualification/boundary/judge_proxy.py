@@ -24,7 +24,7 @@ import copy
 import json
 import threading
 import time
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
@@ -162,8 +162,9 @@ class JudgeProxy(LoopbackService):
         transport: httpx.BaseTransport | None = None,
         retry_delay: float = RETRY_DELAY_SECONDS,
         limit: int | None = None,
+        excluded: Iterable[int] = (),
     ) -> None:
-        super().__init__()
+        super().__init__(excluded=excluded)
         self._retry_delay = retry_delay
         self.limit = limit
         self._admitted = 0

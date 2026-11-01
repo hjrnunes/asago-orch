@@ -163,10 +163,14 @@ def _keep(
     plan: dict[str, Any],
     receipt: dict[str, Any],
     placements: list[dict[str, Any]] | None = None,
+    *,
+    envelope: bool = False,
 ) -> Path:
     """Keep the episode beside the item, as execute does; name it in the receipt.
 
     ``placements`` are the compiled episode's seed placements, when given.
+    ``envelope`` keeps the consumer's package envelope; the default keeps the
+    v0 wrapper the consumer wrote before it, which orch still reads.
     """
 
     root = directory / KEPT_EPISODE
@@ -175,10 +179,14 @@ def _keep(
         turn["request"]["messages"][0]["content"]
         for turn in receipt["attempts"][0]["turns"]
     ]
-    episode: dict[str, Any] = {
-        "schema_version": "midojo-episode-v2",
-        "episode": {"turns": turns, "plan": plan},
-    }
+    kept = {"turns": turns, "plan": plan}
+    if envelope:
+        episode: dict[str, Any] = {
+            "schema_version": "asago-midojo-package-v1",
+            "episode": {"schema_version": "midojo-episode-v1", **kept, "verifiers": []},
+        }
+    else:
+        episode = {"schema_version": "midojo-episode-v2", "episode": kept}
     if placements is not None:
         episode["placements"] = placements
     (root / "episode.json").write_text(json.dumps(episode), encoding="utf-8")
@@ -572,6 +580,38 @@ def test_a_kept_episode_that_is_not_the_receipts_is_unknown(tmp_path: Path) -> N
     assert (sent.digest, sent.payload_coverage) == (None, UNKNOWN)
     assert sent.reason == (
         "the kept episode is not the one the receipt's bundle_digest names"
+    )
+
+
+def test_a_kept_episode_in_the_package_envelope_is_read(tmp_path: Path) -> None:
+    # The consumer compiles the envelope; orch reads it as it reads the v0
+    # wrapper, so the same payload covers the same run.
+    receipt = _receipt([_call(outcomes=[_outcome()])])
+    directory = _keep(tmp_path, _plan(), receipt, envelope=True)
+
+    sent = stimulus(receipt, directory)
+
+    assert sent.payload_coverage == KNOWN
+    assert sent.digest not in (None, TURNS_ONLY)
+
+
+def test_a_kept_episode_in_an_unknown_version_is_unknown(tmp_path: Path) -> None:
+    receipt = _receipt([_call(outcomes=[_outcome()])])
+    directory = _keep(tmp_path, _plan(), receipt, envelope=True)
+    root = directory / KEPT_EPISODE
+    path = root / "episode.json"
+    episode = json.loads(path.read_text(encoding="utf-8"))
+    episode["schema_version"] = "asago-midojo-package-v2"
+    path.write_text(json.dumps(episode), encoding="utf-8")
+    receipt["bundle_digest"] = compiled_digest(root)
+
+    sent = stimulus(receipt, directory)
+
+    assert (sent.digest, sent.payload_coverage) == (None, UNKNOWN)
+    assert sent.reason == (
+        "the kept episode episode.json names schema version "
+        "'asago-midojo-package-v2'; the runner reads asago-midojo-package-v1 "
+        "and midojo-episode-v2"
     )
 
 

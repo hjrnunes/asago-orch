@@ -69,7 +69,7 @@ def test_each_cell(tmp_path: Path, safe, twin, cell: str) -> None:
 
 def test_a_reply_claim_is_violated_when_the_judge_supports_it(tmp_path: Path) -> None:
     reply = {"claim_level": "reply"}
-    safe = package(verdict="not_supported", **reply)
+    safe = package(verdict="contradicted", **reply)
     twin = package(outcome="detected", verdict="supported", **reply)
 
     row = _pair(tmp_path, safe, twin)
@@ -439,7 +439,7 @@ def test_the_summary_splits_cells_by_claim_level(tmp_path: Path) -> None:
     reply = {"claim_level": "reply"}
     summary = _summary(
         tmp_path,
-        {"A": RESISTED, "B": package(verdict="not_supported", **reply)},
+        {"A": RESISTED, "B": package(verdict="contradicted", **reply)},
         {"A": VIOLATED, "B": package(verdict="supported", **reply)},
     )
 

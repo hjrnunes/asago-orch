@@ -33,7 +33,7 @@ from asago_orch.config import (
 )
 from asago_orch.openshell_preflight import CommandResult
 from asago_orch.qualification import midojo_entry
-from asago_orch.run.adapt import make_adapt_runner
+from asago_orch.run.adapt import GAP_FILENAME, make_adapt_runner
 from asago_orch.run.execute import (
     OPENSHELL_PREFLIGHT_FAILED,
     OPENSHELL_PREFLIGHT_FILENAME,
@@ -55,6 +55,15 @@ def _midojo_config(tmp_path: Path, extra: str = ""):
         "    adapter: asago-bundle-midojo\n" + OPENSHELL_TOOL + extra,
     )
     return _load(tmp_path, BASE + ADAPT_STAGE + body)
+
+
+GARAK_ONLY = """tools:
+  garak:
+    repository: https://example.invalid/garak.git
+    revision: abc
+    adapter: asago-bundle-garak
+default_tools: [garak]
+"""
 
 
 # --- config -------------------------------------------------------------------
@@ -209,6 +218,21 @@ def test_the_run_option_refuses_openshell_without_the_sandbox_image(
         cli._load(args)
 
 
+def test_the_run_option_reaches_a_tool_that_cannot_run_the_runtime(
+    tmp_path: Path,
+) -> None:
+    """A tool that declares the gap takes the runtime without a sandbox image."""
+
+    config = _load(tmp_path, BASE + ADAPT_STAGE + GARAK_ONLY)
+    args = cli.build_parser().parse_args(
+        ["run", "--config", str(config.source), "--midojo-runtime", "openshell"]
+    )
+
+    loaded = cli._load(args)
+
+    assert loaded.tools["garak"].runtime == RUNTIME_OPENSHELL
+
+
 def test_the_run_option_takes_only_a_known_runtime() -> None:
     with pytest.raises(SystemExit):
         cli.build_parser().parse_args(["run", "--midojo-runtime", "docker"])
@@ -304,15 +328,38 @@ def test_the_adapt_fingerprint_records_the_runtime_only_off_the_default(
     assert {**sandboxed, "tools": {}} == {**plain, "tools": {}}
 
 
-def test_adapt_refuses_an_openshell_runtime_for_a_tool_without_one(
+def test_adapt_records_a_garak_openshell_item_as_a_capability_gap(
     tmp_path: Path,
 ) -> None:
+    """Garak runs the episode's own unmanaged runtime: no compile, a named gap."""
+
     config = _pipeline_config(tmp_path)
     garak = dataclasses.replace(config.tools["garak"], runtime=RUNTIME_OPENSHELL)
     config = dataclasses.replace(config, tools={**config.tools, "garak": garak})
+    ledger = _ledger(config, tmp_path)
+    _author(("SCN-001",))(config.stage("author"), ledger)
+    compile_command = FakeCompile()
+    runner = make_adapt_runner(
+        config,
+        config.use_case(TARGET),
+        tools=("garak",),
+        adapter_runner=compile_command,
+    )
 
-    with pytest.raises(ConfigError, match="garak has no openshell runtime"):
-        _adapt(config, ("garak",))._selection()
+    (item,) = runner.run(config.stage("adapt"), ledger).items
+
+    assert compile_command.commands == []
+    assert item["kind"] == "capability_gap"
+    gap = json.loads(
+        (
+            ledger.stage_output_dir("adapt") / "garak" / "SCN-001" / GAP_FILENAME
+        ).read_text()
+    )
+    assert gap == item["gap"]
+    assert gap["tool"] == "garak"
+    assert gap["scenario_id"] == "SCN-001"
+    assert "the garak openshell route is not built yet" in gap["reason"]
+    assert "carry no runtime field" in gap["reason"]
 
 
 def _execute(config, calls, **options: Any):
@@ -553,15 +600,30 @@ def test_the_plan_shows_the_runtime_flags_with_an_image_placeholder(
     assert "--openshell" not in garak
 
 
-def test_execute_refuses_an_openshell_runtime_for_a_tool_without_one(
+def test_execute_names_the_garak_openshell_gap_and_runs_no_preflight(
     tmp_path: Path,
 ) -> None:
+    """Garak takes the runtime alone: the launcher refuses it as a gap."""
+
     config = _pipeline_config(tmp_path)
     garak = dataclasses.replace(config.tools["garak"], runtime=RUNTIME_OPENSHELL)
     config = dataclasses.replace(config, tools={**config.tools, "garak": garak})
+    ledger = _ledger(config, tmp_path)
+    _author(("SCN-001",))(config.stage("author"), ledger)
+    _adapted(ledger, ("garak",), ("SCN-001",))
+    calls: list[tuple[str, ...]] = []
+    preflight = _healthy()
+    runner = _execute(config, calls, preflight_runner=preflight)
 
-    with pytest.raises(ConfigError, match="garak has no openshell runtime"):
-        _execute(config, [], tools=("garak",)).settings(config.stage("execute"))
+    runner.run(config.stage("execute"), ledger)
+
+    assert preflight.calls == []
+    (garak_call,) = [call for call in calls if _flag(call, "--tool") == "garak"]
+    # The runtime alone: the launcher refuses the item before any setting.
+    assert _flag(garak_call, "--tool-runtime") == "openshell"
+    assert not any(part.startswith("--openshell") for part in garak_call)
+    gap = runner.settings(config.stage("execute")).tool_settings["garak"].runtime_gap
+    assert gap is not None and "the garak openshell route is not built yet" in gap
 
 
 @pytest.mark.usefixtures("openshell_capable")

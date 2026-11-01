@@ -189,12 +189,17 @@ def test_a_midojo_episode_failed_without_a_reason_still_names_one(
     composed = json.loads((run_dir / "execution-receipt.json").read_text())
     assert receipt["status"] == "failed"
     assert receipt["runtime_failure"] == "generation_failed:ToolRunFailed"
-    # The episode named no reason, so the launcher's named failure is the reason.
-    assert receipt["runtime_failure_reason"] == "generation_failed:ToolRunFailed"
+    # The episode named no reason. One that left no attempt is refused by the
+    # completion guard, which names the status; one with an attempt fails in
+    # the evidence stage, which names the tool run.
+    reason = (
+        "generation_failed:ToolRunFailed"
+        if keep_attempt
+        else "midojo_not_completed:failed"
+    )
+    assert receipt["runtime_failure_reason"] == reason
     assert (composed["execution_status"], composed["incomplete_reason"]) == (
         "failed",
-        "generation_failed:ToolRunFailed",
+        reason,
     )
-    assert item_record(run_dir)["incomplete_reason"] == (
-        "generation_failed:ToolRunFailed"
-    )
+    assert item_record(run_dir)["incomplete_reason"] == reason

@@ -1339,11 +1339,16 @@ class ProjectsConfig:
             self.adapter_tool(key)
         return chosen
 
-    def with_tool_runtime(self, key: str, runtime: str) -> ProjectsConfig:
+    def with_tool_runtime(
+        self, key: str, runtime: str, *, needs_sandbox: bool = True
+    ) -> ProjectsConfig:
         """Return this configuration with ``tools.<key>.runtime`` set to ``runtime``.
 
         A run option overrides the configured runtime this way; the ``openshell``
         runtime needs the tool's sandbox image and OpenShell release.
+        ``needs_sandbox`` is False for a tool that cannot run the runtime: it
+        takes the runtime so its adapter records a capability gap, and it
+        launches no sandbox.
         """
 
         tool = self.tools.get(key)
@@ -1352,8 +1357,10 @@ class ProjectsConfig:
                 f"no tools.{key} in the configuration to set a runtime for"
             )
         require_tool_runtime(runtime, f"the {key} runtime")
-        if runtime == RUNTIME_OPENSHELL and (
-            tool.image is None or not tool.openshell_version
+        if (
+            needs_sandbox
+            and runtime == RUNTIME_OPENSHELL
+            and (tool.image is None or not tool.openshell_version)
         ):
             raise ConfigError(
                 f"the openshell runtime needs tools.{key}.image and "

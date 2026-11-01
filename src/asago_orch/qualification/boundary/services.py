@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,7 +31,9 @@ class BoundaryEndpoints:
 
     ``model_url`` is the gateway leg of the model relay, with the provider's
     base path kept; None when the run has no relay. ``tool_url`` is None when
-    the run has no MCP recording proxy.
+    the run has no MCP recording proxy. ``ports`` holds the port of every
+    listener the boundary started, the judge leg of the relay included, so the
+    launcher can keep a port it reserves later clear of all of them.
     """
 
     tool_url: str | None
@@ -39,6 +41,7 @@ class BoundaryEndpoints:
     judge_key: str = PLACEHOLDER_KEY
     model_url: str | None = None
     model_key: str = MODEL_PLACEHOLDER_KEY
+    ports: tuple[int, ...] = ()
 
 
 class BoundaryServices:
@@ -66,6 +69,11 @@ class BoundaryServices:
     ``mcp_capture/calls.jsonl``. Set ``served_request_count`` when the
     gateway runs elsewhere: the accounting record then counts what it
     returns instead of the host gateway's log.
+
+    Every listener takes its port from the run's free-port range
+    (``select_free_port``), never one ``excluded`` names: the launcher passes
+    the safe gateway's port, the target's and the gateway's, so a boundary
+    service cannot take a port the run already reserved.
     """
 
     def __init__(
@@ -81,15 +89,22 @@ class BoundaryServices:
         item: str | None = None,
         attempt: int = 1,
         judge_limit: int | None = None,
+        excluded: Iterable[int] = (),
     ) -> None:
         if model is not None and judge is not None:
             raise ValueError("a judge upstream and a model relay exclude each other")
         self.run_dir = Path(run_dir)
+        self.excluded = tuple(excluded)
         self.mcp = (
-            McpRecordingProxy(target_url, sink=sink) if target_url is not None else None
+            McpRecordingProxy(target_url, sink=sink, excluded=self.excluded)
+            if target_url is not None
+            else None
         )
         self.judge = JudgeProxy(
-            upstream=judge, transport=judge_transport, limit=judge_limit
+            upstream=judge,
+            transport=judge_transport,
+            limit=judge_limit,
+            excluded=self.excluded,
         )
         self.expected_request_count: Callable[[], int | None] = lambda: None
         self.served_request_count: Callable[[], ServedCount] | None = None
@@ -109,6 +124,7 @@ class BoundaryServices:
                     leg=leg,
                     meter=self.meter,
                     transport=model_transport,
+                    excluded=self.excluded,
                 )
                 for leg in (GATEWAY_LEG, JUDGE_LEG)
             )
@@ -129,6 +145,20 @@ class BoundaryServices:
             tool_url=self.mcp.url if self.mcp is not None else None,
             judge_url=self.judge.url,
             model_url=self.gateway_relay.url if self.gateway_relay else None,
+            ports=self.ports(),
+        )
+
+    def ports(self) -> tuple[int, ...]:
+        """Return the port of every listener that started, in start order.
+
+        A listener that has not started has port 0 and is left out.
+        """
+
+        listeners = (self.mcp, self.gateway_relay, self.judge_relay, self.judge)
+        return tuple(
+            service.port
+            for service in listeners
+            if service is not None and service.port
         )
 
     def __enter__(self) -> BoundaryServices:
@@ -160,6 +190,7 @@ class BoundaryServices:
             upstream=(self.judge_relay.url, MODEL_PLACEHOLDER_KEY),
             transport=self._judge_transport,
             limit=self.judge.limit,
+            excluded=self.excluded,
         )
 
     def __exit__(self, *_exc: Any) -> None:

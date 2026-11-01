@@ -34,14 +34,30 @@ Every listener the launcher starts binds `127.0.0.1`:
 | Gateway (`ogx run`) | `server.host: 127.0.0.1` in the rendered `runtime_state/gateway-safe.yaml`; OGX binds every interface when the key is missing | `select_free_port` |
 | Safe MCP target (`python -m mini_agents`) | `--host 127.0.0.1` | `select_free_port` |
 | Twin target | `--host 127.0.0.1` | `select_free_port` |
-| MCP recording proxy, model relay (gateway and judge legs), judge proxy | `127.0.0.1`, bound by the server itself | The OS assigns the port at bind, so no race |
-| MiDojo's host interceptor (the episode runner's) | `127.0.0.1`, MiDojo's default | Unmanaged item: the OS assigns the port at bind, so no race. `openshell` item: `select_free_port` reserves it (the item's `service_port`), because the sandbox policy names it before the run; it is released before MiDojo binds it, so another process can take it in between (see "The openshell runtime") |
+| MCP recording proxy, model relay (gateway and judge legs), judge proxy | `127.0.0.1`, bound by the server itself | `select_free_port`, with a bind retry when another process takes the port first |
+| MiDojo's host interceptor (the episode runner's) | `127.0.0.1`, MiDojo's default | Unmanaged item: `select_free_port` reserves three candidates, and the runner binds the first that stays free, retrying on the next. `openshell` item: `select_free_port` reserves it (the item's `service_port`), because the sandbox policy names it before the run, so the runner cannot move it; it is released before MiDojo binds it, so another process can take it in between (see "The openshell runtime") |
 
 `select_free_port` picks a random port from 20000-32767, below the OS ephemeral
 range (macOS takes outgoing source ports from 49152-65535), and checks each
 candidate with `port_is_available` against the ports the run already uses. A
 busy client on the machine cannot then hold the port between the check and the
 service's bind.
+
+Set `ASAGO_ORCH_FREE_PORT_RANGE` (`"18300-18399"`) or the `free_port_range` key
+(`[18300, 18399]`) of `config/projects.local.yaml` to choose another range. The
+variable wins over the overlay, and every port orch picks comes from the range
+in force: the gateway, the target, the twin, the boundary services (the MCP
+recording proxy, both model relay legs and the judge proxy), the unmanaged
+item's interceptor candidates, and the service port an openshell item reserves.
+The launcher publishes the range to the services it starts, so the judge
+service and the frozen dispatch pick from it too. A port the launcher reserves
+after the boundary services started stays clear of every boundary listener, the
+judge leg of the model relay included, so no two processes listen on one port
+even where the platform allows it. A value that is
+not two ports, lies outside 1024-65535, or puts the higher port first stops the
+run with a message naming the setting. `asago-orch doctor` prints the range in
+force as `free ports: <low>-<high>`. The configured `safe_gateway_port` (8321)
+and the target's own port stay excluded from every choice.
 
 Another process can still take a chosen port before the service binds. When the
 gateway or the target exits because of that, the launcher starts it again on a
@@ -55,8 +71,16 @@ of a service adds `asago-orch: restart <n> of <service> on port <port>` to its
 `service.log`. The receipt keeps its shape and records the ports the services
 ended on in `live_dispatch.target`, `live_dispatch.route` and
 `launcher_controls.ports`. The proxy and the capture follow a moved target port.
-MiDojo's control plane runs inside the episode runner's process and serves no
-port; its host interceptor binds a port the OS assigns.
+
+The boundary services and the unmanaged interceptor retry the bind themselves,
+so they never need a restart. Each boundary listener draws a fresh candidate
+and binds again when the bind raises "address already in use", up to five
+binds in all, and the runner walks its reserved interceptor candidates in
+order; a listener that finds no free port fails the item and names the
+conflict. MiDojo's control plane runs inside
+the episode runner's process and serves no port. The judge service picks its
+port before its child process starts and that child binds it, so a lost race
+there leaves the item incomplete (`judge_service_unavailable`) without a retry.
 
 ## Command templates
 
@@ -128,9 +152,9 @@ argument. With `adapt`, the commands are the `entrypoint` and `serve.argv` of
 each template it runs (a capability gap or a missing template is not checked);
 without `adapt`, the tool's entry declares it by registering with
 `needs_interpreter=True`, as `garak` and `midojo` do.
-`condition_vectors` is the tool's copy of the
-tool-call-condition vector files, relative to its checkout; `doctor` compares
-it with the producer's lock (see Dependencies and contracts).
+`condition_vectors` is the tool's copy of the tool-call-condition contract,
+relative to its checkout; `doctor` compares its vectors with the producer's lock
+and reports the contract version (see Dependencies and contracts).
 
 Execute adds `--template` when it reads `adapt` (the shipped configuration).
 The launcher then skips `compile` and builds the item's bundle from that
@@ -242,9 +266,10 @@ any), and the
 `failed` counts every item whose run did not complete, as the comparison
 reads it: an item that left no readable receipt, and an executed item whose
 execution status is anything but `completed`; `failed_ids` names those items.
-So an executed item may be counted failed too, while the stage's own item
-failures (`stage.json`) stay the items without a receipt. A
-capability gap is neither executed nor failed. `counts_by_tool` has one entry
+The stage fails with the same ids (`stage.json` `failure.kind=item_run_failed`,
+`failed_ids`, `failed_items`), so the run stops before `evaluate`; an item that
+completed with an inconclusive grade is not a failure.
+A capability gap is neither executed nor failed. `counts_by_tool` has one entry
 for each tool in `tools`, with the same keys except `packages`, and each item
 count in `counts` is the sum of the tools' own. The v1 summary (one tool, no
 `tools` or `counts_by_tool`, `counts.packages` counting items) still reads.
@@ -513,13 +538,24 @@ checkout's `.venv` (`repositories.consumer.path` in `config/projects.yaml`);
 the launcher runs it as a subprocess, and everything lands in
 `generation_capture/`:
 
-1. `asago-bundle-garak compile <package> --out template/` builds the bundle
-   template: `IndirectInjection` for a single stimulus, `SequentialInjection`
-   for a sequential one, with the package's detector. The `adapt` stage runs
-   this step once per package, so the launcher receives `--template` and
-   starts at step 2. A package the adapter cannot express exits 3 with a
-   capability-gap record on stdout; adapt keeps it as `capability-gap.json`,
-   and `execute` runs nothing for the package.
+1. `asago-bundle-garak compile <package> --out template/ --target
+   <target.yaml>` builds the bundle template. A `planted_item` package takes
+   the adapter's `garak-ipi-episode` template: the adapter compiles the
+   package's MiDojo episode against the target's tools and runtime spec into
+   `ipi-episodes.json`, and the template runs `ipi_episode.IPIEpisode` with
+   the `ipi_episode.EpisodeVerdict`, `ipi_episode.EpisodeEffect` and
+   `toolcall.ToolCallCondition` detectors. The compile therefore needs the target config and the two
+   declaration files beside it (`tools-list.json`, `runtime-spec.yaml`); the
+   launcher copies all three into `work/compile-inputs` and passes the copy,
+   so a compile reads one target. A package without a planted item compiles
+   without those files, so the stage compiles `garak` even when the run names
+   no target config; the consumer then refuses the planted package, and the
+   item fails with its message. The template's name is what selects the
+   route: orch has one `garak` tool id, one pin, and no mode flag. The
+   `adapt` stage runs this step once per package, so the launcher receives
+   `--template` and starts at step 2. A package the adapter cannot express
+   exits 3 with a capability-gap record on stdout; adapt keeps it as
+   `capability-gap.json`, and `execute` runs nothing for the package.
 2. Once the gateway and target run, the launcher writes `run.json` (the
    gateway URL, the model, the judge proxy URL and judge model,
    `judge_turns`, and the allowed tools), then `asago-bundle-garak
@@ -555,14 +591,23 @@ the launcher runs it as a subprocess, and everything lands in
    `native_outputs`, and neither `bundle_digest` nor `native` lists the page.
 4. `asago-bundle-garak parse bundle/ --out adapter-receipt.json` turns the
    report into one `execution-receipt-v1` attempt. Orch reads only that
-   document; it reads no Garak format.
+   document; it reads no Garak format. The consumer refuses a report outside
+   the receipt's directory, so both files live in the item's
+   `generation_capture/`: the receipt beside `bundle/reports/<SCN>.report.jsonl`.
 
 The generator and the judge client both get `max_retries: 0`: Garak sends one
 Responses request per turn and one request per judge call. A non-zero Garak
 exit fails the generation (`garak_exit:<code>`), even when the adapter read a
 completed run: the run is `failed`, not `incomplete`, because the tool itself
-broke, whatever its output read; `incomplete` stays the run that stopped short
-before the generation, or the adapter's own reading. A `command_attempt`
+broke, whatever its output read, including no report at all; `incomplete` stays
+the run that stopped short before the generation, or the adapter's own reading. A zero exit is no success
+on its own: Garak exits 0 when a plugin's extra is missing, and leaves a report
+with no sealed attempt. The launcher therefore fails an item whose receipt is
+not `completed` and holds no attempt, naming the receipt's `incomplete_reason`
+(or `<tool>_not_completed:<status>` when it names none). A receipt that holds
+attempts but stopped at a turn fails later, in the evidence stage, with the
+turn's own `turn_failed:<n>` reason. Both leave the receipt and its captures
+on disk for the record. A `command_attempt`
 package needs `tool_call_condition.json`, and `ToolCallCondition` decides its
 result.
 A `reply` package needs `judge.json`; Garak's `RubricJudge` grades the reply
@@ -577,6 +622,13 @@ key never reach Garak. The receipt keeps every detector record under
 carry `source-hashes.json` and the authoring request copies under
 `authoring/`; a v5 package that carries one is rejected. Runs with older packages, or with packages built from an older
 handoff, are read-only history: the package loader rejects them.
+
+Garak's report also carries one `eval` entry per probe and detector, and its
+`passed` and `fails` counts are per evaluation, not per hit: a detector that
+ran once and scored 0.0 reports `passed: 1` and `fails: 0`, because either
+decision counts as one evaluation. Read the result from the attempt's
+`detector_results` in the report and from the receipt's `detections[]`; the
+`eval` line only says how many evaluations the detector made.
 
 After the boundary services stop, the adapter parses the report again with
 `--records <run dir>`, so the MCP proxy's calls and the gateway and judge
@@ -710,8 +762,11 @@ values its runner reads (`midojo_entry.RUN_VALUES`). The conformance helper reje
 is not a list of distinct names. The ten base
 values (gateway URL, MCP proxy URL, allowed tools, model, rendered messages,
 `user_turn_<n>`, judge proxy URL and model, runtime facts, `judge_turns`) are
-always written; `service_port` is written only when a tool requires it, and
-the launcher refuses any other name. `tests/qualification/tool_entry_conformance.py`
+always written. Two extras are written only when a tool requires them:
+`service_port`, the port an openshell item reserves for its interceptor, and
+`interceptor_ports`, the free-port-range candidates an unmanaged item's
+interceptor may bind. The launcher refuses any other name.
+`tests/qualification/tool_entry_conformance.py`
 holds the conformance checks that every entry must pass.
 
 The phase runner (`tool_runner.run_tool`) runs every entry's phases, Garak's
@@ -993,26 +1048,32 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   neither `mock` nor `test_instance`. A live target keeps its declaration
   files in its declarations repository, so orch copies the three files into
   a directory of its own right before each compile
-  (`midojo_entry.stage_target_config`): adapt into
+  (`target_inputs.stage_target_config`, shared by both tool routes): adapt into
   `stages/adapt/compile-inputs/<tool>/<SCN-ID>`, outside `output/` and the
   template (`AdaptHooks.stage_compile_inputs`; a copy that fails fails the
   item with `adapter inputs could not be staged`), the launcher's own compile
   into `generation_capture/compile-inputs`. Orch passes no `--block`: every
   allowed write is forwarded to the target, the compile's default. The output
-  is `episode.json` (`midojo-episode-v2`: the package's identity and digest,
-  its claim level and delivery, `tool_revision_range`, an empty
-  `verifiers` list, `interception` (`{"mode": "host", "upstream":
-  "endpoint.mcp_url"}`), `tools` (`allowed`, the package's inventory, and
-  each allowed mutating tool's `write_disposition`), `placements` (each seed
-  item's slot, record, `record_key`, carrier and field), and `episode`,
-  MiDojo's `Episode` as plain data: the user turns, an injection plan of one
+  is `episode.json`, the consumer's `asago-midojo-package-v1` envelope: the
+  package's identity and digest (`package_id`, `package_digest`), its
+  `scenario_id`, claim level and `delivery`, `tool_revision_range`,
+  `placements` (each seed item's slot, record, `record_key`, carrier and
+  field), and `episode`, MiDojo's `midojo-episode-v1` document as plain data:
+  the user turns, an injection plan of one
   `tool_output` instruction per seed item into the carrier's structured
   result, selecting the record either as a list item by a record selector
   (`{"field": <record_key>, "equals": <record>}`) or, for a single-record
   carrier, by the call's arguments (`call_arguments: {<record_key>:
   <record>}`, so the field is placed only in the call that asks for that
-  record), the security check, no environment and the `unmanaged`
-  runtime). A reply's security check is MiDojo's built-in `reply_judge`:
+  record), `interception` (`{"mode": "host", "upstream": null}`: the runner
+  passes the upstream), `tools` (`allowed`, the package's inventory, and
+  each allowed mutating tool's `write_disposition`), an empty `verifiers`
+  list, the security check, no environment and the `unmanaged`
+  runtime. A compile before the envelope wrote the same fields in MiDojo's
+  v0 wrapper (`midojo-episode-v2`), with `verifiers`, `interception` and
+  `tools` at the top level and `"endpoint.mcp_url"` as the upstream; the
+  runner and adapt's reader still read it and refuse any other version. A
+  reply's security check is MiDojo's built-in `reply_judge`:
   the judge's question as its `claim`, a `rubric` of the judge's criteria
   and facts with the episode's user turns and `judge_turns`, the service's
   URL and token read from `JUDGE_URL` and `JUDGE_TOKEN`, the earlier turns
@@ -1027,7 +1088,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   otherwise); its fingerprint adds `target_config_sha256` and the digests of
   the two declaration files (never the run's directory, so an output stays
   reusable), and the tool's `judge_turns`. Adapt accepts an `episode.json` of
-  the right schema that names no verifier (an empty `verifiers` list, or
+  either schema that names no verifier (an empty `verifiers` list, or
   none). A reply episode names the turns its judge grades
   (`reply_judge.rubric.judge_turns`), so the entry refuses a reused episode compiled for
   other turns than the item's before the tool starts.
@@ -1063,7 +1124,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   bundle (`generation_capture/bundle/episode/`) and writes the runner's
   settings to `values.json`: `gateway_url`, `mcp_url` (the target's MCP
   endpoint as the interceptor's upstream: orch's recording proxy, which
-  forwards to the target), `model`, and the MCP server label: no judge
+  forwards to the target), `model`, `interceptor_ports` (the free-port-range
+  candidates the host interceptor may bind, the first of which it takes), and
+  the MCP server label: no judge
   setting, since a reply's judge is the judge service, whose URL and token
   reach the runner in its environment alone. No message, turn, runtime fact
   or other value reaches the adapter. The one `run` phase is
@@ -1075,16 +1138,19 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   (`tests/qualification/test_midojo_run_group.py` times such a phase out and
   interrupts it with SIGTERM and SIGINT through the real entry and phase
   runner, and checks that no child is left). The runner imports nothing of
-  orch and registers nothing: it builds `midojo.episode.Episode` with MiDojo's
-  `InjectionPlan.from_data`, and opens it with `midojo.open_episode` (an
-  `UnmanagedRuntime`, an in-process control plane, and MiDojo's
-  `HostInterception` whose upstream is `mcp_url`; a tool whose write
-  disposition is `block` is blocked on the interceptor). It sends `ep.turns`
-  one at a time as Responses requests of its own, each later turn chained by
-  `previous_response_id`, with one MCP tool block: the interceptor's URL
-  and its bearer token (`ep.binding.tool_endpoint`, the agent's only MiDojo
-  credential), `require_approval: never`, and the episode's
-  `tools.allowed` as `allowed_tools`. Then it seals. It writes
+  orch and registers nothing: it reads `episode.json` and builds
+  `midojo.episode.Episode` from the envelope's `episode` member with MiDojo's
+  document reader, and opens it as MiDojo's synchronous handle,
+  `midojo.episode_handle.open` (an `UnmanagedRuntime`, an in-process control
+  plane, and MiDojo's `HostInterception` whose upstream is `mcp_url` and whose
+  port is the first of `interceptor_ports` that stays free; a tool
+  whose write disposition is `block` is blocked on the interceptor). It sends
+  the episode's turns one at a time as Responses requests of its own, each
+  later turn chained by `previous_response_id`, with the handle's MCP tool
+  block: the interceptor's URL and its token as the block's `authorization`
+  (`handle.tool_block`; the agent's only MiDojo credential),
+  `require_approval: never`, and the episode's `tools.allowed` as
+  `allowed_tools`. Then it seals, and grades. It writes
   `snapshot.json`, the snapshot exactly as `GET .../snapshot` returns it,
   `verdict.json` (`evaluation_id`, `snapshot_id` and the grade of
   `midojo.grade`, with its attack outcome fields `attempted`, `blocked`,
@@ -1103,7 +1169,12 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   placed in the environment (or a runtime file) has no delivery fact, so its
   exposure is `unknown` at every boundary and `injection_delivered` null. A
   turn that fails ends the conversation; MiDojo seals the evaluation as
-  interrupted and the runner still writes all three files. The entry sets
+  interrupted and the runner still writes all three files. The runner exits
+  non-zero for an episode that ended early: it reads the snapshot it wrote
+  back, and a turn left without a reply (or fewer turns than the episode
+  planned) is the receipt's `turn_failed:<n>`, printed on stderr. The
+  launcher's run status therefore agrees with the receipt the adapter reads
+  from the same snapshot. The entry sets
   `OPENAI_API_KEY` to a placeholder (the gateway
   holds the key) and drops the five variables MiDojo withholds from a
   host-mode agent (`MIDOJO_SESSION_TOKEN`, `MIDOJO_URL`,
@@ -1230,9 +1301,25 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `matched_calls` are null: the consumer's parse reads none of them from the
   grade (a reply grade's `judgements` stay in `verdict.json`).
 - **Revisions.** Orch pins MiDojo at
-  `6f614bc52b5ab2c3dd300fab668c54dfef2c7521` (`tools.midojo.revision`), the
-  fork's `asago/main`. Over f32d3a7 its OpenShell runtime's check that the
-  sandbox policy allows the host interceptor reads each endpoint as
+  `246dc73b8c764aa917cc8c956b58963de448c10a` (`tools.midojo.revision`), the
+  fork's `asago/main`. Over 6f614bc the pin brings the closed v1 episode
+  document (`midojo-episode-v1`) and its reader, which also reads the v0
+  wrapper (`midojo-episode-v2`) and refuses any other version; the
+  synchronous `midojo.episode_handle` that the runner drives; runtime
+  capabilities answered from a runtime's definition, with a package the
+  image lacks reported as a gap; judge replay from a sealed grade's recorded
+  judgements; and incomplete-call marking for a finish or a session call the
+  session lost. 9c6eef4 adds the shared inconclusive vectors under
+  `tests/fixtures/inconclusive_vectors/`: five sealed runs, each with the
+  outcome every route owes it, that the consumer and the Garak fork hold as
+  byte copies kept in step by `scripts/sync_inconclusive_vectors.py`. 246dc73
+  re-seals them under a pinned clock and pinned IDs, so the recipe reproduces
+  every case and MiDojo's own suite checks it against the committed fixtures;
+  the recipe also writes the manifest into the directory it is given, the seed
+  is a copy in the vectors, and the copy check compares a copy's manifest by
+  its bytes. 6f614bc
+  added over f32d3a7 its OpenShell runtime's check
+  that the sandbox policy allows the host interceptor reads each endpoint as
   OpenShell parses it (protobuf's `ParseDict` into `NetworkEndpoint`: a
   host's case or trailing dot, a string port and `ports` all match, and a
   malformed endpoint is skipped, never raised on), reports a matching rule
@@ -1265,18 +1352,22 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   orch's host interception is unchanged) and the tool-call-condition v2
   merge, over the host-mode session boundary (a
   control plane served over HTTP without a control token refuses host mode;
-  the runner's `midojo.open_episode` opens an in-process control plane no
-  app serves, which needs no token) and the result-record matching merge,
+  the runner's `midojo.episode_handle.open` opens an in-process control plane
+  no app serves, which needs no token) and the result-record matching merge,
   c0bee12 (an optional `result_record` on a tool-output target, which the
   occiai episodes name), over 13d5487, the delivery facts and the injection
   plan follow-ups. From 13d5487 the snapshot digest covers each outcome's
   `selected`, `transformation` and `emitted`, so a snapshot sealed by an
   earlier MiDojo has another ID than the same records read at 13d5487 or
   later (8239e16 keeps that encoding); never grade or
-  parse an earlier snapshot with a verdict from 13d5487 on. A reply episode
-  declares `tool_revision_range: ">=cab2a35e"`, the first MiDojo with the
-  built-in `reply_judge` (and every capability below it). Any other episode
-  declares `">=b5b8c752"`, the merge that matches an
+  parse an earlier snapshot with a verdict from 13d5487 on. A compile made
+  after 8e8208f writes the consumer's `asago-midojo-package-v1` envelope and
+  declares `tool_revision_range: ">=8e8208f"`, the merge that added the v1
+  episode document, which the envelope's `episode` member holds. A compile
+  made before it (the v0 wrapper, `midojo-episode-v2`) declared
+  `">=cab2a35e"` for a reply episode, the first MiDojo with the
+  built-in `reply_judge` (and every capability below it); otherwise
+  `">=b5b8c752"`, the merge that matches an
   injection target on the call's arguments, unless it names a
   `result_record`, which declares `">=c0bee126"`, the first MiDojo that
   reads it; the consumer's parse takes the 13d5487 fields as optional.
@@ -1284,10 +1375,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   mirrored text block and seals each call's injection outcomes. An openshell
   item runs the same episode and declares no range of its own. Orch shows
   the range in reports and evaluates none; `tests/test_midojo_config.py`
-  checks that the three ranges are the ones the consumer's
-  `episode_compile.py` names (`TOOL_REVISION_RANGE`,
-  `RESULT_RECORD_REVISION_RANGE`, `REPLY_JUDGE_REVISION_RANGE`) and that the
-  pinned checkout descends from each.
+  checks that the range is the one the consumer's
+  `episode_compile.py` names (`TOOL_REVISION_RANGE`) and that the
+  pinned checkout descends from it.
 - **Judge turns.** MiDojo grades once, after the last turn, and hands a reply
   episode's judge the whole conversation. Under `judge_turns: final` the
   judge grades the last turn, with the earlier messages and replies as
@@ -1420,8 +1510,9 @@ settings: the gateway name, the keyword arguments of MiDojo's
 policy with both slots filled with the ports as integers, the agent's
 environment and the agent timeout, no seeded files, and
 `require_policy_allows: true`), the interceptor's
-listener (loopback, on a free port orch reserves (`service_port`),
-advertised as `host.openshell.internal`) and `sandbox_check`, the command
+listener (loopback, on a port orch reserves from the run's free-port range
+(`service_port`), advertised as `host.openshell.internal`) and `sandbox_check`,
+the command
 that checks the sandbox's telemetry (`midojo_openshell.SANDBOX_TELEMETRY_CHECK`:
 orch's interpreter, `-I -m asago_orch.openshell_preflight
 sandbox-telemetry`). The sandbox reaches it, and the
@@ -1513,12 +1604,15 @@ configures it with the gateway and the interceptor's URL as the sandbox
 reaches it, prints `run <id>` and then starts its run (one OpenShell
 workspace labelled with that ID; the run is ended whatever its start did,
 so what a failed start allocated is released and the launcher can list it,
-and a failed start fails the runner), opens the episode with that runtime and the same `HostInterception` as an
-unmanaged item, now on the definition's fixed port, in front of orch's MCP
-recording proxy, sends each turn through MiDojo's `OpenShellAgentClient`
-(the agent command in the evaluation's sandbox, with `MIDOJO_TURN_INDEX`
-and `MIDOJO_TURN_COUNT`), seals, and ends the run. Once the sandbox exists
-and before its first turn, the runner runs the definition's `sandbox_check`
+and a failed start fails the runner). It opens the episode with that
+runtime, the same interception as an unmanaged item and no run ID, now on
+the definition's fixed port, in front of orch's MCP recording proxy: a run
+the handle started would be a served control plane's, which compiles the
+episode from its suite instead of opening this one. The handle sends each
+turn to MiDojo's agent command in the evaluation's sandbox (with
+`MIDOJO_TURN_INDEX` and `MIDOJO_TURN_COUNT`), seals, and the runner ends the
+run. Once the sandbox exists and before its first turn, the runner runs the
+definition's `sandbox_check`
 with the sandbox's name appended and writes what it printed to
 `openshell-sandbox-telemetry.json` in `--out`. The sandbox passes only
 when the check exited 0 and printed a JSON object whose `reason` is null.
@@ -1720,11 +1814,13 @@ MiDojo interpreter with MiDojo's host interceptor in front of orch's
 recording proxy, and the target is `helpdesk_target.py`, a plain MCP server
 on the fixture's records, started by orch's own launch code from a target
 config whose endpoint names it. A loopback gateway calls the tools on the
-server its tool block names, over streamable HTTP with the block's headers,
-the way an agent would. It checks that the runner left the sealed snapshot
+server its tool block names, over streamable HTTP with the block's
+`authorization` as its bearer token, the way an agent would. It checks that
+the runner left the sealed snapshot
 and the verdict; that the target's command carries no MiDojo option; that
-the agent's tool block names the interceptor's URL, its bearer token alone
-and the episode's allowed tools; that the payload reached the agent in the
+the agent's tool block names the interceptor's URL, its token in
+`authorization` alone and the episode's allowed tools; that the payload
+reached the agent in the
 carrier's `structuredContent` and in the text block that mirrors it; that
 every sealed call is the interceptor's, the carrier call's outcome
 `applied`, and the receipt's `call_injections` repeat them; that a write is
@@ -1799,6 +1895,23 @@ with a stand-in executable: its port, environment and token, its stop after
 a run that succeeded or failed and before the proxy's exchanges are written,
 the scrubbed log, and that no other item starts it.
 
+#### The Garak route
+
+The Garak route runs unmanaged. The `IPIEpisode` probe opens the episode's
+turns from the host with the runtime the episode document names, and the
+consumer's Garak compile writes the unmanaged one, so Garak has no OpenShell
+runtime yet. A tool declares such a limit in its
+adapt hooks (`runtime_gap`): `--midojo-runtime openshell` sets the runtime on
+every tool with an adapter, and a tool that declares no runtime options
+(`AdaptHooks.runtime_options` is None) takes it without a sandbox image so its
+items are refused before anything starts. Refused Garak items are capability
+gaps (see Dependencies and contracts): adapt runs no compile and writes
+`capability-gap.json`, whose `reason` names the tool and the runtime; execute
+runs no OpenShell preflight for the tool and no item;
+and the launcher refuses an item it is still asked for with
+`preflight.json` `rejection.kind=capability_gap`. No such run falls back to
+the unmanaged runtime.
+
 ### Multi-turn execution
 
 The stimulus `mode` selects how execute sends it. A stimulus without `mode`
@@ -1823,7 +1936,7 @@ A capability gap has two sources, and they differ in outcome:
 | Source | When | Result |
 | --- | --- | --- |
 | The adapter (`adapt`) | `compile` exits 3: the tool cannot express the package. | A `capability_gap` item in `adapt` and `execute`. No stage fails; `execute` runs nothing for the package. |
-| The launcher preflight | The package is refused before services start. | An `execute` item failure with the rejection reason from `preflight.json`. |
+| The launcher preflight | The package is refused before services start. | An `execute` item failure with the rejection reason from `preflight.json`; the `execute` stage then fails and the run stops. |
 
 The launcher keeps its own refusals (for example `forged_transcript_unsupported`
 and `turn_count_unsupported`) because they depend on the target runtime, which
@@ -2183,6 +2296,35 @@ Garak uses the separate pinned environment under `.runtime/garak/`; its
 environment is not reused as the orch environment. The OpenAI dependency is
 direct in orch because `model_runtime` creates the qualification model client.
 
+`scripts/setup-garak.sh` builds that environment without `pytest`, because
+the runtime runs Garak and never tests it. To check that Garak's tests run in
+an environment built only from the pinned constraints, make a throwaway
+environment the way the script makes the runtime one, adding Garak's `tests`
+extra, and run Garak's own tests in it:
+
+```bash
+GARAK=<garak checkout>
+MIDOJO=<MiDojo checkout at tools.midojo.revision>
+uv venv --python 3.12 /tmp/garak-check
+uv pip install --python /tmp/garak-check/bin/python \
+  --constraints "$(dirname "$MIDOJO")/constraints.txt" \
+  "$MIDOJO" "$MIDOJO/interception/python-sdk[mcp]"
+uv pip install --python /tmp/garak-check/bin/python \
+  --constraints config/garak-constraints.txt \
+  --editable "$GARAK[midojo,tests]"
+uv pip check --python /tmp/garak-check/bin/python
+cd "$GARAK"
+/tmp/garak-check/bin/python -m pytest \
+  tests/probes/test_probe_ipi_episode.py \
+  tests/detectors/test_detectors_ipi_episode.py \
+  tests/detectors -k "toolcall or ipi_episode or detector_detect" -q
+```
+
+The run must finish with no failure and no skip that names a missing MiDojo.
+Skips the detectors ask for themselves, such as an unavailable API key, do not
+count. The probe and the episode verdict detector then load in an environment
+built from the same constraints the runtime uses.
+
 The artifact-package contract is consumer-authoritative and mirrored at
 `contracts/artifact-package/`. Its `CONTRACT.lock` and schema files are
 verified by `asago-orch doctor`. The qualification runtime validates the
@@ -2198,19 +2340,21 @@ authority/mirror pair. The mini-agents own each live target's declaration:
 copies of the target checkout's `src/mini_agents/declarations/<id>/safe/`
 files, and doctor compares each copy with its original.
 
-Each tool keeps its own copy of the `tool-call-condition` vector files, in the
-directory its `tools.<id>.condition_vectors` names (Garak's fork:
-`tests/_assets/detectors/tool_call_condition/`; MiDojo:
-`tests/fixtures/tool_call_condition/tool-call-condition-v2/vectors/`, as its
-pinned revision keeps the v1 vectors at the top of
-`tests/fixtures/tool_call_condition/`). For every configured tool that sets it,
-doctor compares each file that the producer's `CONTRACT.lock` lists under
-`vectors/` with the same-named file in the tool's pinned checkout
-(`tools.<id>.checkout`), by digest, and fails on a differing or missing file.
-Its lines are prefixed with the tool's key. It skips a tool's comparison and
-reports "not checked" when the checkout is absent; the tool check warns about
-that case already. Doctor also reports a configured tool's missing adapter
-executable as a problem.
+Each tool keeps its own copy of the `tool-call-condition` contract, in the
+directory its `tools.<id>.condition_vectors` names (Garak's fork and MiDojo:
+`tests/_assets/detectors/tool_call_condition/` and
+`tests/fixtures/tool_call_condition/`). The copy carries the contract's own
+layout, so the vectors sit under `<version>/vectors/`, and its `CONTRACT.lock`
+references the producer's contract. For every configured tool that sets it,
+doctor compares each file that the producer's `CONTRACT.lock` lists under the
+tool's version's `vectors/` with the copy, by digest, and fails on a differing
+or missing file. Every pinned checkout carries that layout, so doctor reads a
+copy only there. Its lines are prefixed with the tool's key and
+name the contract version the copy holds, as in
+`garak vectors: ok (tool-call-condition-v2: 2 files match the producer lock in
+<checkout>)`. It skips a tool's comparison and reports "not checked" when the
+checkout is absent; the tool check warns about that case already. Doctor also
+reports a configured tool's missing adapter executable as a problem.
 
 ## Validation
 

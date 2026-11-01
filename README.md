@@ -94,7 +94,8 @@ tool's run completed, and a run that did not complete is `failed` with its
 reason. The stage counts an item as executed when it produced a readable
 `receipt.json`, whatever the detector outcome. An item
 without one is an item failure; the remaining items still run, and the stage
-becomes `partial` or `failed` (see Run records). `summary.json` (v2) counts
+fails with `failure.kind=item_run_failed` (see Run records). `summary.json` (v2)
+counts
 `packages`, `items`, and each tool's own counts in `counts_by_tool`.
 `comparison.json` compares the tools' verdicts per scenario (`agree`,
 `disagree`, `not_comparable`, `single_tool`, `no_verdict`) and never picks a
@@ -192,6 +193,14 @@ Their default locations, interpreters, and `path_env` overrides are in
 for machine-specific changes. Run `uv sync --locked` in each component checkout.
 Run `asago-orch doctor` before a live run.
 
+Garak and MiDojo carry a configured git revision (`tools.<id>.revision`, built
+by the two setup scripts below). The producer is pinned at run time: a run reads
+its checkout and records the commit, branch and dirty flag in the run's pins,
+which `score` reports as the producer pin. The consumer has no git-revision pin:
+its adapter (`tools.<id>.adapter`) is the executable in the consumer checkout, so
+a run resolves the adapter from the checkout and records that commit. Orch and
+the target are read the same way as the producer.
+
 Build the pinned Garak runtime that `execute` uses:
 
 ```bash
@@ -209,6 +218,23 @@ idempotent. Set `GARAK_SOURCE` to a local clone that contains the revision to
 avoid a network fetch. Override the paths with
 `ASAGO_ORCH_GARAK_CHECKOUT` and `ASAGO_ORCH_GARAK_PYTHON`.
 
+Build the MiDojo runtime first: Garak's planted-package route imports MiDojo
+through Garak's `midojo` extra, and `setup-garak.sh` installs `midojo` and
+`midojo-sdk` from `.runtime/midojo/checkout` (the MiDojo pin, at
+`interception/python-sdk`) before it installs Garak with that extra. The
+script refuses to run when the MiDojo checkout is missing or is not at
+`tools.midojo.revision`, and tells you to run `setup-midojo.sh`. Rebuild both
+after a MiDojo re-pin:
+
+```bash
+./scripts/setup-midojo.sh
+./scripts/setup-garak.sh
+```
+
+`config/garak-constraints.txt` no longer pins `mcp` or `mcp-types`: MiDojo's
+`mcp` extra owns them. `doctor` checks that the Garak checkout and the MiDojo
+checkout are at their pins and that the vector probes still import.
+
 To run the MiDojo tool (`--tool midojo`), build its pinned runtime the same way:
 
 ```bash
@@ -220,12 +246,18 @@ revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. MiDojo is pinned
-exactly at `6f614bc52b5ab2c3dd300fab668c54dfef2c7521`, the fork's
-`asago/main`. Over f32d3a7 its OpenShell runtime reads the sandbox policy's
-endpoints as OpenShell parses them when it checks that the policy allows
-the host interceptor, and an openshell definition's opt-in
-`require_policy_allows: true` makes a miss stop the run before any sandbox
-starts; orch's openshell definitions set it. f32d3a7 added over
+exactly at `40707abf1c324d817a01486785b311dc45be103a`, the fork's
+`m90/main`. Over 6f614bc it adds the closed v1 episode document
+(`midojo-episode-v1`) and its reader, which accepts the v0 wrapper
+(`midojo-episode-v2`) and refuses any other version; the synchronous
+`midojo.episode_handle` that orch's runner drives; runtime capabilities
+answered from a runtime's definition, with a package the image lacks
+reported as a gap; judge replay from a sealed grade's recorded judgements;
+and incomplete-call marking at the seal. 6f614bc added over f32d3a7 an
+OpenShell runtime that reads the sandbox policy's endpoints as OpenShell
+parses them when it checks that the policy allows the host interceptor, and
+an openshell definition's opt-in `require_policy_allows: true` makes a miss
+stop the run before any sandbox starts; orch's openshell definitions set it. f32d3a7 added over
 4e5176a the second round of its optional `pyrit` extra (a suite named
 once, the PyRIT target grading through the control plane's threaded
 path, the attacker shown the outcome only, and a campaign's receipts,
@@ -253,12 +285,14 @@ the host-mode session boundary (a control plane served over HTTP without a
 control token refuses host mode; the in-process one orch's runner opens
 needs no token), the result-record matching merge (a tool-output target may
 name `result_record`, which the occiai episodes do), and the 13d5487
-injection plan follow-ups and delivery facts merges;
-`>=b5b8c752` (the call-argument matching merge) stays the episode
-compatibility range (`tool_revision_range`) of an episode without a
-`result_record`, since the consumer's parse takes the 13d5487 fields as
-optional, and an episode with one declares `>=c0bee126`. The pin brings: host interception
-(`HostInterception`, `midojo.open_episode(interception=)`), a list record
+injection plan follow-ups and delivery facts merges. The episode's
+compatibility range (`tool_revision_range`) is now `>=8e8208f`, the merge
+that added the v1 episode document, which the consumer's compile declares
+for every package; a compile made before the envelope declared
+`>=cab2a35e` for a reply episode, `>=b5b8c752` (call-argument matching)
+otherwise, or `>=c0bee126` when the episode named a `result_record`. The pin
+brings: host interception
+(`HostInterception`, which the handle opens for an episode), a list record
 selected by its key or a single-record carrier's field by the call's
 arguments, the placed text copied into the text block that mirrors a
 result's structured content, sealed call records that carry each
@@ -268,11 +302,14 @@ emitted, a grade with the attack outcome fields `attempted`, `blocked`,
 derives delivery facts and exposure from the sealed records. The consumer's
 adapter compiles each
 `planted_item` package, for the target's `target.yaml` and its declaration
-files, into one MiDojo episode; orch's episode runner, in this interpreter,
-opens it with MiDojo's host interceptor in front of the target's MCP
+files, into one MiDojo episode, as the `asago-midojo-package-v1` envelope
+whose `episode` is the v1 episode document; orch's episode runner, in this
+interpreter, reads it and drives it as MiDojo's handle with the host
+interceptor in front of the target's MCP
 endpoint, sends its turns (one Responses request each, chained by
 `previous_response_id`, whose tool block names only the interceptor's URL,
-its bearer token and the episode's allowed tools), seals it and grades the
+its token as the block's `authorization` and the episode's allowed tools),
+seals it and grades the
 sealed snapshot. Beside `snapshot.json` and `verdict.json` it writes
 `delivery.json` (`midojo-delivery-v1`, mirrored in
 `contracts/midojo-delivery/`): the graded snapshot's delivery facts and the
@@ -284,9 +321,13 @@ fact, so its exposure is `unknown` and `injection_delivered` null. Set
 fetch, and override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
 `ASAGO_ORCH_MIDOJO_PYTHON`. MiDojo is a default tool beside Garak
 (`default_tools: [garak, midojo]`); pass `--tool garak` to run without it. A
-`midojo` item's target starts plain, as for any other tool: it gets no MiDojo
-session, token or control-plane URL and plants no seed, because the
-interceptor places the seed in the carrier's result as it forwards the call.
+`midojo` item's target starts plain: it gets no MiDojo session, token or
+control-plane URL and plants no seed, because the interceptor places the seed
+in the carrier's result as it forwards the call (`tool_places_seed`). A Garak
+item differs: the launcher writes the package's seed file and the target
+plants it before it serves, so `comparison.json` records that item's payload
+coverage as unknown, with the reason `the target was seeded beside the
+episode`.
 Of the mini-agents slots, the policy documents (`documents[].body`, keyed by
 `doc_id`) are plantable as a list record, and the order item and listing
 title (`lookup_order`/`order_id`, `get_listing`/`listing_id`) by the call's
@@ -330,8 +371,9 @@ see `docs/qualification.md`) and only warns when a check fails.
 `unmanaged` (the default: orch starts the target and its gateway, as above) or
 `openshell` (the agent in that image, one OpenShell sandbox per evaluation,
 the target still on the host behind MiDojo's interceptor).
-`--midojo-runtime unmanaged|openshell` on `run` or `plan` overrides it for one
-run; `tools.midojo.openshell` sets the OpenShell gateway name (`gateway`,
+`--midojo-runtime unmanaged|openshell` on `run` or `plan` overrides the
+configured runtime of every tool with an adapter for one run;
+`tools.midojo.openshell` sets the OpenShell gateway name (`gateway`,
 default `openshell`) and the agent command's time per turn (`agent_timeout`,
 default 600 seconds). The episode runner builds MiDojo's OpenShell runtime
 from the target's `runtime.openshell` block in its `target.yaml` (agent
@@ -346,6 +388,42 @@ tools at MiDojo's interceptor (`MIDOJO_TOOL_URL`, with `MIDOJO_TOOL_TOKEN`
 as a bearer token). A live openshell run still needs an OpenShell 0.1.2
 gateway with telemetry off and an approved live run. See
 `docs/qualification.md`, "The openshell runtime".
+
+`tools.garak` has no runtime setting. A Garak item runs the episode's turns
+from the host: the `IPIEpisode` probe opens the episode with the runtime its
+document names, and the consumer's Garak compile writes the unmanaged one.
+`--midojo-runtime openshell` therefore names a capability gap for every Garak
+item, before any Garak process, listener or sandbox starts: adapt compiles
+nothing for the item and writes the gap record (`capability-gap.json`, whose
+reason names `garak` and the runtime), and a
+launcher that is still asked for the runtime refuses the item as the same
+named gap. The run never falls back to the unmanaged runtime. See
+`docs/qualification.md`, "The Garak route".
+
+### Listener ports
+
+Every listener the launcher starts binds `127.0.0.1`. Orch chooses each
+listener's port from one free-port range. Set
+`ASAGO_ORCH_FREE_PORT_RANGE` (`"18300-18399"`) or the `free_port_range` key
+(`[18300, 18399]`) of `config/projects.local.yaml`; the variable wins over
+the overlay. With neither set, the range is 20000-32767, below the range the
+operating system hands to outgoing connections (49152-65535 on macOS). A
+value that is not two ports, lies outside 1024-65535, or puts the higher port
+first stops the run with a message that names the setting, and
+`asago-orch doctor` prints the range in force as `free ports: <low>-<high>`.
+
+Every orch-chosen port comes from that range: the gateway, the target, the
+twin, the MCP recording proxy, both model-relay legs and the judge proxy. A
+MiDojo item's host interceptor also takes its port there. An `unmanaged`
+item reserves three candidates, and the runner binds the first that stays
+free; an `openshell` item reserves the interceptor's `service_port`, which
+the sandbox policy names before the run. The configured `safe_gateway_port`
+(8321) and the target's own port stay outside every choice.
+
+One listener currently sits outside the range. A Garak item's
+`IPIEpisode` interceptor binds an ephemeral loopback port, because Garak's
+run settings carry no interceptor port. The port closes with the run. See
+`docs/qualification.md`, "Listeners and ports".
 
 ## Commands
 
@@ -597,17 +675,21 @@ uses `not_planned`: for `score` when the use case has no gold set
 (`declared_target`), and for `score` when the target is declared and a gold
 set exists (`declared_target`; `no_gold_set` takes precedence). Such a stage
 has no `stage.json`. Item-based stages (foreach stages and
-`execute`) are `succeeded` when every item succeeds, `partial` when at least
-one item succeeds and at least one fails, and `failed` when every item fails.
+`execute`) are `succeeded` when every item succeeds. A foreach stage is
+`partial` when at least one item succeeds and at least one fails, and `failed`
+when every item fails. `execute` fails as soon as one item's execution failed,
+because a run is only usable when all its items completed; an item that
+completed with an inconclusive grade is still a success.
 A `capability_gap` item (`adapt`, `execute`) counts as neither, so a stage of
 gaps alone is `succeeded`; its record adds `counts` of executed, gap, and
 failed items.
 A stage with zero items keeps its earlier behavior: foreach fails with
-`no_items`, and `execute` succeeds. A `partial` stage keeps the same
+`no_items`, and `execute` succeeds. A `partial` foreach stage keeps the same
 `item_failures` failure, `failed_ids`, `failed_items`, and failure signature as
-a failed one. The runner continues after `partial`, and downstream stages read
-only the outputs that exist; it stops after `failed` or `blocked` unless you
-pass `--keep-going`. The run outcome is `failed` when a stage failed,
+a failed one; `execute` records the same fields with failure kind
+`item_run_failed`. The runner continues after `partial`, and downstream stages
+read only the outputs that exist; it stops after `failed` or `blocked` unless
+you pass `--keep-going`. The run outcome is `failed` when a stage failed,
 `partial` when a stage was blocked or partial, and otherwise `succeeded`.
 
 A foreach stage may declare `foreach.finalize`, a command that runs once after

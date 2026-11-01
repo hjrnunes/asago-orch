@@ -25,6 +25,7 @@ import http.client
 import json
 import socket
 import threading
+from collections.abc import Iterable
 from pathlib import Path
 from typing import Any, Protocol
 from urllib.parse import parse_qs, urlsplit
@@ -410,8 +411,14 @@ class McpRecordingProxy(LoopbackService):
 
     handler = _Handler
 
-    def __init__(self, upstream_url: str, sink: CallSink | None = None) -> None:
-        super().__init__()
+    def __init__(
+        self,
+        upstream_url: str,
+        sink: CallSink | None = None,
+        *,
+        excluded: Iterable[int] = (),
+    ) -> None:
+        super().__init__(excluded=excluded)
         self.retarget(upstream_url)
         self.recorder = McpCallRecorder(sink)
         self._lock = threading.Lock()

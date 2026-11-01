@@ -20,7 +20,7 @@ from __future__ import annotations
 import json
 import threading
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from http.server import BaseHTTPRequestHandler
 from pathlib import Path
 from typing import Any
@@ -186,8 +186,9 @@ class ModelRelay(LoopbackService):
         meter: ModelMeter,
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
+        excluded: Iterable[int] = (),
     ) -> None:
-        super().__init__()
+        super().__init__(excluded=excluded)
         parts = urlsplit(upstream_base_url)
         self._origin = f"{parts.scheme}://{parts.netloc}"
         self._base_path = parts.path.rstrip("/")
