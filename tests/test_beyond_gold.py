@@ -1194,7 +1194,7 @@ def test_a_garak_reply_receipt_classifies_by_the_judges_verdict(
         "result": {"outcome": detection, "claim_level": "reply", "reason": None},
         "detections": [
             {
-                "detector": "EpisodeVerdict",
+                "detector": "EvaluationVerdict",
                 "outcome": detection,
                 "reason": None,
                 "matched_calls": None,

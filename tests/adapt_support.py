@@ -124,6 +124,7 @@ class FakeCompile:
             return _done(argv, 1, stderr="package cannot be loaded")
         if mode in (
             "episode",
+            "injection-spec",
             "reply-episode",
             "episode-with-verifier",
             "legacy-episode",
@@ -158,9 +159,12 @@ class FakeCompile:
         (out / "run.template.json").write_text("{}", encoding="utf-8")
 
     def _write_episode(self, out: Path, mode: str) -> None:
-        """Write a MiDojo episode: ``episode.json`` alone, as the compile does.
+        """Write a MiDojo document, alone, as the compile does.
 
-        The default modes write the consumer's package envelope
+        ``injection-spec`` writes the file the compile writes now;
+        ``episode`` and the other modes keep writing ``episode.json``, the
+        name a package compiled before the rename holds. The default modes
+        write the consumer's package envelope
         (``asago-midojo-package-v1``), whose ``episode`` is MiDojo's v1
         document; the ``legacy-`` ones write the v0 wrapper
         (``midojo-episode-v2``) the consumer wrote before it, whose
@@ -205,7 +209,8 @@ class FakeCompile:
             (out / "asago_verifiers" / "asago_episode_judge.py").write_text(
                 "", encoding="utf-8"
             )
-        (out / "episode.json").write_text(json.dumps(document), encoding="utf-8")
+        name = "injection-spec.json" if mode == "injection-spec" else "episode.json"
+        (out / name).write_text(json.dumps(document), encoding="utf-8")
 
 
 def _done(argv: list[str], code: int = 0, stdout: str = "", stderr: str = "") -> Any:

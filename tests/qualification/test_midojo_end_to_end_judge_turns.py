@@ -100,7 +100,7 @@ def test_the_conversation_makes_one_judge_request_per_judged_turn(
     assert security["rubric"]["judge_turns"] == judge_turns
     assert item.episode["episode"]["verifiers"] == []
     assert sorted(path.name for path in item.entry.episode_dir.iterdir()) == [
-        "episode.json"
+        "injection-spec.json"
     ]
     assert len(item.gateway.requests) == item.planned == len(TURNS)
     assert document["execution_status"] == "completed"

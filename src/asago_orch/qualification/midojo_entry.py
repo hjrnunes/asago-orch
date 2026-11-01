@@ -1,28 +1,32 @@
-"""The MiDojo entry: the consumer's episode adapter and orch's episode runner.
+"""The MiDojo entry: the consumer's injection-spec adapter and orch's runner.
 
 The consumer's adapter (``asago-bundle-midojo``) compiles a ``planted_item``
-package, for the target's config, into one resolved MiDojo episode:
-``episode.json``, alone. The document is the consumer's package envelope
-(``asago-midojo-package-v1``), whose ``episode`` is MiDojo's v1 episode
-document (``midojo-episode-v1``); the v0 wrapper the adapter wrote before
-(``midojo-episode-v2``) is still read. A reply package's check is MiDojo's
-built-in ``reply_judge``, so no verifier code comes with it and the episode's
-``verifiers`` list is empty. The compile reads
+package, for the target's config, into one resolved injection spec:
+``injection-spec.json``, alone. The document is the consumer's package
+envelope (``asago-midojo-package-v1``), whose ``episode`` is MiDojo's
+injection spec document; the v0 wrapper the adapter wrote before the rename
+(``midojo-episode-v2``) and the pre-rename file name (``episode.json``) are
+still read. A reply package's check is MiDojo's built-in ``reply_judge``, so
+no verifier code comes with it and the injection spec's ``verifiers`` list is
+empty. The compile reads
 ``tools-list.json`` and ``runtime-spec.yaml`` beside the ``target.yaml`` it
 is given, and a live target keeps those two in its declarations repository,
 so orch stages the three files in a directory of its own before each compile
 (:func:`stage_target_config`). The compile takes ``--judge-turns``, the turns
-a reply's judge grades, so a reused episode compiled for other turns than the
-item's is refused before the tool starts. The adapter has no
-``instantiate``: the episode is fixed by the package and the target config.
+a reply's judge grades, so a reused injection spec compiled for other turns
+than the item's is refused before the tool starts. The adapter has no
+``instantiate``: the injection spec is fixed by the package and the target
+config.
 
-The entry copies the episode into the item's concrete bundle and runs
+The entry copies the injection spec into the item's concrete bundle and runs
 ``midojo_episode_runner.py`` in MiDojo's interpreter. The runner builds
-``midojo.episode.Episode`` from the package's episode and drives it through
-MiDojo's synchronous handle (``midojo.episode_handle.open``): the handle
+``midojo.injection_spec.InjectionSpec`` from the package's document and
+drives it through MiDojo's synchronous handle
+(``midojo.injection_spec_handle.open``): the handle
 opens MiDojo's host interceptor in front of the target's MCP
 endpoint (orch's MCP recording proxy, which forwards to the target), gives
-the agent the interceptor's ``tool_block()``, sends the episode's turns to it
+the agent the interceptor's ``tool_block()``, sends the injection spec's
+turns to it
 through the gateway, and seals. The runner leaves ``snapshot.json``,
 ``verdict.json`` (MiDojo's ``midojo-verdict-v1`` document) and
 ``delivery.json`` (its delivery facts and the plan's exposure,
@@ -30,7 +34,7 @@ through the gateway, and seals. The runner leaves ``snapshot.json``,
 The target runs plain: it gets no MiDojo session, token or control-plane
 URL, and neither does the agent, whose MCP tool block carries the
 interceptor's URL and its bearer token as the block's ``authorization``. A
-reply episode's ``reply_judge`` asks
+reply injection spec's ``reply_judge`` asks
 the consumer's judge service as MiDojo grades: the launcher runs it for the
 item (``judge_service.JudgeService``) and gives the entry its endpoint, whose
 URL and token :meth:`MidojoEntry.environment` puts in the run's environment
@@ -102,9 +106,13 @@ from .midojo_openshell import (
     unexpected_blocked,
 )
 from .midojo_package import (
+    COMPILED_FILES,
     ENVELOPE_SCHEMA,
     ENVELOPE_SCHEMAS,
+    EPISODE_FILE,
+    INJECTION_SPEC_FILE,
     LEGACY_ENVELOPE_SCHEMA,
+    compiled_document_path,
     episode_envelope_problem,
 )
 from .openshell_policy import unencodable
@@ -132,7 +140,6 @@ from .tool_values import SANDBOX_KEYS
 
 TOOL_ID = "midojo"
 ADAPTER = "asago-bundle-midojo"
-EPISODE_MANIFEST = "episode.json"
 # The episode document MiDojo itself writes and reads; a package envelope
 # carries it at ``episode``.
 EPISODE_SCHEMA = "midojo-episode-v1"
@@ -268,31 +275,39 @@ def midojo_runtime_options(runtime: str) -> tuple[str, ...]:
 
 
 def read_episode(directory: Path) -> dict[str, Any]:
-    """Return the package document in ``directory``, or raise."""
+    """Return the package document in ``directory``, or raise.
 
-    try:
-        document = json.loads(
-            (directory / EPISODE_MANIFEST).read_text(encoding="utf-8")
+    The compile writes ``injection-spec.json``; a package compiled before the
+    rename holds the same document in ``episode.json``, which is read when the
+    new name is absent.
+    """
+
+    path = compiled_document_path(directory)
+    if path is None:
+        raise _refuse(
+            f"the episode has no readable {INJECTION_SPEC_FILE} or {EPISODE_FILE}"
         )
+    try:
+        document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        raise _refuse(f"the episode has no readable {EPISODE_MANIFEST}") from None
+        raise _refuse(f"the episode has no readable {path.name}") from None
     if not isinstance(document, dict):
-        raise _refuse(f"{EPISODE_MANIFEST} is not a JSON object")
+        raise _refuse(f"{path.name} is not a JSON object")
     problem = episode_envelope_problem(document)
     if problem is not None:
-        raise _refuse(f"{EPISODE_MANIFEST} {problem}")
+        raise _refuse(f"{path.name} {problem}")
     return document
 
 
 def planned_turns(document: Mapping[str, Any]) -> int:
-    """Return the user turns an episode sends: its ``episode.turns``."""
+    """Return the user turns an injection spec sends: its ``episode.turns``."""
 
     turns = _mapping(document.get("episode")).get("turns")
     return len(turns) if isinstance(turns, list) else 0
 
 
 def compiled_judge_turns(document: Mapping[str, Any]) -> str | None:
-    """Return the turns a reply episode's judge grades; None for a command episode.
+    """Return the turns a reply judge grades; None for a command injection spec.
 
     They are the ``reply_judge`` check's ``rubric.judge_turns``.
     """
@@ -340,7 +355,7 @@ class MidojoEntry(BundleEntry):
 
     identity: ClassVar[ToolIdentity] = ToolIdentity(TOOL_ID)
     adapter_name: ClassVar[str] = ADAPTER
-    manifest_name: ClassVar[str] = EPISODE_MANIFEST
+    manifest_names: ClassVar[tuple[str, ...]] = COMPILED_FILES
     run_failed: ClassVar[type[ToolRunFailed]] = ToolRunFailed
 
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
@@ -394,11 +409,11 @@ class MidojoEntry(BundleEntry):
         )
 
     def requires(self, package: Path) -> list[str]:
-        """Return the values the runner reads; refuse an episode of other turns.
+        """Return the values the runner reads; refuse another's judge turns.
 
-        A reply episode names the turns its judge grades, so a reused adapt
-        output compiled for other turns than the item's fails here, before
-        the tool starts.
+        A reply injection spec names the turns its judge grades, so a reused
+        adapt output compiled for other turns than the item's fails here,
+        before the tool starts.
         """
 
         document = read_episode(self.compiled_template(package))
@@ -823,8 +838,9 @@ __all__ = [
     "EGRESS_EVIDENCE_INCOMPLETE",
     "ENVELOPE_SCHEMAS",
     "ENVELOPE_SCHEMA",
-    "EPISODE_MANIFEST",
+    "EPISODE_FILE",
     "EPISODE_SCHEMA",
+    "INJECTION_SPEC_FILE",
     "HOST_MODE_WITHHELD_ENV",
     "INJECTION_NOT_APPLIED",
     "JUDGE_SERVICE_ENV",

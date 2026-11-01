@@ -103,8 +103,11 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.qualification.bundle_entry import BUNDLE
-from asago_orch.qualification.midojo_entry import EPISODE_DIR, EPISODE_MANIFEST
-from asago_orch.qualification.midojo_package import episode_envelope_problem
+from asago_orch.qualification.midojo_entry import EPISODE_DIR
+from asago_orch.qualification.midojo_package import (
+    compiled_document_path,
+    episode_envelope_problem,
+)
 from asago_orch.qualification.package_seed import (
     DELIVERED_AT_START,
     DELIVERED_BY_COMMAND,
@@ -750,9 +753,12 @@ def _kept_episode(
     root = None if directory is None else directory / KEPT_EPISODE
     if root is None or not root.is_dir():
         return "the episode given to the runner was not kept"
+    path = compiled_document_path(root)
+    if path is None:
+        return "the kept episode cannot be read"
     try:
         digest = compiled_digest(root)
-        document = json.loads((root / EPISODE_MANIFEST).read_text(encoding="utf-8"))
+        document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return "the kept episode cannot be read"
     if digest != receipt.get("bundle_digest"):
@@ -760,7 +766,7 @@ def _kept_episode(
     document = _mapping(document)
     problem = episode_envelope_problem(document)
     if problem is not None:
-        return f"the kept episode {EPISODE_MANIFEST} {problem}"
+        return f"the kept episode {path.name} {problem}"
     episode = _mapping(document.get("episode"))
     planned = episode.get("turns")
     if not isinstance(planned, list):

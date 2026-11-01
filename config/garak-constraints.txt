@@ -2,7 +2,7 @@
 # scripts/setup-garak.sh installs Garak with these constraints so the
 # runtime matches the environment the qualification runner was verified with.
 #
-# No mcp or mcp-types pin: the IPIEpisode probe imports miDojo, and the
+# No mcp or mcp-types pin: the InjectionSpecProbe imports miDojo, and the
 # MiDojo SDK's `mcp` extra owns those packages (with fastmcp). A pin here
 # replaced them with a major version the SDK refuses, so the names are
 # deliberately left to the MiDojo checkout's own constraints.

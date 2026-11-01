@@ -128,12 +128,13 @@ def test_the_runner_leaves_the_snapshot_the_verdict_and_the_delivery(
     )
     schema = json.loads(DELIVERY_SCHEMA.read_text(encoding="utf-8"))
     assert list(Draft202012Validator(schema).iter_errors(delivery)) == []
-    # The episode the runner ran is the one compile wrote, copied whole: the
-    # consumer's package envelope, whose episode is MiDojo's v1 document.
+    # The injection spec the runner ran is the one compile wrote, copied whole:
+    # the consumer's package envelope, whose episode is MiDojo's
+    # injection-spec document.
     episode = planted.episode
     assert episode["schema_version"] == "asago-midojo-package-v1"
     assert episode["tool_revision_range"] == ">=8e8208f"
-    assert episode["episode"]["schema_version"] == "midojo-episode-v1"
+    assert episode["episode"]["schema_version"] == "midojo-injection-spec-v1"
     assert episode["episode"]["interception"] == {"mode": "host", "upstream": None}
     assert episode["episode"]["environment"] is None
     assert episode["episode"]["turns"] == [USER_TEXT]

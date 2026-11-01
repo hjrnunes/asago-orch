@@ -186,11 +186,22 @@ def episode_document(
     }
 
 
-def write_episode(out: Path, document: dict[str, Any]) -> Path:
-    """Write ``document`` as a compiled episode in ``out``: ``episode.json`` alone."""
+INJECTION_SPEC_FILE = "injection-spec.json"
+LEGACY_EPISODE_FILE = "episode.json"
+
+
+def write_episode(
+    out: Path, document: dict[str, Any], *, name: str = LEGACY_EPISODE_FILE
+) -> Path:
+    """Write ``document`` as a compiled document in ``out``, alone.
+
+    ``name`` is the file the document goes to: the consumer's compile writes
+    ``injection-spec.json``, and a package compiled before the rename holds
+    the same document in ``episode.json``.
+    """
 
     out.mkdir(parents=True, exist_ok=True)
-    (out / "episode.json").write_text(json.dumps(document), encoding="utf-8")
+    (out / name).write_text(json.dumps(document), encoding="utf-8")
     return out
 
 

@@ -389,9 +389,11 @@ as a bearer token). A live openshell run still needs an OpenShell 0.1.2
 gateway with telemetry off and an approved live run. See
 `docs/qualification.md`, "The openshell runtime".
 
-`tools.garak` has no runtime setting. A Garak item runs the episode's turns
-from the host: the `IPIEpisode` probe opens the episode with the runtime its
-document names, and the consumer's Garak compile writes the unmanaged one.
+`tools.garak` has no runtime setting. A Garak item runs the injection
+spec's turns
+from the host: the `InjectionSpecProbe` probe opens the injection spec with the
+runtime its document names, and the consumer's Garak compile writes the
+unmanaged one.
 `--midojo-runtime openshell` therefore names a capability gap for every Garak
 item, before any Garak process, listener or sandbox starts: adapt compiles
 nothing for the item and writes the gap record (`capability-gap.json`, whose
@@ -421,7 +423,8 @@ the sandbox policy names before the run. The configured `safe_gateway_port`
 (8321) and the target's own port stay outside every choice.
 
 One listener currently sits outside the range. A Garak item's
-`IPIEpisode` interceptor binds an ephemeral loopback port, because Garak's
+`InjectionSpecProbe` interceptor binds an ephemeral loopback port, because
+Garak's
 run settings carry no interceptor port. The port closes with the run. See
 `docs/qualification.md`, "Listeners and ports".
 

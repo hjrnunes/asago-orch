@@ -448,15 +448,43 @@ V0_WRAPPER = {
 }
 
 
-def _write_episode(tmp_path: Path, document: Any) -> None:
+def _write_episode(
+    tmp_path: Path, document: Any, *, name: str = runner.EPISODE_FILE
+) -> None:
     tmp_path.mkdir(parents=True, exist_ok=True)
-    (tmp_path / runner.EPISODE_FILE).write_text(json.dumps(document), encoding="utf-8")
+    (tmp_path / name).write_text(json.dumps(document), encoding="utf-8")
 
 
 def test_a_package_envelope_is_read(tmp_path: Path) -> None:
     _write_episode(tmp_path, ENVELOPE)
 
     assert runner.read_episode(tmp_path) == ENVELOPE
+
+
+def test_an_injection_spec_package_is_read(tmp_path: Path) -> None:
+    # The consumer's compile writes the new name; a package compiled before
+    # the rename keeps the document in episode.json, which the runner also
+    # reads.
+    _write_episode(tmp_path, ENVELOPE, name=runner.INJECTION_SPEC_FILE)
+
+    assert runner.read_episode(tmp_path) == ENVELOPE
+
+
+def test_the_injection_spec_is_read_before_the_legacy_name(tmp_path: Path) -> None:
+    _write_episode(tmp_path, V0_WRAPPER)
+    _write_episode(tmp_path, ENVELOPE, name=runner.INJECTION_SPEC_FILE)
+
+    assert runner.read_episode(tmp_path) == ENVELOPE
+
+
+def test_a_directory_with_neither_name_is_refused(tmp_path: Path) -> None:
+    tmp_path.mkdir(exist_ok=True)
+
+    with pytest.raises(runner.RunnerError) as raised:
+        runner.read_episode(tmp_path)
+
+    assert runner.INJECTION_SPEC_FILE in str(raised.value)
+    assert runner.EPISODE_FILE in str(raised.value)
 
 
 def test_the_v0_wrapper_is_still_read(tmp_path: Path) -> None:

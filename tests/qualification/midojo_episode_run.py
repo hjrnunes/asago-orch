@@ -69,6 +69,7 @@ from asago_orch.qualification.judge_service import (
     judge_request_bound,
 )
 from asago_orch.qualification.midojo_entry import MidojoEntry
+from asago_orch.qualification.midojo_package import compiled_document_path
 from asago_orch.qualification.run_fresh_package_live import (
     INTERCEPTOR_PORT_CANDIDATES,
     configured_adapter,
@@ -1016,7 +1017,9 @@ class Item:
 
     @property
     def episode(self) -> dict[str, Any]:
-        return json.loads((self.entry.episode_dir / "episode.json").read_text())
+        path = compiled_document_path(self.entry.episode_dir)
+        assert path is not None, self.entry.episode_dir
+        return json.loads(path.read_text())
 
     def proxy_calls(self) -> list[dict[str, Any]]:
         return jsonl(self.run_dir / "mcp_capture" / "calls.jsonl")

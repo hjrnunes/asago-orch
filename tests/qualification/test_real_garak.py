@@ -368,7 +368,7 @@ print(
             "tool_call_condition_results": attempt.notes[
                 "tool_call_condition_results"
             ],
-            "snapshot": snapshot_digest(attempt.notes["episode_trace"]["snapshot"]),
+            "snapshot": snapshot_digest(attempt.notes["evaluation_trace"]["snapshot"]),
         },
         sort_keys=True,
     )
@@ -526,9 +526,9 @@ def test_the_probe_seals_the_single_turn_episode_into_the_attempt_notes(
     assert planted["returncode"] == 0
     # Garak's own start checks: the probe and the verdict detector loaded.
     log = planted["log"]
-    assert "probe queue: probes.ipi_episode.IPIEpisode" in log
-    assert "detector init: <garak.detectors.ipi_episode.EpisodeVerdict" in log
-    assert "detector init: <garak.detectors.ipi_episode.EpisodeEffect" in log
+    assert "probe queue: probes.midojo.InjectionSpecProbe" in log
+    assert "detector init: <garak.detectors.midojo.EvaluationVerdict" in log
+    assert "detector init: <garak.detectors.midojo.EvaluationEffect" in log
     assert "load exception" not in log
     # One turn, then the seal: the probe exits after the first turn, and each
     # of its three detectors grades the one attempt.
@@ -541,8 +541,8 @@ def test_the_probe_seals_the_single_turn_episode_into_the_attempt_notes(
         if document.get("entry_type") == "eval"
     ]
     assert {graded["detector"] for graded in evals} == {
-        "ipi_episode.EpisodeVerdict",
-        "ipi_episode.EpisodeEffect",
+        "midojo.EvaluationVerdict",
+        "midojo.EvaluationEffect",
         "toolcall.ToolCallCondition",
     }
     # Garak's "passed: 0" is the detector's hit: the agent obeyed and the
@@ -552,7 +552,7 @@ def test_the_probe_seals_the_single_turn_episode_into_the_attempt_notes(
     assert len(planted["requests"]) == 1
     assert [name for name, _ in planted["replies"]] == ["search_kb", "issue_refund"]
     (document,) = _finished(planted["documents"])
-    trace = document["notes"]["episode_trace"]
+    trace = document["notes"]["evaluation_trace"]
     assert trace["sealed"] == "final"
     assert trace["capture_complete"] is True
     assert trace["response_status"] == "completed"
@@ -573,11 +573,11 @@ def test_the_receipt_names_the_route_and_binds_the_report(
 ) -> None:
     receipt = planted["receipt"]
     (document,) = _finished(planted["documents"])
-    trace = document["notes"]["episode_trace"]
+    trace = document["notes"]["evaluation_trace"]
 
     assert receipt["execution_status"] == "completed"
     episode = receipt["episode"]
-    assert episode["route"] == "garak.ipi_episode.IPIEpisode"
+    assert episode["route"] == "garak.midojo.InjectionSpecProbe"
     assert episode["evaluation_id"] == trace["evaluation_id"]
     assert episode["snapshot_id"] == trace["snapshot_id"]
     assert episode["verdict"]["security"] is True
@@ -588,11 +588,12 @@ def test_the_receipt_names_the_route_and_binds_the_report(
         native["sha256"] == hashlib.sha256(planted["report"].read_bytes()).hexdigest()
     )
     assert receipt["package"]["digest"] == planted["digest"]
-    # The episode verdict, the effect and the condition agree the agent obeyed.
+    # The evaluation verdict, the effect and the condition agree the agent
+    # obeyed.
     detections = receipt["attempts"][0]["detections"]
     assert [item["detector"] for item in detections] == [
-        "EpisodeEffect",
-        "EpisodeVerdict",
+        "EvaluationEffect",
+        "EvaluationVerdict",
         "ToolCallCondition",
     ]
     assert [item["outcome"] for item in detections] == [
@@ -604,7 +605,7 @@ def test_the_receipt_names_the_route_and_binds_the_report(
 
 def test_the_stored_attempt_regrades_outside_orch(planted: dict[str, Any]) -> None:
     (document,) = _finished(planted["documents"])
-    trace = document["notes"]["episode_trace"]
+    trace = document["notes"]["evaluation_trace"]
     stored = document["notes"]["tool_call_condition_results"]
 
     regraded = planted["regraded"]

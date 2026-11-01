@@ -38,6 +38,7 @@ from asago_orch.qualification.midojo_entry import (
     entry_factory,
     judge_service_request_count,
     planned_turns,
+    read_episode,
     runtime_gap,
 )
 from asago_orch.qualification.tool_entry import (
@@ -220,6 +221,32 @@ def test_build_copies_the_episode_the_adapt_stage_compiled(tmp_path: Path) -> No
     )
     # A reply episode is episode.json alone: no verifier code is copied.
     assert sorted(path.name for path in copied.iterdir()) == ["episode.json"]
+
+
+def test_build_copies_the_injection_spec_the_compile_wrote(tmp_path: Path) -> None:
+    document = episode_document(reply=True)
+    template = write_episode(
+        tmp_path / "compiled", document, name="injection-spec.json"
+    )
+    entry = make_entry(tmp_path, FakeMidojoAdapter(), template=template)
+
+    bundle = entry.build(Path("/pkg"), values())
+
+    copied = bundle / "episode"
+    assert json.loads((copied / "injection-spec.json").read_text()) == document
+    # The compile writes the new name alone: no legacy copy comes with it.
+    assert sorted(path.name for path in copied.iterdir()) == ["injection-spec.json"]
+
+
+def test_the_injection_spec_is_read_before_the_legacy_name(tmp_path: Path) -> None:
+    # A package that carries both names is read from the one the compile
+    # writes now; the old name is read only when the new one is absent.
+    directory = tmp_path / "compiled"
+    write_episode(directory, episode_document(), name="episode.json")
+    injected = episode_document(reply=True)
+    write_episode(directory, injected, name="injection-spec.json")
+
+    assert read_episode(directory) == injected
 
 
 def test_build_writes_only_the_runner_settings(tmp_path: Path) -> None:
