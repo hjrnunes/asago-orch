@@ -1,8 +1,9 @@
-"""Replay recorded Garak packages through parse and compose, and compare.
+"""Replay recorded packages through parse and compose, and compare.
 
-Orch's refactors must not move Garak's ``execution-receipt.json``. This script
-re-derives that receipt for every recorded Garak package under ``runs/`` with
-the current code and the configured adapter, and keeps a digest of each:
+Orch's refactors must not move a tool's ``execution-receipt.json``. This
+script re-derives that receipt for every recorded Garak and MiDojo package
+under ``runs/`` with the current code and the configured adapters, and keeps a
+digest of each:
 
     B=.runtime/receipt-replay/<short rev>
     uv run python scripts/receipt_replay.py record --out $B
@@ -19,10 +20,12 @@ consumer's adapter, not orch, may then explain a change; the exit code does
 not depend on the warning.
 
 Both execute layouts are read. A run whose execute output holds
-``manifest.json`` keeps each Garak package in ``output/garak/<SCN>/``; an older
-run keeps it in ``output/<SCN>/``. A baseline key is always the old-layout
-path (``<run>/stages/execute/output/<SCN>``), so a package that moved to the
-per-tool layout is compared with the digest recorded before it moved.
+``manifest.json`` keeps each package in ``output/<tool>/<SCN>/``; an older
+run keeps it in ``output/<SCN>/``. A Garak baseline key is always the
+old-layout path (``<run>/stages/execute/output/<SCN>``), so a package that
+moved to the per-tool layout is compared with the digest recorded before it
+moved; a MiDojo package's key keeps its ``midojo/`` directory, which has no
+old layout to compare with.
 
 Runs are immutable records: each package is copied into a temporary
 directory and the copy is parsed, so nothing is written under ``--runs``.
@@ -40,6 +43,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -50,8 +54,10 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 from asago_orch.config import load_config  # noqa: E402
+from asago_orch.qualification.bundle_entry import BundleEntry  # noqa: E402
 from asago_orch.qualification.child_protocol import write_private_json  # noqa: E402
 from asago_orch.qualification.garak_entry import GarakEntry  # noqa: E402
+from asago_orch.qualification.midojo_entry import MidojoEntry  # noqa: E402
 from asago_orch.run.execute_layout import (  # noqa: E402
     MANIFEST_FILENAME,
     item_dir,
@@ -59,7 +65,7 @@ from asago_orch.run.execute_layout import (  # noqa: E402
 )
 from asago_orch.run.execution_receipt import compose  # noqa: E402
 
-TOOL = "garak"
+TOOLS = ("garak", "midojo")
 OUTPUT = Path("stages/execute/output")
 CAPTURE = "generation_capture"
 RECORDED_RECEIPT = "adapter-receipt-recorded.json"
@@ -75,25 +81,29 @@ ERROR_LIMIT = 500
 
 @dataclass(frozen=True)
 class Configured:
-    """What the selected configuration says about the tool under replay."""
+    """What the selected configuration says about the tools under replay."""
 
-    adapter: Path
+    adapters: Mapping[str, Path]
     consumer: Path
-    garak_revision: str
+    revisions: Mapping[str, str]
+
+    @property
+    def garak_revision(self) -> str:
+        return self.revisions.get("garak", "")
 
 
 def load_configured(config_path: Path | None) -> Configured:
     config = load_config(config_path, os.environ)
-    tool = config.tools.get(TOOL)
+    tools = {name: tool for name in TOOLS if (tool := config.tools.get(name))}
     return Configured(
-        adapter=config.adapter_for(TOOL),
+        adapters={name: config.adapter_for(name) for name in tools},
         consumer=config.repository("consumer").path,
-        garak_revision=tool.revision if tool else "",
+        revisions={name: tool.revision for name, tool in tools.items()},
     )
 
 
 def find_packages(runs: Path) -> list[Path]:
-    """Return every Garak package under ``runs`` that holds a replayable record."""
+    """Return every replayable package of a known tool under ``runs``."""
 
     found = []
     for run in sorted(runs.iterdir()) if runs.is_dir() else []:
@@ -107,22 +117,38 @@ def find_packages(runs: Path) -> list[Path]:
 
 
 def _output_packages(output: Path) -> list[Path]:
-    """Return the Garak package directories of one execute output, either layout."""
+    """Return the package directories of one execute output, either layout."""
 
     manifest = read_manifest(output)
     if manifest is None:
         return sorted(output.iterdir())
-    if TOOL not in manifest["tools"]:
-        return []
-    return [item_dir(output, TOOL, scenario) for scenario in manifest["scenarios"]]
+    tools = [tool for tool in manifest["tools"] if tool in TOOLS]
+    return [
+        item_dir(output, tool, scenario)
+        for tool in tools
+        for scenario in manifest["scenarios"]
+    ]
+
+
+def layout_tool(package: Path) -> str | None:
+    """Return the tool directory around a package in the per-tool layout."""
+
+    output = package.parent.parent
+    if (output / MANIFEST_FILENAME).is_file() and package.parent.name in TOOLS:
+        return package.parent.name
+    return None
 
 
 def package_key(runs: Path, package: Path) -> str:
-    """Return the baseline key of a package: its old-layout path under ``runs``."""
+    """Return the baseline key of a package: its old-layout path under ``runs``.
 
-    output = package.parent.parent
-    if package.parent.name == TOOL and (output / MANIFEST_FILENAME).is_file():
-        package = output / package.name
+    Only a Garak package has an old layout to compare with: a per-tool Garak
+    package is keyed by the path it held before the layout moved. A MiDojo
+    package keeps its ``midojo/`` directory.
+    """
+
+    if layout_tool(package) == "garak":
+        package = package.parent.parent / package.name
     return package.relative_to(runs).as_posix()
 
 
@@ -131,18 +157,20 @@ def package_at(runs: Path, key: str) -> Path:
 
     old = runs / key
     if (old.parent / MANIFEST_FILENAME).is_file():
-        return item_dir(old.parent, TOOL, old.name)
+        return item_dir(old.parent, "garak", old.name)
     return old
 
 
 def is_replayable(package: Path) -> bool:
+    """Return whether a package holds the bundle and launcher receipt parse reads.
+
+    ``values.json`` is not required: a Garak package executed from an adapt
+    stage's template keeps the values in the template and never writes one.
+    """
+
     capture = package / CAPTURE
-    present = (
-        (capture / "bundle").is_dir()
-        and (capture / "values.json").is_file()
-        and (package / "receipt.json").is_file()
-    )
-    return present and recorded_tool(package) in (TOOL, None)
+    present = (capture / "bundle").is_dir() and (package / "receipt.json").is_file()
+    return present and recorded_tool(package) in (*TOOLS, None)
 
 
 def recorded_tool(package: Path) -> str | None:
@@ -177,24 +205,46 @@ def _replay(package: Path, configured: Configured) -> tuple[str, int]:
     tool = (recorded or {}).get("tool")
     if not isinstance(tool, dict) or not tool.get("revision"):
         raise ValueError("no recorded adapter receipt names the tool revision")
+    name = str(tool.get("id") or "")
+    adapter = configured.adapters.get(name)
+    if adapter is None:
+        raise ValueError(f"the package's tool {name!r} is not one this replay reads")
     with tempfile.TemporaryDirectory(prefix="receipt-replay-") as scratch:
         copy = Path(scratch).resolve() / package.name
         shutil.copytree(package, copy, symlinks=True)
         capture = copy / CAPTURE
-        entry = GarakEntry(
-            adapter=configured.adapter,
+        entry = _entry(
+            name,
+            adapter=adapter,
             tool_python=Path(sys.executable),  # parse never runs the tool
             tool_revision=str(tool["revision"]),
             adapter_revision=tool.get("adapter_revision") or None,
             work=capture,
         )
-        parsed = entry.parse(capture / RECORDED_RECEIPT, records=copy)
+        parsed = _parse(entry, copy, capture)
         frozen = json.loads((copy / "receipt.json").read_text(encoding="utf-8"))
         document = compose(parsed, frozen, copy, parsed_dir=capture)
         written = Path(scratch).resolve() / "out" / EXECUTION_RECEIPT
         write_private_json(written, document)
         content = written.read_bytes()
     return hashlib.sha256(content).hexdigest(), len(content)
+
+
+def _entry(name: str, **options: Any) -> BundleEntry:
+    """Return the entry that parses ``name``'s adapter output."""
+
+    if name == "midojo":
+        return MidojoEntry(**options)
+    return GarakEntry(**options)
+
+
+def _parse(entry: BundleEntry, package: Path, capture: Path) -> dict[str, Any]:
+    """Parse the copy; a MiDojo entry parses once, then checks its records."""
+
+    if isinstance(entry, MidojoEntry):
+        entry.parse(capture / RECORDED_RECEIPT)
+        return entry.parse(capture / RECORDED_RECEIPT, records=package)
+    return entry.parse(capture / RECORDED_RECEIPT, records=package)
 
 
 def replay_all(
