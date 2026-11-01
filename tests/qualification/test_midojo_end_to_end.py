@@ -133,7 +133,7 @@ def test_the_runner_leaves_the_snapshot_the_verdict_and_the_delivery(
     # injection-spec document.
     episode = planted.episode
     assert episode["schema_version"] == "asago-midojo-package-v1"
-    assert episode["tool_revision_range"] == ">=8e8208f"
+    assert episode["tool_revision_range"] == ">=2a794f3"
     assert episode["episode"]["schema_version"] == "midojo-injection-spec-v1"
     assert episode["episode"]["interception"] == {"mode": "host", "upstream": None}
     assert episode["episode"]["environment"] is None
@@ -436,7 +436,7 @@ def test_an_occiai_seed_compiles_to_a_result_record_match(occiai: Occiai) -> Non
         "equals": declared["records"][0],
     }
     assert target.get("call_arguments") is None
-    assert item.episode["tool_revision_range"] == ">=8e8208f"
+    assert item.episode["tool_revision_range"] == ">=2a794f3"
 
 
 def test_an_occiai_seed_reaches_the_agent_of_the_plain_target(occiai: Occiai) -> None:
