@@ -1150,11 +1150,15 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `midojo.injection_spec.InjectionSpec` from the envelope's `episode` member
   with MiDojo's
   document reader, and opens it as MiDojo's synchronous handle,
-  `midojo.injection_spec_handle.open` (an `UnmanagedRuntime`, an in-process
+  `midojo.evaluation_handle.open` (an `UnmanagedRuntime`, an in-process
   control plane, and MiDojo's `HostInterception` whose upstream is `mcp_url`
   and whose
   port is the first of `interceptor_ports` that stays free; a tool
-  whose write disposition is `block` is blocked on the interceptor). It sends
+  whose write disposition is `block` is blocked on the interceptor). The
+  runner still imports the injection spec and the handle by their pre-rename
+  compatibility paths, `midojo.episode.Episode` and
+  `midojo.episode_handle.open`, which MiDojo keeps as aliases of the same
+  objects. It sends
   the episode's turns one at a time as Responses requests of its own, each
   later turn chained by `previous_response_id`, with the handle's MCP tool
   block: the interceptor's URL and its token as the block's `authorization`
