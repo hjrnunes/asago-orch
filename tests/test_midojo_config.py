@@ -117,11 +117,12 @@ def test_the_committed_config_names_midojo_as_a_default_tool_after_garak() -> No
 
 # The ranges the consumer's MiDojo documents declare (injection-spec.json's
 # tool_revision_range), as its compile names them: the consumer compiles
-# every document into its package envelope against one range, 8e8208f
-# (TOOL_REVISION_RANGE), which covers the merge, result-record and reply-judge
-# work the earlier ranges named. Orch shows a document's range and evaluates
-# none; the pin must contain each lower bound.
-EPISODE_RANGES = (">=8e8208f",)
+# every new document into its package envelope against one range, 2a794f3
+# (TOOL_REVISION_RANGE), the first revision that reads the document's ID and
+# covers the merge, result-record and reply-judge work the earlier ranges
+# named. Recorded fixtures keep the range they were written with. Orch shows a
+# document's range and evaluates none; the pin must contain each lower bound.
+EPISODE_RANGES = (">=2a794f3",)
 # The consumer module that names them, under its checkout. The pre-rename
 # episode_compile.py is a shim that re-exports the names, so the ranges are
 # read from the module that declares them.
