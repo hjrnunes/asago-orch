@@ -100,8 +100,9 @@ class BundleEntry:
 
     # The adapter's name in the errors that blame it; each entry names its own.
     adapter_name: ClassVar[str]
-    # The file a compiled template always holds; MiDojo's episode names its own.
-    manifest_name: ClassVar[str] = BUNDLE_MANIFEST
+    # The files a compiled template may hold; MiDojo's package document names
+    # its own, and the compile writes one of them.
+    manifest_names: ClassVar[tuple[str, ...]] = (BUNDLE_MANIFEST,)
     # Whether the adapter's ``instantiate`` prepares the package itself (and
     # writes the bundle in the same call); otherwise ``prepare`` runs the
     # consumer's preparation and ``build`` fills the template.
@@ -117,7 +118,7 @@ class BundleEntry:
         if self.template is not None:
             return self.template
         template = self.work / TEMPLATE
-        if not (template / self.manifest_name).is_file():
+        if not any((template / name).is_file() for name in self.manifest_names):
             self._adapter(
                 "compile", str(package), "--out", str(template), *self.compile_options()
             )

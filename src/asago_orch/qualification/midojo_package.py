@@ -1,26 +1,50 @@
-"""The package document orch reads: the consumer's envelope and the v0 wrapper.
+"""The package document orch reads: its file name and the versions it names.
 
-The consumer's compile writes ``episode.json`` as a package envelope
-(``asago-midojo-package-v1``) whose ``episode`` is MiDojo's v1 episode
-document; the wrapper it wrote before it (``midojo-episode-v2``) carries the
-episode too, with the episode's verifiers at the top level. Every reader
-accepts both and refuses any other version by name.
+The consumer's compile writes ``injection-spec.json`` as a package envelope
+(``asago-midojo-package-v1``) whose ``episode`` is MiDojo's v1 injection spec;
+a package compiled before the rename holds the same document in
+``episode.json``, and the v0 wrapper the consumer wrote before the envelope
+(``midojo-episode-v2``) is still read. Every reader tries the new file name
+first and falls back to the old one, accepts both versions and refuses any
+other by name.
 
-The module holds nothing but that rule, so the adapt stage, the stimulus
-digest and the MiDojo entry can share it without importing one another's
-entry code.
+The module holds the file-name and envelope rules, so the adapt stage, the
+stimulus digest and the MiDojo entry can share them without importing one
+another's entry code.
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
+from pathlib import Path
 from typing import Any
+
+# The file the consumer's compile writes now, and the one a package compiled
+# before the rename holds. Both hold the same package document.
+INJECTION_SPEC_FILE = "injection-spec.json"
+EPISODE_FILE = "episode.json"
+COMPILED_FILES = (INJECTION_SPEC_FILE, EPISODE_FILE)
 
 # The package envelope the consumer's compile writes, and the v0 wrapper it
 # wrote before it: both carry the episode, and the runner reads both.
 ENVELOPE_SCHEMA = "asago-midojo-package-v1"
 LEGACY_ENVELOPE_SCHEMA = "midojo-episode-v2"
 ENVELOPE_SCHEMAS = (ENVELOPE_SCHEMA, LEGACY_ENVELOPE_SCHEMA)
+
+
+def compiled_document_path(directory: Path) -> Path | None:
+    """Return the file in ``directory`` that holds a package document, or None.
+
+    The compile writes ``injection-spec.json``; a package compiled before the
+    rename holds the document in ``episode.json``, which is read only when the
+    new name is absent.
+    """
+
+    for name in COMPILED_FILES:
+        path = directory / name
+        if path.is_file():
+            return path
+    return None
 
 
 def episode_envelope_problem(document: Mapping[str, Any]) -> str | None:

@@ -47,9 +47,12 @@ HANDOFF_NUMBER = 5
 HANDOFF_VERSION = f"scenario-handoff-v{HANDOFF_NUMBER}"
 PACKAGE_MANIFEST = "manifest.json"
 BUNDLE_FILE = "bundle.json"
-# The manifest of a compiled MiDojo episode, which holds no bundle.json.
+# The package document of a compiled MiDojo episode, which holds no
+# bundle.json: the compile writes ``injection-spec.json``, and a package
+# compiled before the rename keeps the same document in ``episode.json``.
+INJECTION_SPEC_FILE = "injection-spec.json"
 EPISODE_FILE = "episode.json"
-TEMPLATE_FILES = (BUNDLE_FILE, EPISODE_FILE)
+TEMPLATE_FILES = (BUNDLE_FILE, INJECTION_SPEC_FILE, EPISODE_FILE)
 GAP_FILE = "capability-gap.json"
 RECEIPT_FILE = "execution-receipt.json"
 # Orch's execute manifest: present means the per-tool layout. Read as a file.
@@ -379,8 +382,9 @@ def read_authoring(author: Path | None) -> dict[str, AuthoringItem]:
 def read_bundles(adapt: Path | None) -> dict[str, tuple[Bundle, ...]]:
     """Read every ``<tool>/<SCN>/`` of the adapt output that holds a template.
 
-    A template is a tool bundle (``bundle.json``) or a MiDojo episode
-    (``episode.json``).
+    A template is a tool bundle (``bundle.json``) or a MiDojo package document
+    (``injection-spec.json``, or ``episode.json`` for a package compiled
+    before the rename).
     """
 
     bundles: dict[str, list[Bundle]] = {}
@@ -389,6 +393,21 @@ def read_bundles(adapt: Path | None) -> dict[str, tuple[Bundle, ...]]:
         if files is not None:
             bundles.setdefault(scenario_id, []).append(Bundle(tool, scenario_id, files))
     return {sid: tuple(found) for sid, found in _ordered(bundles).items()}
+
+
+def compiled_document(files: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the package document a template's files hold, or an empty mapping.
+
+    The compile writes ``injection-spec.json``; a package compiled before the
+    rename holds the same document in ``episode.json``, which is read only
+    when the new name is absent.
+    """
+
+    for name in (INJECTION_SPEC_FILE, EPISODE_FILE):
+        document = files.get(name)
+        if isinstance(document, Mapping):
+            return document
+    return {}
 
 
 def _bundle_files(directory: Path) -> dict[str, Any] | None:

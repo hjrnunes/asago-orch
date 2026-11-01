@@ -165,12 +165,15 @@ def _keep(
     placements: list[dict[str, Any]] | None = None,
     *,
     envelope: bool = False,
+    name: str = "episode.json",
 ) -> Path:
     """Keep the episode beside the item, as execute does; name it in the receipt.
 
     ``placements`` are the compiled episode's seed placements, when given.
     ``envelope`` keeps the consumer's package envelope; the default keeps the
-    v0 wrapper the consumer wrote before it, which orch still reads.
+    v0 wrapper the consumer wrote before it, which orch still reads. ``name``
+    is the file the digest reads: ``injection-spec.json`` for a package the
+    compile writes now, ``episode.json`` for one compiled before the rename.
     """
 
     root = directory / KEPT_EPISODE
@@ -189,7 +192,7 @@ def _keep(
         episode = {"schema_version": "midojo-episode-v2", "episode": kept}
     if placements is not None:
         episode["placements"] = placements
-    (root / "episode.json").write_text(json.dumps(episode), encoding="utf-8")
+    (root / name).write_text(json.dumps(episode), encoding="utf-8")
     (root / "verifiers").mkdir()
     (root / "verifiers" / "check.py").write_text("x = 1\n", encoding="utf-8")
     receipt["bundle_digest"] = compiled_digest(root)
@@ -588,6 +591,20 @@ def test_a_kept_episode_in_the_package_envelope_is_read(tmp_path: Path) -> None:
     # wrapper, so the same payload covers the same run.
     receipt = _receipt([_call(outcomes=[_outcome()])])
     directory = _keep(tmp_path, _plan(), receipt, envelope=True)
+
+    sent = stimulus(receipt, directory)
+
+    assert sent.payload_coverage == KNOWN
+    assert sent.digest not in (None, TURNS_ONLY)
+
+
+def test_a_kept_injection_spec_is_read(tmp_path: Path) -> None:
+    # The compile writes injection-spec.json now; the digest reads it where
+    # it reads the episode.json of a package compiled before the rename.
+    receipt = _receipt([_call(outcomes=[_outcome()])])
+    directory = _keep(
+        tmp_path, _plan(), receipt, envelope=True, name="injection-spec.json"
+    )
 
     sent = stimulus(receipt, directory)
 

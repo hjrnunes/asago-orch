@@ -1,18 +1,20 @@
-"""Run one compiled MiDojo episode against the target and leave its sealed result.
+"""Run one compiled MiDojo injection spec against the target; leave its result.
 
 usage: python -I -B midojo_episode_runner.py --episode DIR --settings FILE --out DIR
 
 This script runs in MiDojo's interpreter, never in orch's: it imports the
 standard library, MiDojo, and openai, and nothing of orch. ``DIR`` is the
 package the consumer's ``asago-bundle-midojo compile`` wrote
-(``episode.json``: the ``asago-midojo-package-v1`` envelope, whose ``episode``
-is MiDojo's v1 episode document, or the v0 wrapper, ``midojo-episode-v2``,
-that the compile wrote before it). ``FILE`` holds the run's settings: the
+(``injection-spec.json``: the ``asago-midojo-package-v1`` envelope, whose
+``episode`` is MiDojo's injection spec document; a package compiled before
+the rename holds it in ``episode.json``, and the v0 wrapper
+``midojo-episode-v2`` is still read). ``FILE`` holds the run's settings: the
 gateway URL and model the target agent answers through, the target's MCP URL
 (the interceptor's upstream: orch's recording proxy in front of the target),
 the MCP server label and, for an unmanaged item, the free-port-range ports
-its interceptor may bind. A reply episode's ``reply_judge`` check asks the
-consumer's judge service while MiDojo grades: MiDojo reads the service's URL
+its interceptor may bind. A reply injection spec's ``reply_judge`` check asks
+the consumer's judge service while MiDojo grades: MiDojo reads the service's
+URL
 and bearer token from this process's environment (``JUDGE_URL``,
 ``JUDGE_TOKEN``), which the launcher sets, so neither is a setting and the
 runner registers nothing. An openshell item's settings hold no gateway URL:
@@ -24,12 +26,13 @@ the host interceptor listens.
 
 The script:
 
-- builds ``midojo.episode.Episode`` from the package's episode, with MiDojo's
-  own ``Episode.from_document``: the v1 episode of a package envelope, or the
-  v0 wrapper MiDojo still reads;
-- opens the episode as a synchronous handle (``midojo.episode_handle.open``
-  with an ``UnmanagedRuntime``, an in-process control plane and the target's
-  MCP URL as the interception's upstream), its interceptor listening on the
+- builds ``midojo.injection_spec.InjectionSpec`` from the package's document,
+  with MiDojo's own ``InjectionSpec.from_document``: the injection spec of a
+  package envelope, or the v0 wrapper MiDojo still reads;
+- opens the injection spec as a synchronous handle
+  (``midojo.injection_spec_handle.open`` with an ``UnmanagedRuntime``, an
+  in-process control plane and the target's MCP URL as the interception's
+  upstream), its interceptor listening on the
   first of the settings' ``interceptor_ports`` that stays free: orch reserved
   each of them from the run's free-port range, and a port another process
   takes between that check and the bind moves the interceptor to the next
@@ -97,7 +100,11 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+INJECTION_SPEC_FILE = "injection-spec.json"
 EPISODE_FILE = "episode.json"
+# The files that hold a package document: the compile writes the first, and a
+# package compiled before the rename holds the same document in the second.
+COMPILED_FILES = (INJECTION_SPEC_FILE, EPISODE_FILE)
 # The package envelope the consumer's compile writes, and the v0 wrapper it
 # wrote before it. A package document names its version; both hold the episode
 # MiDojo reads, and any other version is refused, naming it.
@@ -237,6 +244,23 @@ def openshell_definition(settings: dict[str, Any]) -> dict[str, Any]:
     return definition
 
 
+def compiled_path(directory: Path) -> Path:
+    """Return the package document's file in ``directory``, or raise.
+
+    The compile writes ``injection-spec.json``; a package compiled before the
+    rename holds the document in ``episode.json``, which the runner reads only
+    when the new name is absent.
+    """
+
+    for name in COMPILED_FILES:
+        path = directory / name
+        if path.is_file():
+            return path
+    raise RunnerError(
+        f"{directory} holds no readable {INJECTION_SPEC_FILE} or {EPISODE_FILE}"
+    )
+
+
 def read_episode(directory: Path) -> dict[str, Any]:
     """Return the package document in ``directory``, or raise.
 
@@ -248,7 +272,7 @@ def read_episode(directory: Path) -> dict[str, Any]:
     target's MCP endpoint.
     """
 
-    path = directory / EPISODE_FILE
+    path = compiled_path(directory)
     document = read_json(path)
     if not isinstance(document, dict):
         raise RunnerError(f"{path} is not a JSON object")

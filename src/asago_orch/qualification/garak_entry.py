@@ -81,12 +81,14 @@ def garak_fingerprint_inputs(target: Target | None) -> dict[str, str]:
 
 
 # Why Garak cannot run a planted package off the unmanaged runtime: the
-# consumer's Garak compile fixes the episode source's runtime to unmanaged,
+# consumer's Garak compile fixes the injection source's runtime to unmanaged,
 # and garak's RunSettings carries no runtime field. The gap names the tool and
 # the runtime it cannot run.
 RUNTIME_GAP = (
-    "garak runs a planted package's episode through its own IPIEpisode probe on "
-    "the unmanaged runtime: the consumer's Garak compile fixes the episode source "
+    "garak runs a planted package's injection spec through its own "
+    "InjectionSpecProbe on "
+    "the unmanaged runtime: the consumer's Garak compile fixes the injection "
+    "source "
     "to it and garak's run settings carry no runtime field, so the garak "
     "{runtime} route is not built yet"
 )

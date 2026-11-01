@@ -17,7 +17,8 @@ written. The raw files keep every hole as the template wrote it.
 Each tool has a builder in ``_PANELS`` that picks its fields from the files its
 adapter writes; a tool without one gets the generic panel, which reads only the
 manifest (``bundle.json``) a bundle adapter writes. MiDojo's adapter writes a
-resolved episode instead (``episode.json``): its panel shows the turns it
+resolved injection spec instead (``injection-spec.json``, or ``episode.json``
+for a package compiled before the rename): its panel shows the turns it
 sends, where it plants each payload, its check and its runtime. A new tool
 adds a builder and changes none of the others.
 
@@ -45,7 +46,10 @@ from typing import Any
 from asago_orch import report_kit as kit
 from asago_orch.report_kit import Markup
 from asago_orch.reporting.model import Bundle, CapabilityGap
-from asago_orch.reporting.readers import BUNDLE_FILE, EPISODE_FILE
+from asago_orch.reporting.readers import (
+    BUNDLE_FILE,
+    compiled_document,
+)
 from asago_orch.reporting.views.backbone import tool_name
 from asago_orch.reporting.views.package import condition_sentence
 
@@ -520,7 +524,7 @@ def _episode_scope(document: Mapping[str, Any]) -> Mapping[str, Any]:
 
 
 def _midojo(bundle: Bundle) -> Markup:
-    document = _mapping(bundle.files.get(EPISODE_FILE))
+    document = _mapping(compiled_document(bundle.files))
     episode = _mapping(document.get("episode"))
     scope = _episode_scope(document)
     checks = [

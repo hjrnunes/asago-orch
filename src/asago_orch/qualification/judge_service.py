@@ -1,7 +1,7 @@
 """The consumer's judge service, run on loopback around one reply MiDojo item.
 
-A reply episode's security check is MiDojo's ``reply_judge``. When the
-episode runner grades the sealed run, MiDojo posts a ``midojo.judge.v1``
+A reply injection spec's security check is MiDojo's ``reply_judge``. When the
+injection spec runner grades the sealed run, MiDojo posts a ``midojo.judge.v1``
 request to the URL in ``JUDGE_URL``, with the bearer token in
 ``JUDGE_TOKEN``, both read from the grading process's environment, and the
 consumer's ``asago-bundle-midojo judge-serve`` answers it: one chat

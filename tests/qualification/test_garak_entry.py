@@ -822,16 +822,16 @@ IPI_ENTRYPOINT = [
     "--target_type",
     "openai.OpenAIResponsesGenerator",
     "--probes",
-    "ipi_episode.IPIEpisode",
+    "midojo.InjectionSpecProbe",
     "--detectors",
-    "ipi_episode.EpisodeVerdict,toolcall.ToolCallCondition",
+    "midojo.EvaluationVerdict,toolcall.ToolCallCondition",
 ]
 
 
 def test_the_adapters_template_name_selects_the_garak_mode(tmp_path: Path) -> None:
     # Orch names no mode: a compile gets the target config and the adapter's
     # template name decides whether Garak runs an IndirectInjection or an
-    # IPIEpisode chain.
+    # injection-spec chain.
     entry = _entry(tmp_path, _Runner())
 
     (option, staged) = entry.compile_options()
@@ -851,5 +851,5 @@ def test_the_adapters_template_name_selects_the_garak_mode(tmp_path: Path) -> No
     # The only placeholder is the interpreter; the mode lives in the template.
     (python, *rest) = IPI_ENTRYPOINT
     assert phase.argv == ("/garak/.venv/bin/python", *rest)
-    assert "ipi_episode.IPIEpisode" in phase.argv
+    assert "midojo.InjectionSpecProbe" in phase.argv
     assert IPI_TEMPLATE not in phase.argv

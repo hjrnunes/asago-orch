@@ -404,6 +404,7 @@ def test_midojo_adapt_compiles_for_executes_judged_turns(tmp_path: Path) -> None
     ("mode", "problem"),
     [
         ("episode", None),
+        ("injection-spec", None),
         ("reply-episode", None),
         ("legacy-episode", None),
         ("legacy-reply-episode", None),
@@ -433,6 +434,27 @@ def test_a_midojo_episode_is_a_template_when_it_names_no_verifier(
         runner.run(config.stage("adapt"), ledger)
     (item,) = failed.value.result.items
     assert problem in item["failure_reason"]
+
+
+def test_a_midojo_compile_that_writes_only_an_injection_spec_is_a_template(
+    tmp_path: Path,
+) -> None:
+    """The compile writes injection-spec.json alone; the old name is not required."""
+
+    config, ledger, _, _, _ = _midojo_setup(tmp_path, _use_case("klarna", tmp_path))
+    runner = make_adapt_runner(
+        config,
+        _use_case("klarna", tmp_path),
+        tools=("midojo",),
+        adapter_runner=FakeCompile({"SCN-1": "injection-spec"}),
+    )
+
+    (item,) = runner.run(config.stage("adapt"), ledger).items
+
+    assert item["executed"] is True, item["failure_reason"]
+    template = Path(item["template_dir"])
+    assert (template / "injection-spec.json").is_file()
+    assert not (template / "episode.json").exists()
 
 
 def test_a_midojo_openshell_item_of_a_blockless_target_is_a_gap_without_a_compile(

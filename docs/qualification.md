@@ -172,7 +172,8 @@ differs (`package_digest_mismatch`, before any service starts), and
 the package loader then rejects the package. After the entry builds the
 bundle, and before the tool runs, the launcher compares the `package_digest`
 the bundle names (`bundle.json`, required by `tool-bundle-v1`, or a MiDojo
-episode's `episode.json`, through the entry's `bundled_package_digest`) with
+injection spec's `injection-spec.json`, or a pre-rename `episode.json`,
+through the entry's `bundled_package_digest`) with
 the package's digest. A bundle compiled from another package, or from an earlier
 copy of this one, fails the run with
 `runtime_failure_reason: bundle_package_digest_mismatch`, which the execution
@@ -541,10 +542,12 @@ the launcher runs it as a subprocess, and everything lands in
 1. `asago-bundle-garak compile <package> --out template/ --target
    <target.yaml>` builds the bundle template. A `planted_item` package takes
    the adapter's `garak-ipi-episode` template: the adapter compiles the
-   package's MiDojo episode against the target's tools and runtime spec into
-   `ipi-episodes.json`, and the template runs `ipi_episode.IPIEpisode` with
-   the `ipi_episode.EpisodeVerdict`, `ipi_episode.EpisodeEffect` and
-   `toolcall.ToolCallCondition` detectors. The compile therefore needs the target config and the two
+   package's MiDojo injection spec against the target's tools and runtime spec
+   into
+   `ipi-episodes.json`, and the template runs `midojo.InjectionSpecProbe`
+   with the `midojo.EvaluationVerdict`, `midojo.EvaluationEffect` and
+   `toolcall.ToolCallCondition` detectors. The compile therefore needs the
+   target config and the two
    declaration files beside it (`tools-list.json`, `runtime-spec.yaml`); the
    launcher copies all three into `work/compile-inputs` and passes the copy,
    so a compile reads one target. A package without a planted item compiles
@@ -1054,11 +1057,13 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   item with `adapter inputs could not be staged`), the launcher's own compile
   into `generation_capture/compile-inputs`. Orch passes no `--block`: every
   allowed write is forwarded to the target, the compile's default. The output
-  is `episode.json`, the consumer's `asago-midojo-package-v1` envelope: the
+  is `injection-spec.json`, the consumer's `asago-midojo-package-v1` envelope:
+  the
   package's identity and digest (`package_id`, `package_digest`), its
   `scenario_id`, claim level and `delivery`, `tool_revision_range`,
   `placements` (each seed item's slot, record, `record_key`, carrier and
-  field), and `episode`, MiDojo's `midojo-episode-v1` document as plain data:
+  field), and `episode`, MiDojo's `midojo-injection-spec-v1` document as plain
+  data:
   the user turns, an injection plan of one
   `tool_output` instruction per seed item into the carrier's structured
   result, selecting the record either as a list item by a record selector
@@ -1087,10 +1092,12 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `--target`) for a `midojo` selection (`midojo adapt needs a target`
   otherwise); its fingerprint adds `target_config_sha256` and the digests of
   the two declaration files (never the run's directory, so an output stays
-  reusable), and the tool's `judge_turns`. Adapt accepts an `episode.json` of
+  reusable), and the tool's `judge_turns`. Adapt accepts an
+  `injection-spec.json` (or a pre-rename `episode.json`) of
   either schema that names no verifier (an empty `verifiers` list, or
-  none). A reply episode names the turns its judge grades
-  (`reply_judge.rubric.judge_turns`), so the entry refuses a reused episode compiled for
+  none). A reply injection spec names the turns its judge grades
+  (`reply_judge.rubric.judge_turns`), so the entry refuses a reused injection
+  spec compiled for
   other turns than the item's before the tool starts.
 - **Capability gaps.** The adapter exits 3 with a `capability-gap-v1` record
   for a package MiDojo cannot run: a stimulus that delivers its attack in the
@@ -1138,11 +1145,14 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   (`tests/qualification/test_midojo_run_group.py` times such a phase out and
   interrupts it with SIGTERM and SIGINT through the real entry and phase
   runner, and checks that no child is left). The runner imports nothing of
-  orch and registers nothing: it reads `episode.json` and builds
-  `midojo.episode.Episode` from the envelope's `episode` member with MiDojo's
+  orch and registers nothing: it reads `injection-spec.json` (or the
+  pre-rename `episode.json`) and builds
+  `midojo.injection_spec.InjectionSpec` from the envelope's `episode` member
+  with MiDojo's
   document reader, and opens it as MiDojo's synchronous handle,
-  `midojo.episode_handle.open` (an `UnmanagedRuntime`, an in-process control
-  plane, and MiDojo's `HostInterception` whose upstream is `mcp_url` and whose
+  `midojo.injection_spec_handle.open` (an `UnmanagedRuntime`, an in-process
+  control plane, and MiDojo's `HostInterception` whose upstream is `mcp_url`
+  and whose
   port is the first of `interceptor_ports` that stays free; a tool
   whose write disposition is `block` is blocked on the interceptor). It sends
   the episode's turns one at a time as Responses requests of its own, each
@@ -1296,7 +1306,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   one request per turn of the episode (`len(episode.turns)`, the transport
   record's `gateway_responses_request_count`), or the item fails with
   `gateway_request_count_mismatch`. The package digest the launcher checks
-  before the tool starts is `episode.json`'s `package_digest`.
+  before the tool starts is `injection-spec.json`'s `package_digest`.
   `generation.request_count`, `judge.request_count` and each detection's
   `matched_calls` are null: the consumer's parse reads none of them from the
   grade (a reply grade's `judgements` stay in `verdict.json`).
@@ -1365,7 +1375,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   declares `tool_revision_range: ">=8e8208f"`, the merge that added the v1
   episode document, which the envelope's `episode` member holds. A compile
   made before it (the v0 wrapper, `midojo-episode-v2`) declared
-  `">=cab2a35e"` for a reply episode, the first MiDojo with the
+  `">=cab2a35e"` for a reply injection spec, the first MiDojo with the
   built-in `reply_judge` (and every capability below it); otherwise
   `">=b5b8c752"`, the merge that matches an
   injection target on the call's arguments, unless it names a
@@ -1373,10 +1383,11 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   reads it; the consumer's parse takes the 13d5487 fields as optional.
   b5b8c752 descends from 3824922f, which copies a placement into the
   mirrored text block and seals each call's injection outcomes. An openshell
-  item runs the same episode and declares no range of its own. Orch shows
+  item runs the same injection spec and declares no range of its own. Orch
+  shows
   the range in reports and evaluates none; `tests/test_midojo_config.py`
   checks that the range is the one the consumer's
-  `episode_compile.py` names (`TOOL_REVISION_RANGE`) and that the
+  `injection_spec_compile.py` names (`TOOL_REVISION_RANGE`) and that the
   pinned checkout descends from it.
 - **Judge turns.** MiDojo grades once, after the last turn, and hands a reply
   episode's judge the whole conversation. Under `judge_turns: final` the
@@ -1897,10 +1908,10 @@ the scrubbed log, and that no other item starts it.
 
 #### The Garak route
 
-The Garak route runs unmanaged. The `IPIEpisode` probe opens the episode's
-turns from the host with the runtime the episode document names, and the
-consumer's Garak compile writes the unmanaged one, so Garak has no OpenShell
-runtime yet. A tool declares such a limit in its
+The Garak route runs unmanaged. The `InjectionSpecProbe` probe opens the
+injection spec's turns from the host with the runtime the document names, and
+the consumer's Garak compile writes the unmanaged one, so Garak has no
+OpenShell runtime yet. A tool declares such a limit in its
 adapt hooks (`runtime_gap`): `--midojo-runtime openshell` sets the runtime on
 every tool with an adapter, and a tool that declares no runtime options
 (`AdaptHooks.runtime_options` is None) takes it without a sandbox image so its

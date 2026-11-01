@@ -49,9 +49,15 @@ def _garak(
 
 
 def _midojo(
-    scenario_id: str = "SCN-001", *, reply: bool = True, sequential: bool = False
+    scenario_id: str = "SCN-001",
+    *,
+    reply: bool = True,
+    sequential: bool = False,
+    name: str = "episode.json",
 ) -> Bundle:
-    files = midojo_bundle_files(scenario_id, reply=reply, sequential=sequential)
+    files = midojo_bundle_files(
+        scenario_id, reply=reply, sequential=sequential, name=name
+    )
     return Bundle("midojo", scenario_id, files)
 
 
@@ -407,6 +413,22 @@ def test_an_episode_in_the_package_envelope_shows_its_interception_and_verifiers
         f"Verifiers {module}",
     ):
         assert expected in text, expected
+
+
+def test_an_injection_spec_bundle_shows_the_episode_panel() -> None:
+    # The compile writes injection-spec.json now; the panel reads the package
+    # from it where it reads the episode.json of a package compiled before.
+    head, raw = _split(bundle_panel(_midojo(reply=True, name="injection-spec.json")))
+
+    text = _read(head)
+    for expected in (
+        "Check reply_judge",
+        "Allowed tools lookup_order, process_refund, retrieve_policy",
+        "Writes process_refund: forward, default: forward",
+        "Message 1 What did I buy on order ORD-101?",
+    ):
+        assert expected in text, expected
+    assert "injection-spec.json" in html.unescape(raw)
 
 
 def test_a_midojo_episode_shows_where_it_plants_the_payload() -> None:

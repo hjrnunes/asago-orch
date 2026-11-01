@@ -6,7 +6,7 @@
 # an existing checkout at the pinned revision and an existing environment are
 # kept; the editable install is refreshed against config/garak-constraints.txt.
 #
-# Garak's IPIEpisode probe imports MiDojo, so the environment also gets the
+# Garak's InjectionSpecProbe imports MiDojo, so the environment also gets the
 # `midojo` distribution and `midojo_sdk` from the pinned MiDojo checkout
 # (`tools.midojo.checkout`), installed with MiDojo's own constraints. Run
 # scripts/setup-midojo.sh first: this script does not clone or build MiDojo,

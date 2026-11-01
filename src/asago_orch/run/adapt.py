@@ -24,10 +24,12 @@ the runtime. A tool that cannot run a runtime
 yet (MiDojo's ``openshell``) compiles nothing for it: every package becomes a
 ``capability_gap`` item whose record orch writes from the package's manifest.
 
-MiDojo's compile writes one resolved episode (``episode.json``, alone: the
-consumer's package envelope, ``asago-midojo-package-v1``, whose episode is
-MiDojo's v1 document; a reply's check is MiDojo's built-in
-``reply_judge``, which asks the consumer's judge service) and fixes in it the
+MiDojo's compile writes one resolved injection spec (``injection-spec.json``,
+alone: the consumer's package envelope, ``asago-midojo-package-v1``, whose
+``episode`` is MiDojo's injection spec document; a package compiled before
+the rename holds the same document in ``episode.json``; a reply's check is
+MiDojo's built-in ``reply_judge``, which asks the consumer's judge service)
+and fixes in it the
 turns a reply's judge grades: the stage passes execute's
 ``judge_turns`` (``--judge-turns final|all``) and fingerprints it.
 """
@@ -54,7 +56,12 @@ from asago_orch.qualification.judge_transport import (
     JUDGE_TURNS_ALL,
     JUDGE_TURNS_FINAL,
 )
-from asago_orch.qualification.midojo_package import episode_envelope_problem
+from asago_orch.qualification.midojo_package import (
+    EPISODE_FILE,
+    INJECTION_SPEC_FILE,
+    compiled_document_path,
+    episode_envelope_problem,
+)
 from asago_orch.qualification.tool_entry import AdaptHooks, adapt_hooks
 from asago_orch.run.discover import _item_timeout, _setting
 from asago_orch.run.interrupt import StageInterrupted
@@ -71,7 +78,10 @@ SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-adapt-summary-v1"
 GAP_FILENAME = "capability-gap.json"
 BUNDLE_MANIFEST = "bundle.json"
-EPISODE_MANIFEST = "episode.json"
+# The file the consumer's compile writes, and the one a package compiled
+# before the rename holds: both carry the package document.
+INJECTION_SPEC_MANIFEST = INJECTION_SPEC_FILE
+EPISODE_MANIFEST = EPISODE_FILE
 STIMULUS_MEMBER = "stimulus.json"
 PACKAGE_MANIFEST = "manifest.json"
 # The adapter's exit code for a package the tool cannot express.
@@ -533,13 +543,17 @@ def _template_problem(out: Path) -> str | None:
     """Return why the adapter's output is not a usable template, or None.
 
     A tool bundle's ``bundle.json`` must name only templates the adapter
-    wrote. A MiDojo episode's ``episode.json`` must be a package the runner
-    reads (``episode_envelope_problem``: the consumer's envelope or the v0
-    wrapper, each naming no verifier): the runner registers no verifier code.
+    wrote. A MiDojo package document must be one the runner reads
+    (``episode_envelope_problem``: the consumer's envelope or the v0 wrapper,
+    each naming no verifier): the runner registers no verifier code. The
+    compile writes ``injection-spec.json``; a package compiled before the
+    rename holds the document in ``episode.json``, which is read when the new
+    name is absent.
     """
 
-    if (out / EPISODE_MANIFEST).is_file():
-        return _episode_problem(out)
+    compiled = compiled_document_path(out)
+    if compiled is not None:
+        return _episode_problem(compiled)
     try:
         manifest = json.loads((out / BUNDLE_MANIFEST).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -553,17 +567,17 @@ def _template_problem(out: Path) -> str | None:
     return None
 
 
-def _episode_problem(out: Path) -> str | None:
-    """Return why a compiled episode is not usable, or None."""
+def _episode_problem(path: Path) -> str | None:
+    """Return why a compiled package document is not usable, or None."""
 
     try:
-        document = json.loads((out / EPISODE_MANIFEST).read_text(encoding="utf-8"))
+        document = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return f"{EPISODE_MANIFEST} is not JSON"
+        return f"{path.name} is not JSON"
     if not isinstance(document, dict):
-        return f"{EPISODE_MANIFEST} is not a JSON object"
+        return f"{path.name} is not a JSON object"
     problem = episode_envelope_problem(document)
-    return None if problem is None else f"{EPISODE_MANIFEST} {problem}"
+    return None if problem is None else f"{path.name} {problem}"
 
 
 def _write_item_log(

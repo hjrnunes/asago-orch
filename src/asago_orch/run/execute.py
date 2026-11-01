@@ -78,6 +78,7 @@ from asago_orch.qualification.midojo_openshell import (
     LAUNCHER_HEADROOM_SECONDS,
     item_timeout,
 )
+from asago_orch.qualification.midojo_package import compiled_document_path
 from asago_orch.qualification.tool_entry import (
     ToolIdentity,
     UnknownTool,
@@ -89,6 +90,7 @@ from asago_orch.run.adapt import (
     EPISODE_MANIFEST,
     EXIT_CAPABILITY_GAP,
     GAP_FILENAME,
+    INJECTION_SPEC_MANIFEST,
     PACKAGE_MANIFEST,
     author_packages,
     judge_turns_setting,
@@ -128,9 +130,10 @@ DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
 JUDGE_TURNS_FINAL = "final"
-# The file a compiled template holds: a tool bundle's manifest, or MiDojo's
-# episode.
-TEMPLATE_MANIFESTS = (BUNDLE_MANIFEST, EPISODE_MANIFEST)
+# The files a compiled template holds: a tool bundle's manifest, or MiDojo's
+# package document under the name its compile writes now or the one it wrote
+# before the rename.
+TEMPLATE_MANIFESTS = (BUNDLE_MANIFEST, INJECTION_SPEC_MANIFEST, EPISODE_MANIFEST)
 # The failure reason of an item that never started because its tool's
 # model-request budget was spent.
 MODEL_CAP_REASON = "model_request_cap"
@@ -1203,7 +1206,7 @@ def _slot_source(tool: Tool, plan: _ItemPlan) -> str | None:
         except UnknownTool:
             return None
         return "the command its adapter compiles" if needed else None
-    if (plan.template / EPISODE_MANIFEST).is_file():
+    if compiled_document_path(plan.template) is not None:
         # MiDojo's episode runner runs in MiDojo's interpreter.
         return f"the episode runner of {plan.template}"
     try:
