@@ -108,9 +108,16 @@ tools:
     # Since cccdf591 the branch adds one README commit, naming the `midojo`
     # extra, its install command and `midojo_sdk[mcp]`; the code is
     # 2ff9a022's tree.
+    # Since 8b9e92cf the branch renames the episode probe and detectors to the
+    # injection spec: `probes.midojo.InjectionSpecProbe` reads each
+    # `ipi-episodes.json` entry's `injection_spec` member and drives MiDojo's
+    # injection spec, `detectors.midojo.EvaluationVerdict` grades it and
+    # `detectors.midojo.EvaluationEffect` reads the effect, with the old
+    # `ipi_episode` module paths kept as re-export shims until m9. 7bd608fb
+    # re-syncs the shared inconclusive vectors with MiDojo's at 2d50c55.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: cccdf59132854f0a556da56d92a17712768b7aa0
+    revision: 7bd608fbce3372300ff45ca547064a21c49b1132
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -130,7 +137,8 @@ tools:
       Execute runs this revision through the consumer's Garak adapter
       (asago-bundle-garak): a planted_item package compiles to the
       `garak-ipi-episode` template and its `ipi-episodes.json` source, which
-      `ipi_episode.IPIEpisode` runs as MiDojo episode chains while the
+      `midojo.InjectionSpecProbe` runs as MiDojo injection-spec chains while
+      the
       Responses generator calls the gateway and the calls reach the handle's
       MCP interceptor. Garak pins openai>=2.0,<3.0, so a shared environment
       downgrades the producer's openai 3.x.
@@ -139,8 +147,16 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 76d5807, the head of the library epic plus one
-    # behaviour-preserving lint cleanup. Over
+    # the fork's asago/main at 2d50c55, the head after M2's rename: 8f8976f
+    # renames the API to the injection spec (InjectionSpec, open_evaluation,
+    # the Evaluation* context, handle, result, step and run; the old modules
+    # are re-export shims and the Episode names are aliases until m9), 2a794f34
+    # renames the document to `midojo-injection-spec-v1` (the legacy
+    # `midojo-episode-v1`/`v2` ids are still read, with a DeprecationWarning),
+    # and 2d50c55 re-syncs the shared inconclusive vectors.
+    #
+    # Before the rename, at 76d5807 (the head of the library epic plus one
+    # behaviour-preserving lint cleanup): over
     # 266e708 it drops three workspace-private references from the copied
     # fixtures, with no behaviour change. Over
     # 6f614bc it makes MiDojo a library: the closed v1 episode document
@@ -210,7 +226,8 @@ tools:
     # worker thread under a per-evaluation lock, so an evaluation is graded
     # once; and an optional `pyrit` extra with a PyRIT target and scorers
     # over episodes. Orch's runner grades with the pure `midojo.grade`, not
-    # through the control plane, and a reply episode's reply_judge reaches the
+    # through the control plane, and a reply injection spec's reply_judge
+    # reaches the
     # consumer's judge service from it; setup-midojo.sh installs no `pyrit`
     # extra; an openshell item's sealed observations carry
     # http_requests. Below it is the
@@ -277,23 +294,23 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 76d58073d150c5323edfc01631900d2d64470679
+    revision: 2d50c55de209dd77f8e7bcf4920b0d780cd85e36
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
     interpreter_env: ASAGO_ORCH_MIDOJO_PYTHON
     # The consumer executable that compiles a planted_item package into one
-    # MiDojo episode (episode.json, alone: no verifier code comes with it) and
-    # parses its sealed snapshot and verdict. Orch runs the episode with its
-    # own runner in the interpreter above, which opens it with MiDojo's host
-    # interceptor in front of the target's MCP endpoint; orch starts the
-    # gateway and the target, plain: the target gets no MiDojo session, token
-    # or control-plane URL. A reply episode's check is MiDojo's built-in
-    # reply_judge, which asks a judge service as the runner grades: for each
-    # reply item orch starts this executable's `judge-serve` on loopback,
-    # pointed at orch's judge proxy with the proxy's placeholder key, and puts
-    # its URL and a per-item token in the runner's environment (JUDGE_URL,
-    # JUDGE_TOKEN) alone; it stops the service when the item ends.
+    # MiDojo injection spec (injection-spec.json, alone: no verifier code comes
+    # with it) and parses its sealed snapshot and verdict. Orch runs the
+    # injection spec with its own runner in the interpreter above, which opens
+    # it with MiDojo's host interceptor in front of the target's MCP endpoint;
+    # orch starts the gateway and the target, plain: the target gets no MiDojo
+    # session, token or control-plane URL. A reply injection spec's check is
+    # MiDojo's built-in reply_judge, which asks a judge service as the runner
+    # grades: for each reply item orch starts this executable's `judge-serve`
+    # on loopback, pointed at orch's judge proxy with the proxy's placeholder
+    # key, and puts its URL and a per-item token in the runner's environment
+    # (JUDGE_URL, JUDGE_TOKEN) alone; it stops the service when the item ends.
     adapter: asago-bundle-midojo
     # The module that registers orch's entry for this tool when imported.
     entry: asago_orch.qualification.midojo_entry
