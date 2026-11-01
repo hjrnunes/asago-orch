@@ -153,7 +153,9 @@ tools:
     # are re-export shims and the Episode names are aliases until m9), 2a794f34
     # renames the document to `midojo-injection-spec-v1` (the legacy
     # `midojo-episode-v1`/`v2` ids are still read, with a DeprecationWarning),
-    # and 2d50c55 re-syncs the shared inconclusive vectors.
+    # 2d50c55 re-syncs the shared inconclusive vectors, and 10cb80e restores every
+    # pre-rename import path (Episode, EpisodeContext, EpisodeRun, open_episode,
+    # ...) as an alias to the object it names until m9.
     #
     # Before the rename, at 76d5807 (the head of the library epic plus one
     # behaviour-preserving lint cleanup): over
@@ -294,7 +296,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 2d50c55de209dd77f8e7bcf4920b0d780cd85e36
+    revision: 10cb80e5f1b87140ba8c58d7e9824bf79bcc6947
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
