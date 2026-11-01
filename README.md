@@ -286,9 +286,10 @@ control token refuses host mode; the in-process one orch's runner opens
 needs no token), the result-record matching merge (a tool-output target may
 name `result_record`, which the occiai episodes do), and the 13d5487
 injection plan follow-ups and delivery facts merges. The episode's
-compatibility range (`tool_revision_range`) is now `>=8e8208f`, the merge
-that added the v1 episode document, which the consumer's compile declares
-for every package; a compile made before the envelope declared
+compatibility range (`tool_revision_range`) is now `>=2a794f3`, the rename
+that gave the v1 episode document its injection-spec ID, which the
+consumer's compile declares for every new package; recorded fixtures keep
+`>=8e8208f` until M9. A compile made before the envelope declared
 `>=cab2a35e` for a reply episode, `>=b5b8c752` (call-argument matching)
 otherwise, or `>=c0bee126` when the episode named a `result_record`. The pin
 brings: host interception
