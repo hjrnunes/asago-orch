@@ -114,10 +114,12 @@ tools:
     # injection spec, `detectors.midojo.EvaluationVerdict` grades it and
     # `detectors.midojo.EvaluationEffect` reads the effect, with the old
     # `ipi_episode` module paths kept as re-export shims until m9. 7bd608fb
-    # re-syncs the shared inconclusive vectors with MiDojo's at 2d50c55.
+    # re-syncs the shared inconclusive vectors with MiDojo's at 2d50c55, and
+    # fc3f4cef names the MiDojo revision the renamed probe needs (2a794f3,
+    # the first whose reader accepts `midojo-injection-spec-v1`).
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: 7bd608fbce3372300ff45ca547064a21c49b1132
+    revision: fc3f4cefa47f1bce576ef30f3410ed73ac1c0767
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -147,15 +149,16 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 2d50c55, the head after M2's rename: 8f8976f
+    # the fork's asago/main at 8bd6166, the head after M2's rename: 8f8976f
     # renames the API to the injection spec (InjectionSpec, open_evaluation,
     # the Evaluation* context, handle, result, step and run; the old modules
     # are re-export shims and the Episode names are aliases until m9), 2a794f34
     # renames the document to `midojo-injection-spec-v1` (the legacy
     # `midojo-episode-v1`/`v2` ids are still read, with a DeprecationWarning),
-    # 2d50c55 re-syncs the shared inconclusive vectors, and 10cb80e restores every
+    # 2d50c55 re-syncs the shared inconclusive vectors, 10cb80e restores every
     # pre-rename import path (Episode, EpisodeContext, EpisodeRun, open_episode,
-    # ...) as an alias to the object it names until m9.
+    # ...) as an alias to the object it names until m9, and 8bd6166 documents
+    # the live-handle cap and uses the injection-spec names in README.
     #
     # Before the rename, at 76d5807 (the head of the library epic plus one
     # behaviour-preserving lint cleanup): over
@@ -296,7 +299,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 10cb80e5f1b87140ba8c58d7e9824bf79bcc6947
+    revision: 8bd6166deb2651b0fb1f47d4f5355779a5089440
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
