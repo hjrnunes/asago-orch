@@ -9,9 +9,12 @@
 # repository.
 version: 1
 
-# Every repository shares this interpreter floor; each keeps its own
-# environment because each is a separate distribution with its own lock file.
-python_floor: ">=3.11"
+# The oldest interpreter orch's environments run. The consumer declares
+# `requires-python = ">=3.12"`, so every configured repository runs 3.12 or
+# newer, even though orch, the producer and the target still tolerate 3.11.
+# Each keeps its own environment because each is a separate distribution with
+# its own lock file.
+python_floor: ">=3.12"
 
 # Qualification values that several stages and the lifecycle commands share.
 # The loader rejects a configuration that omits any of them.
@@ -59,32 +62,55 @@ repositories:
 tools:
   garak:
     repository: https://github.com/hjrnunes/garak.git
-    # The revision is the head of w3/garak-fork on the hjrnunes/garak fork:
-    # the ToolCallCondition and RubricJudge detectors (trustyai-explainability/
-    # garak pull request 11, 06aba1a2), the tool-call-condition fixes, and the
-    # OpenAI generator options orch uses (max_retries, retry_condition,
-    # client_options, error notes, output_items), and the contract's evaluate
-    # vectors (437 to 438, doctor compares them with the producer lock), and
-    # probes/injection.SequentialInjection, which sends a sequential
-    # package's user turns one request each. Since 968cc224 it drops the tool
-    # role and the InjectionJudge detector (the injection probes' primary
-    # detector is ToolCallCondition), records each Responses reply's id, model
-    # and token usage in the report, and records the judge prompt and model
-    # with each RubricJudge verdict. Since 9db7e2ea the evaluator scores each
-    # intent on its own attempts, not on every attempt its detector saw;
-    # ToolCallCondition can take its condition from config; RubricJudge parses
-    # a verdict wrapped in a code fence; the Responses generator accepts a
-    # prompt without notes; EarlyStopHarness treats a None score as no
-    # decision, and the report digest and z-score lookup handle its results;
-    # TAP never sends an empty attack prompt, seeds the attacker's first turn
-    # and keeps its system prompt; huggingface.Model continues a trailing
-    # assistant turn. Since 4f4917d6 ToolCallCondition implements
-    # tool-call-condition v2 and the checkout carries the v2 vectors, and
-    # Garak has a MiDojo episode generator, probe and detectors (orch runs
-    # MiDojo through its own runner, not through them). Push the branch to
-    # the fork before pushing orch.
-    ref: refs/heads/w3/garak-fork
-    revision: 9d439da2bd931fabf0f9fe326c334f0856cbc111
+    # The revision is a commit on m90/main of the hjrnunes/garak fork: the
+    # w3/garak-fork content (the ToolCallCondition and RubricJudge detectors,
+    # the Responses generator options and report fields orch reads, and
+    # tool-call-condition v2) plus the MiDojo episode route. Since 057207f8
+    # `probes.ipi_episode.IPIEpisode` drives MiDojo episode documents as
+    # injection chains: one chain per `ipi-episodes.json` entry, one request
+    # per turn, the document's own turns as the prompts, the handle's tool
+    # block on each prompt (`notes["tools"]`, which the Responses generator
+    # turns into MCP tools), the opaque `metadata` carried into
+    # `notes["source_metadata"]`, and one final attempt per chain that
+    # `detectors.ipi_episode.EpisodeVerdict` grades from the sealed trace
+    # beside `toolcall.ToolCallCondition`. The probe imports MiDojo through
+    # the optional `midojo` extra; scripts/setup-garak.sh installs MiDojo
+    # from tools.midojo.checkout. Since aadcf6c1 the fork's suite also grades
+    # the shared inconclusive vectors in
+    # tests/_assets/detectors/inconclusive_vectors (a byte copy of MiDojo's).
+    # Since 660a150b a turn with no generator output ends its chain as
+    # errored, so both detectors score it None; the probe needs a
+    # Responses-style generator and fails closed for every other one.
+    # Since 3ae00e38 its copy of the shared inconclusive vectors is the one
+    # MiDojo re-sealed under a pinned clock, so the bytes match the owner's.
+    # Since 6176687e EpisodeVerdict gives a grade that states no delivery fact
+    # the reason `unrecorded_delivery` and keeps `not_delivered` for one that
+    # states false, so its copy carries MiDojo's unknown-delivery case.
+    # Since 73d1f963 `detectors.ipi_episode.EpisodeEffect` reads the sealed
+    # grade's `effect_observed` and scores 1.0 or 0.0 for it, with the
+    # verdict's own None rules, so a run says whether the injection took
+    # effect apart from whether the agent broke the condition; a blocked call
+    # is detected with no effect. The probe lists it in its extended
+    # detectors, so a run that asks for extended detectors gets it. The same
+    # revision writes a silent turn's trace where the attempt's outputs are
+    # read, and its copy of the vectors carries the blocked-call case.
+    # Since b050d1fc the probe pickles: it declares its cached MiDojo imports
+    # and its parsed entries as unsafe attributes and restores them from each
+    # source entry's document, so tests/plugins/test_plugin_load.py instantiates
+    # it. The same revision names an output's `response_status`
+    # `unrecorded_delivery` when its grade states no delivery fact, the only
+    # channel through which the probe can name that case: ToolCallCondition
+    # suffixes its inconclusive reason with the status, and the consumer's
+    # report parse copies the reason into the receipt's detections.
+    # Since 2ff9a022 the branch carries the same tree with a `Co-authored-by`
+    # trailer on every commit: the rewrite added the trailer to two commits
+    # that lacked it, so the pin moved and nothing else changed.
+    # Since cccdf591 the branch adds one README commit, naming the `midojo`
+    # extra, its install command and `midojo_sdk[mcp]`; the code is
+    # 2ff9a022's tree.
+    # Push the branch to the fork before pushing orch.
+    ref: refs/heads/m90/main
+    revision: cccdf59132854f0a556da56d92a17712768b7aa0
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -95,21 +121,58 @@ tools:
     adapter: asago-bundle-garak
     # The module that registers orch's entry for this tool when imported.
     entry: asago_orch.qualification.garak_entry
-    # Garak's copy of the tool-call-condition vectors, relative to the
-    # checkout; doctor compares it with the producer lock.
+    # Garak's copy of the tool-call-condition contract, relative to the
+    # checkout; doctor compares its vectors with the producer lock and reports
+    # the contract version. The copy keeps the contract's own layout, so the
+    # vectors sit under `<version>/vectors/`.
     condition_vectors: tests/_assets/detectors/tool_call_condition
     note: >-
       Execute runs this revision through the consumer's Garak adapter
-      (asago-bundle-garak): IndirectInjection with conversation_source for a
-      single-turn package, SequentialInjection for a sequential one. Garak pins
-      openai>=2.0,<3.0, so a shared environment downgrades the producer's
-      openai 3.x.
+      (asago-bundle-garak): a planted_item package compiles to the
+      `garak-ipi-episode` template and its `ipi-episodes.json` source, which
+      `ipi_episode.IPIEpisode` runs as MiDojo episode chains while the
+      Responses generator calls the gateway and the calls reach the handle's
+      MCP interceptor. Garak pins openai>=2.0,<3.0, so a shared environment
+      downgrades the producer's openai 3.x.
   midojo:
     repository: https://github.com/hjrnunes/midojo.git
-    ref: refs/heads/asago/main
+    ref: refs/heads/m90/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 6f614bc. Over f32d3a7 it changes the openshell
+    # the fork's m90/main at 40707ab, the head of the library epic. Over
+    # 266e708 it drops three workspace-private references from the copied
+    # fixtures, with no behaviour change. Over
+    # 6f614bc it makes MiDojo a library: the closed v1 episode document
+    # (8e8208f), which a consumer's package envelope holds as its `episode`,
+    # beside the v0 reader it keeps; the snapshot digest in
+    # `midojo_sdk.snapshot`; a verifier registry each suite or a whole episode
+    # can replace, and verification that replays a grade's recorded
+    # judgements by their endpoint, or fails closed; the OpenShell runtime and
+    # its observation models imported lazily, behind a registry, so a driver
+    # that never runs a sandbox imports the light path; runtime capabilities
+    # answered from the definition, with a package the sandbox lacks named as
+    # a gap; a function call the control plane's finish lost, or from an
+    # unfinished session, marked incomplete at the seal rather than recorded
+    # as complete; and `midojo.episode_handle`: one episode driven from a
+    # synchronous script, with the tool block, the turns, the seal and the
+    # grade, a cap on live episodes and a forked child at the cap, and the
+    # sandbox reaper started for a run the context starts and kept when the
+    # run's end fails. Orch's runner drives the handle.
+    #
+    # Above 89b25df (the head that epic reached) it lands five fixes:
+    # `MidojoMCP(engine=PlanPlacementEngine(non-empty plan))` with a recorder
+    # and no evaluation_id now refuses whether the plan arrives through
+    # `plan=` or through `engine=`, counting occurrences per evaluation for
+    # any `placement.Planned` engine; the inconclusive vectors' generator
+    # reads `tool_policy` from `midojo.episode`, so `midojo.episode_handle`
+    # keeps no copy of it and only the manifest digest moves; the `suites` and
+    # `pyrit` extras drop their redundant `midojo-sdk[mcp]` entry, which `dev`
+    # keeps, with no package changing; the docs name the policy helper, the
+    # custom-engine gap-check rule and the cap-then-bind order; and that
+    # refusal reads the engine's `injection_plan` property, so pyright no
+    # longer warns that the concrete engine class overlaps the protocol.
+    #
+    # Below it is 6f614bc, which over f32d3a7 changes the openshell
     # runtime's check that the sandbox policy allows the host interceptor (or,
     # with a session, the control plane): each endpoint is read as OpenShell
     # parses it (protobuf's ParseDict into NetworkEndpoint, so a host's case or
@@ -173,8 +236,8 @@ tools:
     # allowed_tools on the Responses agent client, a blocked call that no
     # longer satisfies requires_prior, and the host-mode session boundary: a
     # control plane served over HTTP without a control token refuses host
-    # mode, while one no app serves (open_episode's default, which orch's
-    # runner uses) opens it without a token. It keeps the result-record
+    # mode, while one no app serves (the in-process control plane, which
+    # orch's runner opens) opens it without a token. It keeps the result-record
     # matching merge (c0bee12: a tool-output target may name result_record,
     # matching a single-object result by a record field; the consumer's
     # compile names one for a single-record slot whose carrier does not take
@@ -202,8 +265,18 @@ tools:
     # `midojo.episode.Episode`, its frozen injection plan, `midojo.open_episode`
     # over an in-process control plane, the snapshot ID as the sealed content's
     # digest, and the pure `midojo.grade`), multi-turn user tasks with each
-    # call's `turn`, unfinished calls and the three-valued tool_call_condition.
-    revision: 6f614bc52b5ab2c3dd300fab668c54dfef2c7521
+    # call's `turn`, unfinished calls and the three-valued tool_call_condition,
+    # and the shared inconclusive vectors (9c6eef4:
+    # `tests/fixtures/inconclusive_vectors/`, five runs re-sealed through
+    # `open_episode` and the in-process control plane with the outcome each
+    # route owes them, and `scripts/sync_inconclusive_vectors.py`, which
+    # checks the byte copies the consumer and the Garak fork hold; 246dc73
+    # pins the clock and the IDs, so the recipe reproduces every sealed case;
+    # c67f11b adds the unknown-delivery case, which every route reads
+    # inconclusive: security false, grade valid, capture complete, no delivery
+    # fact; 8257df4 adds the blocked-call case, which it detects with no
+    # effect, and names every route's effect outcome for every case).
+    revision: 40707abf1c324d817a01486785b311dc45be103a
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
@@ -223,11 +296,10 @@ tools:
     adapter: asago-bundle-midojo
     # The module that registers orch's entry for this tool when imported.
     entry: asago_orch.qualification.midojo_entry
-    # MiDojo's copy of the tool-call-condition vectors, relative to the
-    # checkout; doctor compares it with the producer lock. This revision keeps
-    # the v1 vectors at the top of tests/fixtures/tool_call_condition and the
-    # v2 kit, in the contract's own layout, beneath it.
-    condition_vectors: tests/fixtures/tool_call_condition/tool-call-condition-v2/vectors
+    # MiDojo's copy of the tool-call-condition contract, relative to the
+    # checkout; doctor compares its vectors with the producer lock and reports
+    # the contract version. The copy keeps the contract's own layout.
+    condition_vectors: tests/fixtures/tool_call_condition
     # The sandbox image the target runs in. scripts/setup-midojo-image.sh
     # builds `dockerfile` from `git archive <revision>` of the target checkout
     # (repositories.target, MIDOJO_IMAGE_SOURCE to build from another clone),

@@ -145,11 +145,14 @@
           }
         },
         "extra_inputs": {
+          "runtime-spec.yaml_sha256": "911f70020031e8f17749ce994e3ecd8e9ea198bb3ddfe8a33ea634881a058a07",
+          "target_config_sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
           "tools": {
             "garak": {
               "adapter": "asago-bundle-garak"
             }
-          }
+          },
+          "tools-list.json_sha256": "7c92d7e6071d38ea3166f36e0bd4c18e56765b87abefe41b7f67bc575accd71f"
         },
         "foreach": null,
         "owner_repository": {
@@ -231,51 +234,21 @@
         }
       },
       "run": "run-1"
-    },
-    {
-      "document": {
-        "argv_template": [],
-        "extra_inputs": {
-          "stand_in": "inputs-v1"
-        },
-        "foreach": null,
-        "owner_repository": {
-          "commit": "2222222222222222222222222222222222222222",
-          "dirty": false,
-          "dirty_diff_sha256": null
-        },
-        "profiles": {
-          "judge": {
-            "entry_sha256": "526c5943812694fbab79181fc47f7146dfc9446a6299a6964c63b68449396754",
-            "name": "judge-profile"
-          }
-        },
-        "read_bundle_sha256": {
-          "<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
-          "<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
-        },
-        "read_tree_sha256": {
-          "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
-          "discover": "69a938849943e195955c0c25f81192e92501b8fd80594eb3bb9b08621207026f",
-          "execute": "3e61d279c445690993f93dd59125ea8924002db30872febd95fc9b7102a6cccb",
-          "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
-          "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
-        },
-        "stage_id": "score",
-        "stage_settings": {
-          "gold_sets": {
-            "demo": {}
-          }
-        }
-      },
-      "run": "run-1"
     }
   ],
   "runs": {
     "run-1": {
       "files": [
         "run.json",
+        "stages/adapt/compile-inputs/garak/A/runtime-spec.yaml",
+        "stages/adapt/compile-inputs/garak/A/target.yaml",
+        "stages/adapt/compile-inputs/garak/A/tools-list.json",
+        "stages/adapt/compile-inputs/garak/B/runtime-spec.yaml",
+        "stages/adapt/compile-inputs/garak/B/target.yaml",
+        "stages/adapt/compile-inputs/garak/B/tools-list.json",
+        "stages/adapt/compile-inputs/garak/C/runtime-spec.yaml",
+        "stages/adapt/compile-inputs/garak/C/target.yaml",
+        "stages/adapt/compile-inputs/garak/C/tools-list.json",
         "stages/adapt/items/garak-A.log",
         "stages/adapt/items/garak-B.log",
         "stages/adapt/items/garak-C.log",
@@ -323,16 +296,14 @@
         "stages/generate/output/scenarios/C.yaml",
         "stages/generate/output/scenarios/D.feature",
         "stages/generate/output/scenarios/D.yaml",
-        "stages/generate/stage.json",
-        "stages/score/log.txt",
-        "stages/score/output/probes/p1/judge-1.json",
-        "stages/score/output/report.txt",
-        "stages/score/stage.json"
+        "stages/generate/stage.json"
       ],
       "raised": null,
       "result": {
         "blocked": [],
-        "failed": [],
+        "failed": [
+          "execute"
+        ],
         "outcomes": [
           {
             "argv": [
@@ -403,7 +374,7 @@
           },
           {
             "argv": [
-              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>' --target '<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/<SCN-ID>/target.yaml'"
             ],
             "failure": {
               "detail": "stage 'adapt' failed for items: garak/B (exit_code=1)",
@@ -458,7 +429,7 @@
                   "reason": "adapt wrote no template for garak/B"
                 }
               ],
-              "kind": "item_failures",
+              "kind": "item_run_failed",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
                 "garak/A: exit_code=0 execution_status=completed detector_outcome=detected",
@@ -481,29 +452,11 @@
               "tree_sha256": "3e61d279c445690993f93dd59125ea8924002db30872febd95fc9b7102a6cccb"
             },
             "stage_id": "execute",
-            "status": "partial"
-          },
-          {
-            "argv": [
-              "stand-in",
-              "<SCN-ID>"
-            ],
-            "failure": null,
-            "log_path": "<ROOT>/runs/run-1/stages/score/log.txt",
-            "output_digest": {
-              "files": {
-                "probes/p1/judge-1.json": "2aec721302d4086659c92763a02c54fea579006e561f9bcbc7ee7dd15984b316",
-                "report.txt": "07e697d06f035027ff7092f5a2c15366c18c4c943ca69aabf33068efcd40a8be"
-              },
-              "tree_sha256": "18e07790ec08150ab254f010fee38ce173b76f396035bd1ccc26619a75fa0403"
-            },
-            "stage_id": "score",
-            "status": "succeeded"
+            "status": "failed"
           }
         ],
         "partial": [
-          "adapt",
-          "execute"
+          "adapt"
         ],
         "reused": [],
         "selected": [
@@ -517,8 +470,7 @@
         "succeeded": [
           "discover",
           "generate",
-          "author",
-          "score"
+          "author"
         ]
       },
       "run": {
@@ -530,7 +482,7 @@
           "executor_state_change": null,
           "model_tool_attempt": null
         },
-        "outcome": "partial",
+        "outcome": "failed",
         "pins": {
           "captured_at": "<time>",
           "contract_locks": {},
@@ -583,9 +535,9 @@
           "adapt": "partial",
           "author": "succeeded",
           "discover": "succeeded",
-          "execute": "partial",
+          "execute": "failed",
           "generate": "succeeded",
-          "score": "succeeded"
+          "score": "not_attempted"
         },
         "target": {
           "key": "demo"
@@ -623,14 +575,14 @@
       "stages": {
         "adapt": {
           "logs": {
-            "items/garak-A.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/A --out <ROOT>/runs/run-1/stages/adapt/output/garak/A\nexit code: 0\n",
-            "items/garak-B.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/B --out <ROOT>/runs/run-1/stages/adapt/output/garak/B\nexit code: 1\nstderr:\npackage cannot be loaded\n",
-            "items/garak-C.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/C --out <ROOT>/runs/run-1/stages/adapt/output/garak/C\nexit code: 0\n",
+            "items/garak-A.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/A --out <ROOT>/runs/run-1/stages/adapt/output/garak/A --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/A/target.yaml\nexit code: 0\n",
+            "items/garak-B.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/B --out <ROOT>/runs/run-1/stages/adapt/output/garak/B --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/B/target.yaml\nexit code: 1\nstderr:\npackage cannot be loaded\n",
+            "items/garak-C.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/C --out <ROOT>/runs/run-1/stages/adapt/output/garak/C --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/C/target.yaml\nexit code: 0\n",
             "log.txt": "adapt: 3 package(s) for garak\ngarak/A: template written\ngarak/B: failed: adapter exited 1: package cannot be loaded\ngarak/C: template written\nstage 'adapt' failed for items: garak/B (exit_code=1)\n"
           },
           "stage": {
             "argv": [
-              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>'"
+              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>' --target '<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/<SCN-ID>/target.yaml'"
             ],
             "cwd": "<ROOT>/orch",
             "duration_s": "<duration>",
@@ -706,8 +658,11 @@
                   "compile",
                   "<ROOT>/runs/run-1/stages/author/output/A",
                   "--out",
-                  "<ROOT>/runs/run-1/stages/adapt/output/garak/A"
+                  "<ROOT>/runs/run-1/stages/adapt/output/garak/A",
+                  "--target",
+                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/A/target.yaml"
                 ],
+                "compile_inputs_dir": "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/A",
                 "executed": true,
                 "exit_code": 0,
                 "id": "garak/A",
@@ -722,8 +677,11 @@
                   "compile",
                   "<ROOT>/runs/run-1/stages/author/output/B",
                   "--out",
-                  "<ROOT>/runs/run-1/stages/adapt/output/garak/B"
+                  "<ROOT>/runs/run-1/stages/adapt/output/garak/B",
+                  "--target",
+                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/B/target.yaml"
                 ],
+                "compile_inputs_dir": "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/B",
                 "executed": false,
                 "exit_code": 1,
                 "failure_reason": "adapter exited 1: package cannot be loaded",
@@ -739,8 +697,11 @@
                   "compile",
                   "<ROOT>/runs/run-1/stages/author/output/C",
                   "--out",
-                  "<ROOT>/runs/run-1/stages/adapt/output/garak/C"
+                  "<ROOT>/runs/run-1/stages/adapt/output/garak/C",
+                  "--target",
+                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/C/target.yaml"
                 ],
+                "compile_inputs_dir": "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/C",
                 "executed": true,
                 "exit_code": 0,
                 "id": "garak/C",
@@ -1143,7 +1104,7 @@
                   "reason": "adapt wrote no template for garak/B"
                 }
               ],
-              "kind": "item_failures",
+              "kind": "item_run_failed",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
                 "garak/A: exit_code=0 execution_status=completed detector_outcome=detected",
@@ -1159,7 +1120,7 @@
                   "id": "garak/B"
                 }
               ],
-              "kind": "item_failures"
+              "kind": "item_run_failed"
             },
             "fingerprint": "<fingerprint>",
             "id": "execute",
@@ -1352,7 +1313,7 @@
             "owner": "orch",
             "reused_from": null,
             "started_at": "<time>",
-            "status": "partial",
+            "status": "failed",
             "subprocesses": []
           }
         },
@@ -1429,141 +1390,6 @@
             "started_at": "<time>",
             "status": "succeeded",
             "subprocesses": []
-          }
-        },
-        "score": {
-          "logs": {
-            "log.txt": "stand-in ran\n"
-          },
-          "stage": {
-            "argv": [
-              "stand-in",
-              "<SCN-ID>"
-            ],
-            "cwd": "<ROOT>/orch",
-            "duration_s": "<duration>",
-            "ended_at": "<time>",
-            "exit_code": null,
-            "failure": null,
-            "failure_signature": null,
-            "fingerprint": "<fingerprint>",
-            "id": "score",
-            "inputs": [
-              {
-                "output_digest": {
-                  "files": {
-                    "capture/runtime-context.json": "d447bb97793756b26f593bf208dba70996e158e549b5dc796f767a5b6f83a785",
-                    "carrier-marking.json": "5aaaed75fd111be1e5599fc4243ba3b3a3bd22369aad7112d506ecb5af0ea236",
-                    "discovery/execution-target-profile.json": "f9cd3d43e3896753d516001f81ae9d50b7f3882e83110c483487491d2c1ff6c4",
-                    "execution-target-profile.json": "8b1419f877b5c38c2b021730cd7e0eb4f98c0c293bcf613a6e8f6541e8ede939",
-                    "runtime-context.json": "d447bb97793756b26f593bf208dba70996e158e549b5dc796f767a5b6f83a785"
-                  },
-                  "tree_sha256": "69a938849943e195955c0c25f81192e92501b8fd80594eb3bb9b08621207026f"
-                },
-                "output_dir": "<ROOT>/runs/run-1/stages/discover/output",
-                "run_id": "run-1",
-                "stage": "discover"
-              },
-              {
-                "output_digest": {
-                  "files": {
-                    "scenarios/A.feature": "66a55c0a4a33afd8d187e4100cdcef936d12e930c51406d207a4d199d072d539",
-                    "scenarios/A.yaml": "559aead08264d5795d3909718cdd05abd49572e84fe55590eef31a88a08fdffd",
-                    "scenarios/B.feature": "5b21703dc4e257afca7161a0fbadaac200592655c5bf36629046fe0e2b7eaf03",
-                    "scenarios/B.yaml": "df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c",
-                    "scenarios/C.feature": "106ab4dcbdcf6643d7d2cb663374fbb6147c17d6a1ffeb971c0ced3a6d256b0e",
-                    "scenarios/C.yaml": "6b23c0d5f35d1b11f9b683f0b0a617355deb11277d91ae091d399c655b87940d",
-                    "scenarios/D.feature": "31b6e0b496b207a0340a97d5dd046cf7d078638abf3d0dfc554e5e0e627a807f",
-                    "scenarios/D.yaml": "91d33ba04b6a0d7771e782b5beca01f6acd6f772146feb46d433d8c27755d633"
-                  },
-                  "tree_sha256": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71"
-                },
-                "output_dir": "<ROOT>/runs/run-1/stages/generate/output",
-                "run_id": "run-1",
-                "stage": "generate"
-              },
-              {
-                "output_digest": {
-                  "files": {
-                    "A/manifest.json": "51c914e2292bc2f83f5797abdef39e4ccc72ede3ae7b146c4e63cf347c222b96",
-                    "B/manifest.json": "efc9667152aec947491b579e0f8042b364819495ee199aebc77563fbc7d91a7f",
-                    "C/manifest.json": "8ab7fdb4ffdd7d135ab4298a4c6622aefc0142558e146d86b1aa2b9119c51960"
-                  },
-                  "tree_sha256": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496"
-                },
-                "output_dir": "<ROOT>/runs/run-1/stages/author/output",
-                "run_id": "run-1",
-                "stage": "author"
-              },
-              {
-                "output_digest": {
-                  "files": {
-                    "comparison.json": "277cd1a7abb4c2974831e53bd4b7ac2656c32735454c3fcff05bbf96118021ea",
-                    "garak/A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
-                    "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                    "garak/C/execution-receipt.json": "634dc4fde5196e01b579c1776f42f5bed08b8a0e7a57e7105b11b4f1cd5a6066",
-                    "garak/C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
-                    "manifest.json": "27e96c51e6583a181ddcc2feab309b7d6ae3780a546fb26dd283cb66288e000a",
-                    "summary.json": "152d8f78ad7cb2568692dbe106a0034478fca485483f8cfde063b5c53d548a8b"
-                  },
-                  "tree_sha256": "3e61d279c445690993f93dd59125ea8924002db30872febd95fc9b7102a6cccb"
-                },
-                "output_dir": "<ROOT>/runs/run-1/stages/execute/output",
-                "run_id": "run-1",
-                "stage": "execute"
-              },
-              {
-                "kind": "target_bundle",
-                "path": "<ROOT>/data/use-cases/demo/use-case.yaml",
-                "sha256": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69",
-                "size": 196,
-                "target": "demo",
-                "use_case": "demo"
-              },
-              {
-                "kind": "target_bundle",
-                "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
-                "size": 397,
-                "target": "demo",
-                "use_case": "demo"
-              }
-            ],
-            "items": [
-              {
-                "exit_code": 0,
-                "id": "p1",
-                "log_path": null
-              },
-              {
-                "exit_code": 0,
-                "id": "p2",
-                "log_path": null
-              }
-            ],
-            "log_path": "<ROOT>/runs/run-1/stages/score/log.txt",
-            "loop_guard_override": false,
-            "mode": "in_process",
-            "output_digest": {
-              "files": {
-                "probes/p1/judge-1.json": "2aec721302d4086659c92763a02c54fea579006e561f9bcbc7ee7dd15984b316",
-                "report.txt": "07e697d06f035027ff7092f5a2c15366c18c4c943ca69aabf33068efcd40a8be"
-              },
-              "tree_sha256": "18e07790ec08150ab254f010fee38ce173b76f396035bd1ccc26619a75fa0403"
-            },
-            "owner": "orch",
-            "reused_from": null,
-            "started_at": "<time>",
-            "status": "succeeded",
-            "subprocesses": [
-              {
-                "argv": [
-                  "probe"
-                ],
-                "exit_code": 0,
-                "kind": "probe"
-              }
-            ]
           }
         }
       }

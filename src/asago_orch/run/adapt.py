@@ -24,8 +24,9 @@ the runtime. A tool that cannot run a runtime
 yet (MiDojo's ``openshell``) compiles nothing for it: every package becomes a
 ``capability_gap`` item whose record orch writes from the package's manifest.
 
-MiDojo's compile writes one resolved episode (``episode.json``,
-``midojo-episode-v2``, alone: a reply's check is MiDojo's built-in
+MiDojo's compile writes one resolved episode (``episode.json``, alone: the
+consumer's package envelope, ``asago-midojo-package-v1``, whose episode is
+MiDojo's v1 document; a reply's check is MiDojo's built-in
 ``reply_judge``, which asks the consumer's judge service) and fixes in it the
 turns a reply's judge grades: the stage passes execute's
 ``judge_turns`` (``--judge-turns final|all``) and fingerprints it.
@@ -53,6 +54,7 @@ from asago_orch.qualification.judge_transport import (
     JUDGE_TURNS_ALL,
     JUDGE_TURNS_FINAL,
 )
+from asago_orch.qualification.midojo_package import episode_envelope_problem
 from asago_orch.qualification.tool_entry import AdaptHooks, adapt_hooks
 from asago_orch.run.discover import _item_timeout, _setting
 from asago_orch.run.interrupt import StageInterrupted
@@ -70,7 +72,6 @@ SUMMARY_SCHEMA = "asago-orch-adapt-summary-v1"
 GAP_FILENAME = "capability-gap.json"
 BUNDLE_MANIFEST = "bundle.json"
 EPISODE_MANIFEST = "episode.json"
-EPISODE_SCHEMA = "midojo-episode-v2"
 STIMULUS_MEMBER = "stimulus.json"
 PACKAGE_MANIFEST = "manifest.json"
 # The adapter's exit code for a package the tool cannot express.
@@ -250,9 +251,9 @@ class AdaptRunner(StageDefaults):
         for key in selection:
             extra = self._hooks(key).fingerprint_inputs
             if extra is not None:
-                if self.use_case is None:
-                    raise ConfigError(f"{key} adapt needs a target")
-                inputs.update(extra(self.use_case.target))
+                inputs.update(
+                    extra(self.use_case.target if self.use_case is not None else None)
+                )
             if self._hooks(key).judge_turns_options is not None:
                 inputs["tools"][key]["judge_turns"] = execute_judge_turns(self.config)
         if self.scenarios:
@@ -346,11 +347,12 @@ class AdaptRunner(StageDefaults):
         argv = (str(adapter), "compile", str(package), "--out", str(out))
         hooks = self._hooks(tool)
         if hooks.compile_options is not None:
-            if self.use_case is None:
-                raise ConfigError(f"{tool} adapt needs a target")
             argv = (
                 *argv,
-                *hooks.compile_options(self.use_case.target, compile_inputs_dir(out)),
+                *hooks.compile_options(
+                    self.use_case.target if self.use_case is not None else None,
+                    compile_inputs_dir(out),
+                ),
             )
         if hooks.runtime_options is not None:
             argv = (*argv, *hooks.runtime_options(self.config.tools[tool].runtime))
@@ -406,11 +408,12 @@ class AdaptRunner(StageDefaults):
             return record
         stage_inputs = self._hooks(tool).stage_compile_inputs
         if stage_inputs is not None:
-            assert self.use_case is not None  # _argv refused a run without one
             inputs = compile_inputs_dir(out)
             record["compile_inputs_dir"] = str(inputs)
             try:
-                stage_inputs(self.use_case.target, inputs)
+                stage_inputs(
+                    self.use_case.target if self.use_case is not None else None, inputs
+                )
             except OSError as error:
                 record["failure_reason"] = (
                     f"adapter inputs could not be staged: {error}"
@@ -530,9 +533,9 @@ def _template_problem(out: Path) -> str | None:
     """Return why the adapter's output is not a usable template, or None.
 
     A tool bundle's ``bundle.json`` must name only templates the adapter
-    wrote. A MiDojo episode's ``episode.json`` must be ``midojo-episode-v2``
-    and name no verifier (an empty ``verifiers`` list, or none): the runner
-    registers no verifier code.
+    wrote. A MiDojo episode's ``episode.json`` must be a package the runner
+    reads (``episode_envelope_problem``: the consumer's envelope or the v0
+    wrapper, each naming no verifier): the runner registers no verifier code.
     """
 
     if (out / EPISODE_MANIFEST).is_file():
@@ -557,15 +560,10 @@ def _episode_problem(out: Path) -> str | None:
         document = json.loads((out / EPISODE_MANIFEST).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return f"{EPISODE_MANIFEST} is not JSON"
-    if not isinstance(document, dict) or document.get("schema_version") != (
-        EPISODE_SCHEMA
-    ):
-        return f"{EPISODE_MANIFEST} is not a {EPISODE_SCHEMA} document"
-    if not isinstance(document.get("episode"), dict):
-        return f"{EPISODE_MANIFEST} holds no episode"
-    if document.get("verifiers", []) != []:
-        return f"{EPISODE_MANIFEST} names verifiers, which the runner never registers"
-    return None
+    if not isinstance(document, dict):
+        return f"{EPISODE_MANIFEST} is not a JSON object"
+    problem = episode_envelope_problem(document)
+    return None if problem is None else f"{EPISODE_MANIFEST} {problem}"
 
 
 def _write_item_log(

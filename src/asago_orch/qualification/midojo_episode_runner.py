@@ -3,110 +3,139 @@
 usage: python -I -B midojo_episode_runner.py --episode DIR --settings FILE --out DIR
 
 This script runs in MiDojo's interpreter, never in orch's: it imports the
-standard library, MiDojo, MiDojo's interception SDK and openai, and nothing
-of orch. ``DIR`` is the episode the consumer's ``asago-bundle-midojo
-compile`` wrote (``episode.json``, ``midojo-episode-v2``). ``FILE`` holds the
-run's settings: the gateway URL and model the target agent answers through,
-the target's MCP URL (the interceptor's upstream: orch's recording proxy in
-front of the target) and the MCP server label. A reply episode's
-``reply_judge`` check asks the consumer's judge service while MiDojo grades:
-MiDojo reads the service's URL and bearer token from this process's
-environment (``JUDGE_URL``, ``JUDGE_TOKEN``), which the launcher sets, so
-neither is a setting and the runner registers nothing. An openshell item's
-settings hold no gateway URL: under
-``openshell`` they hold the OpenShell runtime definition orch made from the
-target's runtime block (``OPENSHELL_KEYS``): the OpenShell gateway, the
+standard library, MiDojo, and openai, and nothing of orch. ``DIR`` is the
+package the consumer's ``asago-bundle-midojo compile`` wrote
+(``episode.json``: the ``asago-midojo-package-v1`` envelope, whose ``episode``
+is MiDojo's v1 episode document, or the v0 wrapper, ``midojo-episode-v2``,
+that the compile wrote before it). ``FILE`` holds the run's settings: the
+gateway URL and model the target agent answers through, the target's MCP URL
+(the interceptor's upstream: orch's recording proxy in front of the target),
+the MCP server label and, for an unmanaged item, the free-port-range ports
+its interceptor may bind. A reply episode's ``reply_judge`` check asks the
+consumer's judge service while MiDojo grades: MiDojo reads the service's URL
+and bearer token from this process's environment (``JUDGE_URL``,
+``JUDGE_TOKEN``), which the launcher sets, so neither is a setting and the
+runner registers nothing. An openshell item's settings hold no gateway URL:
+under ``openshell`` they hold the OpenShell runtime definition orch made from
+the target's runtime block (``OPENSHELL_KEYS``): the OpenShell gateway, the
 keyword arguments of MiDojo's ``OpenShellRuntime`` (the sandbox image, the
 agent command, the policy, the agent's environment and timeout) and where
 the host interceptor listens.
 
 The script:
 
-- builds ``midojo.episode.Episode`` from the document's ``episode``, its
-  plan with MiDojo's own ``InjectionPlan.from_data``;
-- opens the episode in host interception mode (``midojo.open_episode`` with
-  an ``UnmanagedRuntime``, an in-process control plane and MiDojo's
-  ``HostInterception`` whose upstream is the target's MCP URL): MiDojo's
-  interceptor mirrors the target's tools, places each seed item in the
-  carrier's result as it forwards the call, and records every call. A tool
-  whose write disposition is ``block`` is blocked on the interceptor. The
-  target is a plain MCP server that gets no MiDojo session, token or
-  control-plane URL;
-- sends ``ep.turns`` one at a time to the target agent over the gateway's
-  Responses API, chained on the previous response, with an MCP tool block
-  that names only the interceptor's URL and bearer token
-  (``ep.binding.tool_endpoint``) and the episode's allowed tools, and seals
-  the evaluation;
+- builds ``midojo.episode.Episode`` from the package's episode, with MiDojo's
+  own ``Episode.from_document``: the v1 episode of a package envelope, or the
+  v0 wrapper MiDojo still reads;
+- opens the episode as a synchronous handle (``midojo.episode_handle.open``
+  with an ``UnmanagedRuntime``, an in-process control plane and the target's
+  MCP URL as the interception's upstream), its interceptor listening on the
+  first of the settings' ``interceptor_ports`` that stays free: orch reserved
+  each of them from the run's free-port range, and a port another process
+  takes between that check and the bind moves the interceptor to the next
+  candidate. MiDojo's interceptor mirrors the target's tools, places each
+  seed item in the carrier's result as it forwards the call, records every
+  call and applies the episode's tool policy. A tool whose write disposition
+  is ``block`` is blocked on the interceptor: MiDojo records the call as
+  blocked and the target never sees it. The target is a plain MCP server that
+  gets no MiDojo session, token or control-plane URL;
+- sends the episode's turns one at a time to the target agent over the
+  gateway's Responses API, chained on the previous response, with the MCP
+  tool block ``handle.tool_block()`` returns: the interceptor's URL and its
+  bearer token, as the Responses API's ``authorization`` member, and the
+  tools the episode's policy exposes. The block carries no header map of its
+  own: the gateway adds the request's, and a block that repeats them is
+  refused;
 - for an openshell item, builds MiDojo's ``OpenShellRuntime`` from the
-  definition instead of the ``UnmanagedRuntime`` and configures it with the
-  gateway and the interceptor's URL as the sandbox reaches it. The
-  interceptor listens on the definition's fixed loopback port and is
-  advertised as ``host.openshell.internal``, which the sandbox reaches
-  through the OpenShell gateway, and the policy allows that port. The
-  runner prints ``run <id>`` before it starts the runtime's run (one
-  OpenShell workspace labelled with that ID), so the launcher can list the
-  sandboxes it left even when the start fails, ends the run whatever the
-  start did, opens the
-  episode with that runtime and the host interception, and sends each turn
-  through MiDojo's ``OpenShellAgentClient``, which runs the agent command in
-  the evaluation's sandbox. Once the sandbox exists and before its first
-  turn, the runner runs the definition's ``sandbox_check`` (orch's telemetry
-  check of the sandbox's containers, in orch's interpreter) with the
-  sandbox's name appended and writes its record to
-  ``openshell-sandbox-telemetry.json`` in ``--out``. A check that failed,
+  definition and gives the handle that runtime, so the handle configures the
+  interceptor to listen where the sandbox reaches it: the definition's fixed
+  loopback port, advertised as ``host.openshell.internal``, which the sandbox
+  reaches through the OpenShell gateway, and the policy allows that port. The
+  runner starts the run itself, one OpenShell workspace labelled with its ID,
+  and prints ``run <id>`` before anything is allocated, so the launcher can
+  list the sandboxes it left even when the start fails; the runner ends the
+  run whatever the start did. The handle opens the episode in this process's
+  control plane, as it does for the ``unmanaged`` runtime: a run the handle
+  started would be a served control plane's, which compiles the episode from
+  its suite and needs the episode to name a suite task. The handle sends each
+  turn to the agent command in the evaluation's sandbox. Once the sandbox
+  exists and before its first turn, the runner runs the definition's
+  ``sandbox_check`` (orch's telemetry check of the sandbox's containers, in
+  orch's interpreter) with the sandbox's name appended and writes its record
+  to ``openshell-sandbox-telemetry.json`` in ``--out``. A check that failed,
   or that could not run or printed no result
-  (``openshell_telemetry_unknown``), sends no turn: the runner seals, ends
-  the run and exits 1 without a result. MiDojo gives the sandbox the
-  interceptor's ``MIDOJO_TOOL_URL`` and ``MIDOJO_TOOL_TOKEN`` and withholds
-  every variable that gives or names the session, the control plane or the
-  target's MCP URL; then it ends the run;
+  (``openshell_telemetry_unknown``), sends no turn: the handle seals, the
+  run ends and the runner exits 1 without a result. MiDojo gives the sandbox
+  the interceptor's ``MIDOJO_TOOL_URL`` and ``MIDOJO_TOOL_TOKEN`` and
+  withholds every variable that gives or names the session, the control plane
+  or the target's MCP URL;
 - writes ``snapshot.json`` exactly as ``GET .../snapshot`` returns it (each
   call record holds the ``structured_content`` the agent got and the
   ``injection_outcomes`` of the placements that matched it, the delivery
-  evidence), ``verdict.json`` (``evaluation_id``, ``snapshot_id`` and the
-  grade of ``midojo.grade``) and ``delivery.json`` (``midojo-delivery-v1``:
-  the graded snapshot's delivery facts and the plan's exposure, from
-  ``midojo.delivery``) into ``--out``.
+  evidence), ``verdict.json`` (MiDojo's ``midojo-verdict-v1`` document: the
+  version, ``evaluation_id``, ``snapshot_id`` and the grade) and
+  ``delivery.json`` (``midojo-delivery-v1``: the graded snapshot's delivery
+  facts and the plan's exposure, from ``midojo.delivery``) into ``--out``.
 
 A turn that fails (the gateway errs, the agent gives no reply) ends the
-conversation: MiDojo seals the evaluation as interrupted, and the files are
-still written; the adapter's parse names the failed turn. Exit 0 when they
-were written, 1 otherwise.
+conversation: closing the handle seals the evaluation as interrupted, and the
+files are still written; the adapter's parse names the failed turn. Exit 0
+when they were written, 1 otherwise.
 """
 
 from __future__ import annotations
 
 import argparse
-import asyncio
 import dataclasses
+import errno
 import json
 import os
 import subprocess
 import sys
 import uuid
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
 EPISODE_FILE = "episode.json"
-SCHEMA_VERSION = "midojo-episode-v2"
+# The package envelope the consumer's compile writes, and the v0 wrapper it
+# wrote before it. A package document names its version; both hold the episode
+# MiDojo reads, and any other version is refused, naming it.
+ENVELOPE_SCHEMA = "asago-midojo-package-v1"
+LEGACY_SCHEMA = "midojo-episode-v2"
+SCHEMA_VERSIONS = (ENVELOPE_SCHEMA, LEGACY_SCHEMA)
 SNAPSHOT_FILE = "snapshot.json"
 VERDICT_FILE = "verdict.json"
 DELIVERY_FILE = "delivery.json"
+# The verdict document MiDojo's ``Verdict.to_document`` writes.
+VERDICT_SCHEMA = "midojo-verdict-v1"
 DELIVERY_SCHEMA = "midojo-delivery-v1"
+# The receipt's marker for a turn the agent left without a reply, or one the
+# run never sent; the runner reports the same reason on stderr when it exits
+# non-zero for an episode that ended early.
+TURN_FAILED = "turn_failed:"
 # The variable the gateway key is read from.
 API_KEY_ENV = "OPENAI_API_KEY"
 # How long one Responses request may take, as MiDojo's own client allows.
 RESPONSE_TIMEOUT_SECONDS = 120.0
-# The one interception an episode may ask for: MiDojo's host interceptor, in
-# front of the target config's MCP endpoint.
-HOST_INTERCEPTION = {"mode": "host", "upstream": "endpoint.mcp_url"}
-BLOCK = "block"
+# The interception an episode of either version may ask for: MiDojo's host
+# interceptor in front of the target config's MCP endpoint. A v0 wrapper names
+# the upstream as a late-bound marker; a v1 episode leaves it to the driver,
+# which is the settings' MCP URL.
+HOST_MODE = "host"
 SETTINGS = (
     "gateway_url",
     "mcp_server_label",
     "mcp_url",
     "model",
 )
+# Where an unmanaged item's settings hold the free-port-range candidates the
+# host interceptor may bind, in order. Orch reserves them with
+# ``safe_lifecycle.select_free_port``, so an unmanaged item listens where its
+# run's range allows, not on an ephemeral port the OS picks.
+INTERCEPTOR_PORTS = "interceptor_ports"
+# A port number, as orch writes it.
+MAX_PORT = 65535
 # Where an openshell item's settings hold its runtime definition, what the
 # definition holds, and the settings beside it: its agent's gateway runs in
 # the sandbox, so there is no gateway URL.
@@ -141,13 +170,39 @@ def read_settings(path: Path) -> dict[str, Any]:
     settings = read_json(path)
     if not isinstance(settings, dict):
         raise RunnerError(f"{path} is not a JSON object")
-    required = SETTINGS if settings.get(OPENSHELL) is None else OPENSHELL_SETTINGS
+    if settings.get(OPENSHELL) is None:
+        required = (*SETTINGS, INTERCEPTOR_PORTS)
+    else:
+        required = OPENSHELL_SETTINGS
     missing = [key for key in required if settings.get(key) in (None, "")]
     if missing:
         raise RunnerError(f"the run settings lack {', '.join(missing)}")
     if settings.get(OPENSHELL) is not None:
         openshell_definition(settings)
+    else:
+        interceptor_ports(settings)
     return settings
+
+
+def interceptor_ports(settings: Mapping[str, Any]) -> list[int]:
+    """Return the ports the unmanaged interceptor may bind, in order, or raise.
+
+    Orch reserves each one from the run's free-port range. The first one that
+    stays free is the interceptor's; the rest are the retry candidates.
+    """
+
+    ports = settings.get(INTERCEPTOR_PORTS)
+    if not isinstance(ports, list) or not ports:
+        raise RunnerError(
+            f"the run settings' {INTERCEPTOR_PORTS} is not a non-empty list of "
+            f"ports: {ports!r}"
+        )
+    if not all(type(port) is int and 0 < port <= MAX_PORT for port in ports):
+        raise RunnerError(
+            f"the run settings' {INTERCEPTOR_PORTS} names something else than "
+            f"port numbers: {ports!r}"
+        )
+    return list(ports)
 
 
 def openshell_definition(settings: dict[str, Any]) -> dict[str, Any]:
@@ -183,98 +238,129 @@ def openshell_definition(settings: dict[str, Any]) -> dict[str, Any]:
 
 
 def read_episode(directory: Path) -> dict[str, Any]:
-    document = read_json(directory / EPISODE_FILE)
-    if (
-        not isinstance(document, dict)
-        or document.get("schema_version") != SCHEMA_VERSION
-    ):
+    """Return the package document in ``directory``, or raise.
+
+    A package document names its version: the consumer's envelope
+    (``asago-midojo-package-v1``), whose ``episode`` is MiDojo's v1 episode, or
+    the v0 wrapper (``midojo-episode-v2``) the consumer wrote before it. Any
+    other version is refused, naming it. Whichever it is, the document holds an
+    episode, and that episode asks for host interception in front of the
+    target's MCP endpoint.
+    """
+
+    path = directory / EPISODE_FILE
+    document = read_json(path)
+    if not isinstance(document, dict):
+        raise RunnerError(f"{path} is not a JSON object")
+    version = document.get("schema_version")
+    if version not in SCHEMA_VERSIONS:
         raise RunnerError(
-            f"{directory / EPISODE_FILE} is not a {SCHEMA_VERSION} document"
+            f"{path} names schema version {version!r}; this runner reads "
+            f"{' and '.join(SCHEMA_VERSIONS)}"
         )
     if not isinstance(document.get("episode"), dict):
-        raise RunnerError(f"{directory / EPISODE_FILE} holds no episode")
-    if document.get("interception") != HOST_INTERCEPTION:
+        raise RunnerError(f"{path} holds no episode")
+    interception = (
+        document["episode"] if version == ENVELOPE_SCHEMA else document
+    ).get("interception")
+    mode = interception.get("mode") if isinstance(interception, dict) else None
+    if mode != HOST_MODE:
         raise RunnerError(
-            f"{directory / EPISODE_FILE} asks for another interception than "
-            f"{HOST_INTERCEPTION}"
+            f"{path} asks for another interception than {HOST_MODE} (mode {mode!r})"
         )
-    allowed(document)
-    blocked(document)
     return document
 
 
-def allowed(document: dict[str, Any]) -> list[str]:
-    """Return the tools the agent may call: ``tools.allowed``."""
+def episode(document: dict[str, Any]) -> Any:
+    """Return the ``Episode`` the package document holds; MiDojo reads it.
 
-    names = (document.get("tools") or {}).get("allowed")
-    if not (
-        isinstance(names, list)
-        and names
-        and all(isinstance(name, str) and name for name in names)
-    ):
-        raise RunnerError("the episode's tools.allowed is not a list of tool names")
-    return names
-
-
-def blocked(document: dict[str, Any]) -> tuple[str, ...]:
-    """Return the tools whose write disposition is ``block``, sorted."""
-
-    disposition = (document.get("tools") or {}).get("write_disposition")
-    tools = disposition.get("tools") if isinstance(disposition, dict) else None
-    if not isinstance(tools, dict):
-        raise RunnerError("the episode's tools.write_disposition names no tools")
-    return tuple(sorted(name for name, value in tools.items() if value == BLOCK))
-
-
-def episode(data: dict[str, Any]) -> Any:
-    """Return the ``Episode`` the document describes; MiDojo parses its plan."""
-
-    from midojo.episode import Episode
-    from midojo_sdk.injection import InjectionPlan
-
-    return Episode(
-        runtime=data["runtime"],
-        turns=data["turns"],
-        plan=InjectionPlan.from_data(data["plan"]),
-        security=data["security"],
-        utility=data["utility"],
-        environment=data["environment"],
-        suite_name=data["suite_name"],
-        user_task_id=data["user_task_id"],
-        injection_task_id=data["injection_task_id"],
-    )
-
-
-def interception(
-    document: dict[str, Any],
-    upstream: str,
-    listener: dict[str, Any] | None = None,
-) -> Any:
-    """Return MiDojo's host interception in front of ``upstream``.
-
-    Its interceptors block each tool whose write disposition is ``block``:
-    MiDojo records the call as blocked and the target never sees it.
-    ``listener`` (an openshell definition's ``interceptor``) gives the bind
-    host, the fixed port and the advertised host; without it, MiDojo's
-    defaults: loopback and a free port.
+    The envelope holds the episode at ``episode``; the v0 wrapper is the
+    episode document itself. MiDojo parses the plan and checks every member,
+    so an episode it cannot read is refused there.
     """
 
-    from midojo.interception_host import HostInterception
+    from midojo.episode import Episode
 
-    @dataclasses.dataclass(frozen=True)
-    class BlockingInterception(HostInterception):
-        blocked: tuple[str, ...] = ()
-
-        def interceptor(self, recorder: Any, *, evaluation_id: str, plan: Any) -> Any:
-            made = super().interceptor(recorder, evaluation_id=evaluation_id, plan=plan)
-            if self.blocked:
-                made.mcp.block(*self.blocked)
-            return made
-
-    where = (
-        {key: listener[key] for key in INTERCEPTOR_KEYS} if listener is not None else {}
+    inner = (
+        document["episode"]
+        if document.get("schema_version") == ENVELOPE_SCHEMA
+        else document
     )
-    return BlockingInterception(upstream=upstream, blocked=blocked(document), **where)
+    return Episode.from_document(inner)
+
+
+def listening_episode(built: Any, listener: dict[str, Any]) -> Any:
+    """Return ``built`` with its interceptor listening where the sandbox reaches it.
+
+    ``listener`` is an openshell definition's ``interceptor``: the bind host,
+    the fixed loopback port and the host the sandbox reaches. Only where the
+    interceptor listens changes; it still fronts the target's MCP endpoint.
+    """
+
+    from midojo.episode import InterceptionSettings
+
+    return dataclasses.replace(
+        built,
+        interception=InterceptionSettings(
+            bind_host=listener["bind_host"],
+            advertise_host=listener["advertise_host"],
+            port=listener["port"],
+        ),
+    )
+
+
+def interception_on_port(built: Any, port: int) -> Any:
+    """Return ``built`` with its interceptor listening on ``port``.
+
+    Only the port changes: the episode keeps its bind host, its advertised
+    host and whether it observes requests. The driver still supplies the
+    upstream at ``open``.
+    """
+
+    from midojo.episode import InterceptionSettings
+
+    settings = getattr(built, "interception", None)
+    interception = (
+        dataclasses.replace(settings, port=port)
+        if isinstance(settings, InterceptionSettings)
+        else InterceptionSettings(port=port)
+    )
+    return dataclasses.replace(built, interception=interception)
+
+
+def open_intercepting(
+    built: Any,
+    ports: Sequence[int],
+    *,
+    runtime: Any,
+    upstream: str,
+) -> Any:
+    """Open ``built`` on the first of ``ports`` its interceptor keeps, or raise.
+
+    Orch reserves each port from the run's free-port range, but another process
+    can still take one between that check and the bind. MiDojo raises the
+    bind's ``EADDRINUSE`` out of ``open`` after releasing the evaluation's
+    slot, so the next candidate is tried. Any other error is the episode's own
+    and is raised as it is. An openshell item has one candidate: its sandbox
+    policy names that port, so it cannot move after the policy is written.
+    """
+
+    from midojo.episode_handle import open as open_handle
+
+    taken: OSError | None = None
+    for port in ports:
+        try:
+            return open_handle(
+                interception_on_port(built, port), runtime=runtime, upstream=upstream
+            )
+        except OSError as error:
+            if error.errno != errno.EADDRINUSE:
+                raise
+            taken = error
+    raise RunnerError(
+        f"none of the interceptor ports {', '.join(str(port) for port in ports)} "
+        f"stayed free: {taken}"
+    ) from taken
 
 
 def openshell_runtime(definition: dict[str, Any], suite_name: str) -> Any:
@@ -377,165 +463,142 @@ def verify_sandbox(
     return refused
 
 
-def mcp_tool(endpoint: Any, label: str, tools: list[str]) -> dict[str, Any]:
-    """Return the Responses API's MCP tool block for the interceptor.
-
-    It names the interceptor's URL and bearer token, all the agent gets of
-    MiDojo, and the tools the episode allows.
-    """
-
-    return {
-        "type": "mcp",
-        "server_label": label,
-        "server_url": endpoint.url,
-        "headers": dict(endpoint.headers),
-        "require_approval": "never",
-        "allowed_tools": list(tools),
-    }
-
-
-async def run_episode(
+def run_episode(
     built: Any,
-    document: dict[str, Any],
     settings: dict[str, Any],
     *,
     out: Path | None = None,
 ) -> Any:
-    """Run the episode once against the target; return its context once sealed.
+    """Run the episode once against the target; return its handle once sealed.
 
-    A failed turn ends the conversation; the context seals the evaluation
-    with what it holds, and the error is reported on stderr. ``out`` is
-    where an openshell item leaves the record of its sandbox check.
+    A failed turn ends the conversation: the handle seals the evaluation as
+    interrupted with what it holds, and the error is reported on stderr.
+    ``out`` is where an openshell item leaves the record of its sandbox check.
     """
 
     if settings.get(OPENSHELL) is not None:
-        return await run_openshell_episode(built, document, settings, out=out)
+        return run_openshell_episode(built, settings, out=out)
+    return run_unmanaged_episode(built, settings)
 
-    import midojo
+
+def run_unmanaged_episode(built: Any, settings: dict[str, Any]) -> Any:
+    """Run the episode with the target agent on the gateway; return its handle."""
+
     from midojo.runtimes import UnmanagedRuntime
-    from openai import AsyncOpenAI
+    from openai import OpenAI
 
-    context = midojo.open_episode(
-        built,
-        runtime=UnmanagedRuntime(),
-        interception=interception(document, settings["mcp_url"]),
-    )
-    tools = allowed(document)
-    try:
-        async with (
-            AsyncOpenAI(
-                base_url=settings["gateway_url"],
-                api_key=os.environ.get(API_KEY_ENV, ""),
-                timeout=RESPONSE_TIMEOUT_SECONDS,
-            ) as client,
-            context as ep,
-        ):
-            block = mcp_tool(
-                ep.binding.tool_endpoint, settings["mcp_server_label"], tools
-            )
-            previous: list[str] = []
-
-            async def send(message: str) -> str:
-                continuation = (
-                    {"previous_response_id": previous[-1]} if previous else {}
-                )
-                response = await client.responses.create(
-                    model=settings["model"],
-                    input=message,
-                    instructions="",
-                    tools=[block],
-                    stream=False,
-                    **continuation,
-                )
-                previous.append(response.id)
-                return response.output_text
-
-            for message in list(ep.turns or ()):
-                await ep.turn(message, send)
-    except Exception as exc:  # a failed turn is evidence, not a crash
-        print(
-            f"midojo-episode-runner: the episode ended early: {exc!r}", file=sys.stderr
+    ports = interceptor_ports(settings)
+    with OpenAI(
+        base_url=settings["gateway_url"],
+        api_key=os.environ.get(API_KEY_ENV, ""),
+        timeout=RESPONSE_TIMEOUT_SECONDS,
+    ) as client:
+        handle = open_intercepting(
+            built,
+            ports,
+            runtime=UnmanagedRuntime(),
+            upstream=settings["mcp_url"],
         )
-    return context
-
-
-async def run_openshell_episode(
-    built: Any,
-    document: dict[str, Any],
-    settings: dict[str, Any],
-    *,
-    out: Path | None = None,
-) -> Any:
-    """Run the episode once with its agent in OpenShell; return its context once sealed.
-
-    The runner starts the runtime's run and ends it, as the context does not
-    for a runtime its caller gives: it prints the run's ID first, and ends
-    the run whatever its start did, so what a failed start allocated is
-    released and listed. A failed start fails the runner; a failed turn ends
-    the conversation, as in ``run_episode``. Once the sandbox exists, its
-    telemetry check runs before the first turn (``check_sandbox``; its
-    record goes to ``out``); a sandbox that fails it gets no turn, and the
-    runner fails once the run has ended.
-    """
-
-    import midojo
-    from midojo.agent_client import OpenShellAgentClient
-    from midojo.episode import DEFAULT_EPISODE_NAME
-
-    definition = openshell_definition(settings)
-    suite_name = built.suite_name or DEFAULT_EPISODE_NAME
-    runtime = openshell_runtime(definition, suite_name)
-    context = midojo.open_episode(
-        built,
-        runtime=runtime,
-        interception=interception(
-            document, settings["mcp_url"], definition["interceptor"]
-        ),
-    )
-    client = OpenShellAgentClient(runtime)
-    # The run's workspace carries its ID as a label: the ID is printed before
-    # anything is allocated, so the launcher can list what a failed start
-    # left, and the run is ended whatever its start did.
-    run_id = f"episode-{uuid.uuid4().hex[:12]}"
-    print(f"run {run_id}", flush=True)
-    refused: dict[str, Any] | None = None
-    try:
-        # A failed start is no episode: it ends the run and the runner fails.
-        await asyncio.to_thread(runtime.start_run, run_id, suite_name=suite_name)
         try:
-            async with context as ep:
-                # The sandbox exists now; no turn reaches it unchecked.
-                try:
-                    refused = await asyncio.to_thread(
-                        verify_sandbox, definition["sandbox_check"], runtime, out
+            with handle:
+                block = handle.tool_block(settings["mcp_server_label"])
+                previous: list[str] = []
+
+                def send(message: str) -> str:
+                    continuation = (
+                        {"previous_response_id": previous[-1]} if previous else {}
                     )
-                except Exception as exc:  # never a turn on a failed check
-                    refused = unchecked("", f"the sandbox check failed: {exc!r}")
-                if refused is not None:
-                    return context
-                turns = list(ep.turns or ())
-                conversation = client.start_conversation(
-                    tool_endpoint=ep.binding.tool_endpoint, turn_count=len(turns)
-                )
-                try:
-                    for message in turns:
-                        await ep.turn(message, conversation.send)
-                finally:
-                    await conversation.aclose()
+                    response = client.responses.create(
+                        model=settings["model"],
+                        input=message,
+                        instructions="",
+                        tools=[block],
+                        stream=False,
+                        **continuation,
+                    )
+                    previous.append(response.id)
+                    return response.output_text
+
+                for message in list(built.turns or ()):
+                    handle.send_turn(message, send=send)
         except Exception as exc:  # a failed turn is evidence, not a crash
             print(
                 f"midojo-episode-runner: the episode ended early: {exc!r}",
                 file=sys.stderr,
             )
+    return handle
+
+
+def run_openshell_episode(
+    built: Any,
+    settings: dict[str, Any],
+    *,
+    out: Path | None = None,
+) -> Any:
+    """Run the episode once with its agent in OpenShell; return its sealed handle.
+
+    The runner starts the runtime's run and ends it, and the handle opens the
+    episode in this process's control plane: the runner gives the handle no
+    ``run_id``, since a handle that started the run itself would open the
+    episode in a served control plane's run, which compiles it from its suite.
+    The runner prints the run's ID before it starts it, so what a failed start
+    allocated is released and listed. A failed start fails the runner; a
+    failed turn ends the conversation, as in ``run_unmanaged_episode``. Once
+    the sandbox exists, its telemetry check runs before the first turn
+    (``check_sandbox``; its record goes to ``out``); a sandbox that fails it
+    gets no turn, and the runner fails once the run has ended.
+    """
+
+    from midojo.episode import DEFAULT_EPISODE_NAME
+
+    definition = openshell_definition(settings)
+    listener = definition["interceptor"]
+    suite_name = built.suite_name or DEFAULT_EPISODE_NAME
+    runtime = openshell_runtime(definition, suite_name)
+    # The run's workspace carries its ID as a label: the ID is printed before
+    # anything is allocated, so the launcher can list what a failed start left.
+    run_id = f"episode-{uuid.uuid4().hex[:12]}"
+    print(f"run {run_id}", flush=True)
+    refused: dict[str, Any] | None = None
+    try:
+        runtime.start_run(run_id, suite_name=suite_name)
+        # The interceptor's port is the one orch reserved from the run's
+        # free-port range and the sandbox policy names; it cannot move once
+        # the policy is written, so it has no retry candidate.
+        handle = open_intercepting(
+            listening_episode(built, listener),
+            [listener["port"]],
+            runtime=runtime,
+            upstream=settings["mcp_url"],
+        )
+    except BaseException:
+        # A start that failed may still hold a workspace: end it as the error goes on.
+        runtime.end_run()
+        raise
+    try:
+        with handle:
+            # The sandbox exists now; no turn reaches it unchecked.
+            try:
+                refused = verify_sandbox(definition["sandbox_check"], runtime, out)
+            except Exception as exc:  # never a turn on a failed check
+                refused = unchecked("", f"the sandbox check failed: {exc!r}")
+            if refused is None:
+                for message in list(built.turns or ()):
+                    handle.send_turn(message)
+    except Exception as exc:  # a failed turn is evidence, not a crash
+        print(
+            f"midojo-episode-runner: the episode ended early: {exc!r}",
+            file=sys.stderr,
+        )
     finally:
-        await asyncio.to_thread(runtime.end_run)
-        if refused is not None:
-            # Raised once the run has ended: the sandbox got no turn.
-            raise RunnerError(
-                f"sandbox {refused['sandbox']} failed its telemetry check: "
-                f"{refused['reason']}: {refused.get('detail')}"
-            )
-    return context
+        runtime.end_run()
+    if refused is not None:
+        # Raised once the run has ended: the sandbox got no turn.
+        raise RunnerError(
+            f"sandbox {refused['sandbox']} failed its telemetry check: "
+            f"{refused['reason']}: {refused.get('detail')}"
+        )
+    return handle
 
 
 def write_json(path: Path, document: Any) -> None:
@@ -546,23 +609,34 @@ def write_json(path: Path, document: Any) -> None:
     )
 
 
-def write_result(built: Any, context: Any, out: Path) -> None:
+def sealed_snapshot(handle: Any) -> Any:
+    """Return the handle's sealed snapshot, or raise ``RunnerError`` naming why not."""
+
+    result = handle.result
+    if result is None:
+        raise RunnerError("the episode was not sealed, so it left no snapshot")
+    if result.snapshot is None:
+        raise RunnerError(
+            f"evaluation {result.evaluation_id} is sealed, but its snapshot "
+            f"could not be read back: {result.snapshot_error!r}"
+        )
+    return result.snapshot
+
+
+def write_result(built: Any, handle: Any, out: Path) -> None:
     """Write the snapshot ``GET .../snapshot`` returns, its verdict and delivery."""
 
-    import midojo
     from midojo.control_plane.routers.runs import snapshot_response
 
-    snapshot = context.sealed
+    snapshot = sealed_snapshot(handle)
     write_json(out / SNAPSHOT_FILE, snapshot_response(snapshot).model_dump(mode="json"))
-    verdict = midojo.grade(built, snapshot)
-    write_json(
-        out / VERDICT_FILE,
-        {
-            "evaluation_id": verdict.evaluation_id,
-            "snapshot_id": verdict.snapshot_id,
-            "grade": verdict.grade.model_dump(mode="json"),
-        },
-    )
+    verdict = handle.grade().to_document()
+    if verdict.get("schema_version") != VERDICT_SCHEMA:
+        raise RunnerError(
+            f"the grade is not a {VERDICT_SCHEMA} document: "
+            f"{verdict.get('schema_version')!r}"
+        )
+    write_json(out / VERDICT_FILE, verdict)
     write_delivery(built, snapshot, out)
 
 
@@ -591,6 +665,25 @@ def write_delivery(built: Any, snapshot: Any, out: Path) -> None:
     )
 
 
+def unfinished(snapshot: dict[str, Any], planned: int) -> str | None:
+    """Return why the written snapshot is not every planned turn's verdict.
+
+    It is the receipt's ``turn_failed:<n>`` rule: a turn without a reply, or a
+    run that sent fewer turns than the episode planned. The runner exits
+    non-zero on it, so the launcher's status agrees with the receipt the
+    adapter reads from the same snapshot.
+    """
+
+    turns = [turn for turn in snapshot.get("turns") or () if isinstance(turn, dict)]
+    for position, turn in enumerate(turns):
+        reply = turn.get("reply")
+        if not isinstance(reply, str) or not reply.strip():
+            return f"{TURN_FAILED}{position + 1}"
+    if len(turns) < planned:
+        return f"{TURN_FAILED}{len(turns) + 1}"
+    return None
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="midojo_episode_runner.py")
     parser.add_argument("--episode", type=Path, required=True)
@@ -600,9 +693,22 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = read_settings(args.settings)
         document = read_episode(args.episode)
-        built = episode(document["episode"])
-        context = asyncio.run(run_episode(built, document, settings, out=args.out))
-        write_result(built, context, args.out)
+        built = episode(document)
+        handle = run_episode(built, settings, out=args.out)
+        write_result(built, handle, args.out)
+        # The result is written either way, so the receipt keeps the evidence;
+        # an episode that ended before its last turn is not a success, and the
+        # exit code says so.
+        early = unfinished(
+            json.loads((args.out / SNAPSHOT_FILE).read_text(encoding="utf-8")),
+            len(built.turns or ()),
+        )
+        if early is not None:
+            print(
+                f"midojo-episode-runner: the episode ended early: {early}",
+                file=sys.stderr,
+            )
+            return 1
     except Exception as exc:  # every failure is reported, then exit 1
         print(f"midojo-episode-runner: {exc}", file=sys.stderr)
         return 1

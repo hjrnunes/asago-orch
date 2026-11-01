@@ -79,7 +79,10 @@ def _config(tmp_path: Path, **overrides) -> SimpleNamespace:
     return SimpleNamespace(**fields)
 
 
-def test_check_yields_lines_and_problems_in_report_order(tmp_path: Path) -> None:
+def test_check_yields_lines_and_problems_in_report_order(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("ASAGO_ORCH_FREE_PORT_RANGE", raising=False)
     present = tmp_path / "present"
     present.mkdir()
     config = _config(
@@ -95,6 +98,7 @@ def test_check_yields_lines_and_problems_in_report_order(tmp_path: Path) -> None
     assert findings == [
         Finding("line", f"config: {tmp_path / 'projects.yaml'}"),
         Finding("line", "python floor: >=3.11"),
+        Finding("line", "free ports: 20000-32767"),
         Finding("problem", f"a: interpreter missing: {present / 'python'}"),
         Finding("line", f"  a          MISSING VENV {present / 'python'}"),
         Finding("problem", f"b: path missing: {tmp_path / 'gone'}"),
@@ -102,6 +106,27 @@ def test_check_yields_lines_and_problems_in_report_order(tmp_path: Path) -> None
         Finding("line", "contracts: none configured"),
         Finding("problem", "no shared contracts configured"),
     ]
+
+
+def test_doctor_reports_the_effective_free_port_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18300-18399")
+
+    findings = list(doctor.check(_config(tmp_path), None, None))
+
+    assert Finding("line", "free ports: 18300-18399") in findings
+
+
+def test_doctor_reports_a_malformed_free_port_range_as_a_problem(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18399-18300")
+
+    findings = list(doctor.check(_config(tmp_path), None, None))
+
+    problems = [finding.text for finding in findings if finding.kind == "problem"]
+    assert any("ASAGO_ORCH_FREE_PORT_RANGE" in problem for problem in problems)
 
 
 def test_check_reports_unknown_target_and_abandoned_records(
@@ -116,7 +141,7 @@ def test_check_reports_unknown_target_and_abandoned_records(
     stage.write_text(json.dumps({"id": "generate", "status": "running"}))
     config = _config(tmp_path, use_case=unknown)
 
-    findings = list(doctor.check(config, "nope", tmp_path / "runs"))[4:]
+    findings = list(doctor.check(config, "nope", tmp_path / "runs"))[5:]
 
     assert findings[0] == Finding("problem", "use case 'nope' is missing")
     assert findings[1] == Finding("line", "abandoned stage records: 1 (left unchanged)")
@@ -508,10 +533,13 @@ def test_doctor_names_the_one_mirror_of_two_that_is_missing(tmp_path: Path) -> N
 
 # --- each tool's copy of the condition vectors ------------------------------
 
+VERSION = "tool-call-condition-v1"
+V1_EVALUATE = b'{"vectors": [1, 2]}\n'
+V1_VALIDATE = b'{"vectors": [3]}\n'
 VECTORS = {
-    "tool-call-condition-v1/schema.json": b"{}\n",
-    "tool-call-condition-v1/vectors/evaluate.json": b'{"vectors": [1, 2]}\n',
-    "tool-call-condition-v1/vectors/validate.json": b'{"vectors": [3]}\n',
+    f"{VERSION}/schema.json": b"{}\n",
+    f"{VERSION}/vectors/evaluate.json": V1_EVALUATE,
+    f"{VERSION}/vectors/validate.json": V1_VALIDATE,
 }
 COPY_DIR = Path("tests/_assets/detectors/tool_call_condition")
 MIDOJO_COPY_DIR = Path("tests/fixtures/tool_call_condition")
@@ -525,7 +553,11 @@ def _garak_config(
     version: str | None = "tool-call-condition-v1",
     **overrides,
 ) -> SimpleNamespace:
-    """Build a config whose Garak checkout holds *copies* (None: no checkout)."""
+    """Build a config whose Garak checkout holds *copies* (None: no checkout).
+
+    *copies* is keyed by path relative to the copy directory, so a test writes
+    the contract layout, ``<version>/vectors/evaluate.json``.
+    """
 
     root = tmp_path / "producer/data/contracts/tool-call-condition"
     _kit(root, {}, locked, version)
@@ -557,25 +589,46 @@ def _garak_vectors(config: SimpleNamespace) -> tuple[list[str], list[str]]:
     )
 
 
-def _copies(**changes: bytes | None) -> dict[str, bytes]:
-    base = {
-        "evaluate.json": VECTORS["tool-call-condition-v1/vectors/evaluate.json"],
-        "validate.json": VECTORS["tool-call-condition-v1/vectors/validate.json"],
-    }
+def _copy(version: str = VERSION, **changes: bytes | None) -> dict[str, bytes]:
+    """The two vector files in the contract's own layout."""
+
+    base = {"evaluate.json": V1_EVALUATE, "validate.json": V1_VALIDATE}
     base.update(changes)
-    return {name: data for name, data in base.items() if data is not None}
+    return {
+        f"{version}/vectors/{name}": data
+        for name, data in base.items()
+        if data is not None
+    }
+
+
+def _vector_path(tmp_path: Path, name: str, version: str = VERSION) -> Path:
+    return tmp_path / "garak" / COPY_DIR / version / "vectors" / name
+
+
+def _ok_line(tmp_path: Path, key: str = "garak", version: str = VERSION) -> str:
+    return (
+        f"{key} vectors: ok ({version}: 2 files match the producer lock "
+        f"in {tmp_path / ('garak' if key == 'garak' else key)})"
+    )
 
 
 def test_doctor_accepts_a_garak_checkout_holding_the_locked_vectors(
     tmp_path: Path,
 ) -> None:
-    config = _garak_config(tmp_path, copies=_copies())
+    config = _garak_config(tmp_path, copies=_copy())
 
     lines, problems = _garak_vectors(config)
 
-    assert lines == [
-        f"garak vectors: ok (2 files match the producer lock in {tmp_path / 'garak'})"
-    ]
+    assert lines == [_ok_line(tmp_path)]
+    assert problems == []
+
+
+def test_doctor_reports_the_contract_version_a_copy_holds(tmp_path: Path) -> None:
+    config = _garak_config(tmp_path, copies=_copy())
+
+    lines, problems = _garak_vectors(config)
+
+    assert VERSION in lines[0]
     assert problems == []
 
 
@@ -583,28 +636,48 @@ def test_doctor_fails_when_a_garak_vector_copy_differs_from_the_lock(
     tmp_path: Path,
 ) -> None:
     stale = b'{"vectors": [1]}\n'
-    config = _garak_config(tmp_path, copies=_copies(**{"evaluate.json": stale}))
+    config = _garak_config(tmp_path, copies=_copy(**{"evaluate.json": stale}))
 
     lines, problems = _garak_vectors(config)
 
     recorded = _sha(VECTORS["tool-call-condition-v1/vectors/evaluate.json"])
-    assert lines == ["garak vectors: DIFFERS"]
+    assert lines == [f"garak vectors: DIFFERS ({VERSION})"]
     assert problems == [
         f"garak vectors: evaluate.json differs from the producer lock "
         f"(recorded {recorded}, checkout {_sha(stale)}): "
-        f"{tmp_path / 'garak' / COPY_DIR / 'evaluate.json'}"
+        f"{_vector_path(tmp_path, 'evaluate.json')}"
     ]
 
 
 def test_doctor_fails_when_a_garak_vector_copy_is_missing(tmp_path: Path) -> None:
-    config = _garak_config(tmp_path, copies=_copies(**{"validate.json": None}))
+    config = _garak_config(tmp_path, copies=_copy(**{"validate.json": None}))
 
     lines, problems = _garak_vectors(config)
 
-    assert lines == ["garak vectors: DIFFERS"]
+    assert lines == [f"garak vectors: DIFFERS ({VERSION})"]
     assert problems == [
         "garak vectors: validate.json is missing from the checkout: "
-        f"{tmp_path / 'garak' / COPY_DIR / 'validate.json'}"
+        f"{_vector_path(tmp_path, 'validate.json')}"
+    ]
+
+
+def test_doctor_refuses_a_copy_that_keeps_the_retired_flat_layout(
+    tmp_path: Path,
+) -> None:
+    """Every pinned checkout carries the contract layout, so a flat copy is a miss."""
+
+    config = _garak_config(
+        tmp_path,
+        copies={"evaluate.json": V1_EVALUATE, "validate.json": V1_VALIDATE},
+    )
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == [f"garak vectors: DIFFERS ({VERSION})"]
+    assert problems == [
+        f"garak vectors: {name} is missing from the checkout: "
+        f"{_vector_path(tmp_path, name)}"
+        for name in ("evaluate.json", "validate.json")
     ]
 
 
@@ -624,7 +697,7 @@ def test_doctor_skips_garak_vectors_when_the_checkout_is_absent(
 def test_doctor_skips_garak_vectors_when_the_producer_lock_is_unusable(
     tmp_path: Path,
 ) -> None:
-    config = _garak_config(tmp_path, copies=_copies())
+    config = _garak_config(tmp_path, copies=_copy())
     config.contracts[0].authority.lock.unlink()
 
     lines, problems = _garak_vectors(config)
@@ -637,32 +710,28 @@ def test_doctor_fails_when_the_producer_lock_lists_no_vector_file(
     tmp_path: Path,
 ) -> None:
     schema_only = {"tool-call-condition-v1/schema.json": b"{}\n"}
-    config = _garak_config(tmp_path, copies=_copies(), locked=schema_only)
+    config = _garak_config(tmp_path, copies=_copy(), locked=schema_only)
 
     lines, problems = _garak_vectors(config)
 
-    assert lines == ["garak vectors: DIFFERS"]
+    assert lines == [f"garak vectors: DIFFERS ({VERSION})"]
     assert problems == [
         "garak vectors: the producer lock lists no vector file for its version"
     ]
 
 
-def test_doctor_fails_when_the_producer_lock_names_no_version(
+def test_doctor_skips_garak_vectors_when_the_producer_lock_names_no_version(
     tmp_path: Path,
 ) -> None:
-    config = _garak_config(tmp_path, copies=_copies(), version=None)
+    config = _garak_config(tmp_path, copies=_copy(), version=None)
 
     lines, problems = _garak_vectors(config)
 
-    assert lines == ["garak vectors: DIFFERS"]
-    assert problems == [
-        "garak vectors: the producer lock lists no vector file for its version"
-    ]
+    assert lines == ["garak vectors: not checked (the producer lock is unusable)"]
+    assert problems == []
 
 
 # Two versions whose vector files share their names but not their content.
-V1_EVALUATE = VECTORS["tool-call-condition-v1/vectors/evaluate.json"]
-V1_VALIDATE = VECTORS["tool-call-condition-v1/vectors/validate.json"]
 V2_EVALUATE = b'{"vectors": [1, 2, 4]}\n'
 V2_VALIDATE = b'{"vectors": [3, 5]}\n'
 V1_FIRST = {
@@ -693,14 +762,12 @@ def test_the_lock_version_picks_its_own_vectors_in_either_lock_order(
     evaluate: bytes,
     validate: bytes,
 ) -> None:
-    copies = {"evaluate.json": evaluate, "validate.json": validate}
+    copies = _copy(version, **{"evaluate.json": evaluate, "validate.json": validate})
     config = _garak_config(tmp_path, copies=copies, locked=locked, version=version)
 
     lines, problems = _garak_vectors(config)
 
-    assert lines == [
-        f"garak vectors: ok (2 files match the producer lock in {tmp_path / 'garak'})"
-    ]
+    assert lines == [_ok_line(tmp_path, version=version)]
     assert problems == []
 
 
@@ -708,18 +775,21 @@ def test_the_lock_version_picks_its_own_vectors_in_either_lock_order(
 def test_a_copy_of_another_version_differs_from_the_lock_in_either_lock_order(
     tmp_path: Path, locked: dict[str, bytes]
 ) -> None:
-    copies = {"evaluate.json": V1_EVALUATE, "validate.json": V2_VALIDATE}
+    copies = _copy(
+        "tool-call-condition-v2",
+        **{"evaluate.json": V1_EVALUATE, "validate.json": V2_VALIDATE},
+    )
     config = _garak_config(
         tmp_path, copies=copies, locked=locked, version="tool-call-condition-v2"
     )
 
     lines, problems = _garak_vectors(config)
 
-    assert lines == ["garak vectors: DIFFERS"]
+    assert lines == ["garak vectors: DIFFERS (tool-call-condition-v2)"]
     assert problems == [
         f"garak vectors: evaluate.json differs from the producer lock "
         f"(recorded {_sha(V2_EVALUATE)}, checkout {_sha(V1_EVALUATE)}): "
-        f"{tmp_path / 'garak' / COPY_DIR / 'evaluate.json'}"
+        f"{_vector_path(tmp_path, 'evaluate.json', 'tool-call-condition-v2')}"
     ]
 
 
@@ -727,7 +797,7 @@ def test_a_copy_of_another_version_differs_from_the_lock_in_either_lock_order(
 def test_doctor_reports_nothing_without_the_contract_or_a_tool_with_vectors(
     tmp_path: Path, missing: str
 ) -> None:
-    config = _garak_config(tmp_path, copies=_copies())
+    config = _garak_config(tmp_path, copies=_copy())
     if missing == "contract":
         config.contracts = ()
     else:
@@ -754,7 +824,7 @@ def test_check_runs_the_garak_vector_check_after_the_tool_check(
 def _two_tool_config(
     tmp_path: Path, *, midojo_checkout: Path | None
 ) -> SimpleNamespace:
-    config = _garak_config(tmp_path, copies=_copies())
+    config = _garak_config(tmp_path, copies=_copy())
     config.tools["midojo"] = _tool(
         tmp_path,
         key="midojo",
@@ -767,7 +837,21 @@ def _two_tool_config(
 def test_each_tool_with_condition_vectors_is_compared(tmp_path: Path) -> None:
     midojo = tmp_path / "midojo"
     stale = b'{"vectors": [9]}\n'
-    for name, data in _copies(**{"evaluate.json": stale}).items():
+    for name, data in _copy(**{"evaluate.json": stale}).items():
+        (midojo / MIDOJO_COPY_DIR / name).parent.mkdir(parents=True, exist_ok=True)
+        (midojo / MIDOJO_COPY_DIR / name).write_bytes(data)
+    config = _two_tool_config(tmp_path, midojo_checkout=midojo)
+
+    lines, problems = _garak_vectors(config)
+
+    assert lines == [_ok_line(tmp_path), f"midojo vectors: DIFFERS ({VERSION})"]
+    assert len(problems) == 1
+    assert problems[0].startswith("midojo vectors: evaluate.json differs")
+
+
+def test_each_tool_copy_reports_the_contract_version(tmp_path: Path) -> None:
+    midojo = tmp_path / "midojo"
+    for name, data in _copy().items():
         (midojo / MIDOJO_COPY_DIR / name).parent.mkdir(parents=True, exist_ok=True)
         (midojo / MIDOJO_COPY_DIR / name).write_bytes(data)
     config = _two_tool_config(tmp_path, midojo_checkout=midojo)
@@ -775,15 +859,14 @@ def test_each_tool_with_condition_vectors_is_compared(tmp_path: Path) -> None:
     lines, problems = _garak_vectors(config)
 
     assert lines == [
-        f"garak vectors: ok (2 files match the producer lock in {tmp_path / 'garak'})",
-        "midojo vectors: DIFFERS",
+        _ok_line(tmp_path),
+        f"midojo vectors: ok ({VERSION}: 2 files match the producer lock in {midojo})",
     ]
-    assert len(problems) == 1
-    assert problems[0].startswith("midojo vectors: evaluate.json differs")
+    assert problems == []
 
 
 def test_a_tool_without_condition_vectors_is_not_checked(tmp_path: Path) -> None:
-    config = _garak_config(tmp_path, copies=_copies())
+    config = _garak_config(tmp_path, copies=_copy())
     config.tools["midojo"] = _tool(tmp_path, key="midojo", checkout=tmp_path / "m")
 
     lines, problems = _garak_vectors(config)

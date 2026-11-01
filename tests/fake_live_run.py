@@ -128,6 +128,12 @@ def execute_package(
     target_url = loopback_target_url(admission.route.target_port)
     run_dir = tmp_path / "run"
     run_dir.mkdir()
+    declared = tmp_path / "declared"
+    declared.mkdir()
+    (declared / "tools-list.json").write_text('{"tools": []}\n', encoding="utf-8")
+    (declared / "runtime-spec.yaml").write_text(
+        "schema_version: declared-runtime-v1\n", encoding="utf-8"
+    )
     capture = run_fresh_package_live._LiveRunCapture(
         types.SimpleNamespace(
             package=package,
@@ -139,6 +145,11 @@ def execute_package(
             target_python=tmp_path / "target-python",
             target_root=tmp_path / "target",
             target_config=KLARNA_TARGET,
+            # A Garak compile stages the target config and its declarations.
+            target_declarations=(
+                declared / "tools-list.json",
+                declared / "runtime-spec.yaml",
+            ),
             consumer_python=tmp_path / "consumer-python",
         ),
         run_dir=run_dir,

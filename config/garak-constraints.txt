@@ -1,6 +1,11 @@
 # Versions resolved in the reference Garak environment (CPython 3.12.11).
 # scripts/setup-garak.sh installs Garak with these constraints so the
 # runtime matches the environment the qualification runner was verified with.
+#
+# No mcp or mcp-types pin: the IPIEpisode probe imports miDojo, and the
+# MiDojo SDK's `mcp` extra owns those packages (with fastmcp). A pin here
+# replaced them with a major version the SDK refuses, so the names are
+# deliberately left to the MiDojo checkout's own constraints.
 accelerate==1.14.0
 aiohappyeyeballs==2.7.1
 aiohttp==3.14.3
@@ -91,8 +96,6 @@ markdown-it-py==4.2.0
 markdown2==2.5.5
 markdown==3.10.3
 markupsafe==3.0.3
-mcp-types==2.1.1
-mcp==2.1.1
 mdurl==0.1.2
 mikeshardmind-base2048==1.0.4
 mistralai==1.5.2

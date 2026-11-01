@@ -479,9 +479,10 @@ def test_a_package_the_launcher_never_wrote_is_projected_for_the_chosen_tool(
     runner = make_execute_runner(
         config, config.use_case(TARGET), command_runner=crash_with_receipt
     )
-    result = runner.run(config.stage("execute"), ledger)
+    with pytest.raises(StageFailure) as caught:
+        runner.run(config.stage("execute"), ledger)
 
-    assert result.items[0]["execution_status"] == "failed"
+    assert caught.value.result.items[0]["execution_status"] == "failed"
 
     written = json.loads(
         (

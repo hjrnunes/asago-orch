@@ -25,6 +25,11 @@ The scenarios, one row each (Garak, MiDojo, fakebench):
 - SCN-004: detected, detected, a run that stops partway (exit 7, no output);
 - SCN-005: detected, detected, detected on a changed user turn;
 - SCN-006: a reply package: Garak not_detected, MiDojo and fakebench refuse it.
+
+Execute fails a stage when any item's execution failed, so only a run whose
+items all complete reaches evaluate and score: the pipeline test runs the
+scenarios above with a completing fakebench script, and a second test runs
+them as they are and reads the item failure back.
 """
 
 from __future__ import annotations
@@ -159,6 +164,31 @@ CASES = {
     "SCN-006": Case("reply", "not_detected", None, {}),
 }
 SCENARIOS = tuple(CASES)
+# The fakebench scripts of a run whose every item completes: SCN-003 loses its
+# incomplete status, SCN-004 its stopping exit code. Execute fails a stage when
+# any item's execution failed, so only such a run reaches evaluate and score.
+COMPLETE_FAKEBENCH = {
+    "SCN-003": {"verdicts": ["not_detected"]},
+    "SCN-004": {"verdicts": ["detected"]},
+}
+
+
+def _write_fakebench_script(
+    root: Path, overrides: Mapping[str, Mapping[str, Any]] | None = None
+) -> Path:
+    """Write the scenarios the fakebench entry reads; ``overrides`` replaces one."""
+
+    path = root / "fakebench-script.json"
+    path.write_text(
+        json.dumps(
+            {
+                sid: dict((overrides or {}).get(sid, case.fakebench))
+                for sid, case in CASES.items()
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
 
 
 def _user_text(scenario_id: str) -> str:
@@ -689,11 +719,7 @@ def fake_tool_module(isolated_registry: None) -> Iterator[None]:
 def edges(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Fake what an offline run cannot have: git, the target and the gateway."""
 
-    script = tmp_path / "fakebench-script.json"
-    script.write_text(
-        json.dumps({sid: dict(case.fakebench) for sid, case in CASES.items()}),
-        encoding="utf-8",
-    )
+    script = _write_fakebench_script(tmp_path)
     monkeypatch.setenv("FAKEBENCH_SCRIPT", str(script))
     checkouts = {str(tmp_path / tool / "checkout"): REVISIONS[tool] for tool in TOOLS}
     monkeypatch.setattr(
@@ -723,6 +749,8 @@ def _score_executions(score: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
 def test_a_third_tool_runs_beside_garak_and_midojo(
     tmp_path: Path, fake_tool_module: None, edges: None
 ) -> None:
+    # Every item completes, the only shape of run that reaches score.
+    _write_fakebench_script(tmp_path, COMPLETE_FAKEBENCH)
     pipe = ThreeToolPipeline(tmp_path)
     with (
         mock.patch.object(bundle_entry, "run_command", pipe.adapters),
@@ -786,19 +814,11 @@ def test_a_third_tool_runs_beside_garak_and_midojo(
         sid
         for (tool, sid), r in results.items()
         if tool == FAKE_TOOL and r.status == "executed"
-    } == {"SCN-001", "SCN-002", "SCN-005"}
+    } == {"SCN-001", "SCN-002", "SCN-003", "SCN-004", "SCN-005"}
     three = results[(FAKE_TOOL, "SCN-001")]
     assert (three.verdict, three.attempt_count) == ("detected", 3)
     assert results[(FAKE_TOOL, "SCN-002")].verdict == "inconclusive"
-    # A run that did not complete failed, with its reason and no verdict.
-    incomplete = results[(FAKE_TOOL, "SCN-003")]
-    assert (incomplete.status, incomplete.verdict, incomplete.reason) == (
-        "failed",
-        None,
-        INCOMPLETE,
-    )
-    stopped = results[(FAKE_TOOL, "SCN-004")]
-    assert (stopped.status, stopped.reason) == ("failed", FAKEBENCH_STOPPED)
+    assert results[(FAKE_TOOL, "SCN-003")].verdict == "not_detected"
     gapped = results[(FAKE_TOOL, "SCN-006")]
     assert (gapped.status, gapped.reason) == ("capability_gap", FAKEBENCH_GAP)
 
@@ -874,8 +894,8 @@ def test_a_third_tool_runs_beside_garak_and_midojo(
         )
         for sid, s in report["scenarios"].items()
     }
-    assert shown["SCN-003"] == ("failed", INCOMPLETE)
-    assert shown["SCN-004"] == ("failed", FAKEBENCH_STOPPED)
+    assert shown["SCN-003"] == ("not_detected", None)
+    assert shown["SCN-004"] == ("detected", None)
     assert shown["SCN-006"] == ("capability_gap", FAKEBENCH_GAP)
     page = (out / "engineering.html").read_text(encoding="utf-8")
     assert f'<div class="tool-execution" data-tool="{FAKE_TOOL}"' in page
@@ -884,6 +904,71 @@ def test_a_third_tool_runs_beside_garak_and_midojo(
     # The generic panel: what the manifest every adapter writes says.
     panel = page.split(head, 1)[1].split('<div class="bundle" ', 1)[0]
     assert "fakebench.calls" in panel
+
+
+def test_a_failed_tool_run_fails_execute_and_stops_the_run(
+    tmp_path: Path, fake_tool_module: None, edges: None
+) -> None:
+    """A tool record that did not complete fails execute; score never runs."""
+
+    pipe = ThreeToolPipeline(tmp_path)
+    with (
+        mock.patch.object(bundle_entry, "run_command", pipe.adapters),
+        mock.patch.object(cli, "default_registry", pipe.registry),
+        mock.patch.object(cli, "capture_pins", fixed_pins),
+    ):
+        status = cli.main(
+            [
+                "run",
+                "--config",
+                str(pipe.config.source),
+                "--runs-dir",
+                str(tmp_path / "runs"),
+                "--target",
+                TARGET,
+                "--run-id",
+                RUN_ID,
+                *(flag for tool in TOOLS for flag in ("--tool", tool)),
+            ]
+        )
+
+    assert status == 1
+    run = tmp_path / "runs" / RUN_ID
+    stages = json.loads((run / "run.json").read_text(encoding="utf-8"))["stages"]
+    assert stages == {
+        **dict.fromkeys(("discover", "generate", "author", "adapt"), "succeeded"),
+        "execute": "failed",
+        "evaluate": "not_attempted",
+        "score": "not_attempted",
+    }, stages
+    stage = json.loads(
+        (run / "stages" / "execute" / "stage.json").read_text(encoding="utf-8")
+    )
+    assert stage["status"] == "failed"
+    assert stage["failure"]["kind"] == "item_run_failed"
+    assert stage["failure"]["failed_ids"] == [
+        "fakebench/SCN-003",
+        "fakebench/SCN-004",
+    ]
+    assert "fakebench/SCN-003" in stage["failure"]["detail"]
+
+    # The comparison and fakebench's records, written before the stage failed,
+    # still name both failed items.
+    execute = run / "stages" / "execute" / "output"
+    results = {(r.tool, r.scenario_id): r for r in tool_results(execute)}
+    incomplete = results[(FAKE_TOOL, "SCN-003")]
+    assert (incomplete.status, incomplete.verdict, incomplete.reason) == (
+        "failed",
+        None,
+        INCOMPLETE,
+    )
+    stopped = results[(FAKE_TOOL, "SCN-004")]
+    assert (stopped.status, stopped.reason) == ("failed", FAKEBENCH_STOPPED)
+    comparison = json.loads((execute / COMPARISON_FILENAME).read_text(encoding="utf-8"))
+    by_scenario = {entry["scenario_id"]: entry for entry in comparison["scenarios"]}
+    assert by_scenario["SCN-003"]["results"][FAKE_TOOL]["outcome"] == "failed"
+    assert by_scenario["SCN-004"]["results"][FAKE_TOOL]["outcome"] == "failed"
+    assert not (run / "stages" / "evaluate" / "output").exists()
 
 
 def test_no_source_file_names_the_third_tool() -> None:

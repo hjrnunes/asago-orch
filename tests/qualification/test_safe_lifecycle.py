@@ -191,7 +191,10 @@ def test_safe_gateway_config_uses_the_selected_gateway_port(tmp_path: Path) -> N
     ]
 
 
-def test_select_free_port_stays_below_the_ephemeral_range() -> None:
+def test_select_free_port_stays_below_the_ephemeral_range(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.delenv(safe_lifecycle.FREE_PORT_RANGE_ENV, raising=False)
     low, high = safe_lifecycle.FREE_PORT_RANGE
 
     assert (low, high) == (20000, 32767)

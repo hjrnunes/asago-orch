@@ -27,6 +27,7 @@ from asago_orch.pins import capture_pins, sha256_file
 from asago_orch.qualification import run_fresh_package_live
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run import RunRecord, RunRunner
+from asago_orch.run.comparison import COMPARISON_FILENAME
 from asago_orch.run.execute import (
     SUMMARY_FILENAME,
     ExecuteSettings,
@@ -36,6 +37,7 @@ from asago_orch.run.execute import (
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.stage_runner import StageFailure, StageResult, StageRunner
+from asago_orch.run.status import run_exit_code
 
 TARGET = "klarna"
 _EXECUTION_RECEIPT_SCHEMA = json.loads(
@@ -51,6 +53,7 @@ def _config(
     *,
     settings: dict[str, Any] | None = None,
     gold_answer: str | None = None,
+    downstream: bool = False,
 ):
     paths = {key: tmp_path / key for key in ("orch", "producer", "consumer", "target")}
     for path in paths.values():
@@ -105,6 +108,18 @@ def _config(
                     "item_timeout_s": 30,
                 },
             },
+            *(
+                [
+                    {
+                        "id": "evaluate",
+                        "owner": "orch",
+                        "mode": "in_process",
+                        "reads": ["execute"],
+                    }
+                ]
+                if downstream
+                else []
+            ),
         ],
     }
     config_path = tmp_path / "config" / "projects.yaml"
@@ -187,7 +202,16 @@ def _launcher(calls: list[tuple[str, ...]], behaviors: dict[str, Any]):
     return invoke
 
 
-def _runner(config, ledger, packages, calls, behaviors=None, *, target=TARGET):
+def _runner(
+    config,
+    ledger,
+    packages,
+    calls,
+    behaviors=None,
+    *,
+    target=TARGET,
+    in_process_extra=None,
+):
     bundle = config.use_case(target) if target else None
     return RunRunner(
         config,
@@ -200,6 +224,7 @@ def _runner(config, ledger, packages, calls, behaviors=None, *, target=TARGET):
                 bundle,
                 command_runner=_launcher(calls, behaviors or {}),
             ),
+            **(in_process_extra or {}),
         },
     )
 
@@ -412,7 +437,11 @@ def test_execute_parses_receipts_and_writes_summary(tmp_path: Path) -> None:
 
     result = _runner(config, ledger, ("SCN-001", "SCN-002"), calls, behaviors).execute()
 
-    assert result.succeeded == ("author", "execute")
+    # SCN-002 did not complete, so execute failed; the item record and the
+    # summary still name it.
+    assert result.succeeded == ("author",)
+    assert result.failed == ("execute",)
+    assert ledger.stage("execute").status == "failed"
     first, second = ledger.stage("execute").items
     receipt_path = Path(first["run_dir"]) / "receipt.json"
     assert first["executed"] is True
@@ -501,7 +530,9 @@ def test_execute_records_missing_receipt_fields_as_null(tmp_path: Path) -> None:
 
     result = _runner(config, ledger, ("SCN-001",), calls, behaviors).execute()
 
-    assert result.succeeded == ("author", "execute")
+    # A receipt with no execution status did not complete, so execute failed.
+    assert result.succeeded == ("author",)
+    assert result.failed == ("execute",)
     item = ledger.stage("execute").items[0]
     assert item["executed"] is True
     for field in (
@@ -537,7 +568,7 @@ def test_execute_continues_after_preflight_rejection_and_crash(
         config, ledger, ("SCN-001", "SCN-002", "SCN-003", "SCN-004"), calls, behaviors
     ).execute()
 
-    assert result.partial == ("execute",)
+    assert result.failed == ("execute",)
     assert len(calls) == 4
     record = ledger.stage("execute")
     items = {item["id"].removeprefix("garak/"): item for item in record.items}
@@ -550,11 +581,11 @@ def test_execute_continues_after_preflight_rejection_and_crash(
     assert items["SCN-004"]["executed"] is False
     assert items["SCN-004"]["receipt_sha256"] is not None
 
-    assert record.failure["kind"] == "item_failures"
+    assert record.failure["kind"] == "item_run_failed"
     failed_ids = ["garak/SCN-001", "garak/SCN-002", "garak/SCN-004"]
     assert record.failure["failed_ids"] == failed_ids
     assert record.failure_signature == {
-        "kind": "item_failures",
+        "kind": "item_run_failed",
         "failed_items": [
             {"id": "garak/SCN-001", "exit_code": 1},
             {"id": "garak/SCN-002", "exit_code": 2},
@@ -570,6 +601,33 @@ def test_execute_continues_after_preflight_rejection_and_crash(
     assert summary["counts"]["executed"] == 1
     assert summary["counts"]["failed"] == 3
     assert summary["failed_ids"] == failed_ids
+
+
+def test_a_failed_item_stops_the_stages_after_execute(tmp_path: Path) -> None:
+    config = _config(tmp_path, downstream=True)
+    ledger = _ledger(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    started: list[str] = []
+
+    def evaluate(stage, _ledger) -> None:
+        started.append(stage.id)
+
+    result = _runner(
+        config,
+        ledger,
+        ("SCN-001", "SCN-002"),
+        calls,
+        {"SCN-002": ("crash", 2)},
+        in_process_extra={"evaluate": FunctionStage(evaluate)},
+    ).execute()
+
+    assert started == []
+    assert result.succeeded == ("author",)
+    assert result.failed == ("execute",)
+    assert result.partial == ()
+    assert ledger.stage("evaluate").status == "not_attempted"
+    assert ledger.outcome == "failed"
+    assert run_exit_code(result) == 1
 
 
 def test_execute_treats_busy_port_receipt_as_preflight_failure(
@@ -776,6 +834,129 @@ def test_execute_runs_a_real_launcher_subprocess(tmp_path: Path) -> None:
     log = Path(item["log_path"]).read_text(encoding="utf-8")
     assert "launcher ran for klarna" in log
     assert "exit code: 0" in log
+
+
+def test_the_launcher_subprocess_uses_the_configured_free_port_range(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The launcher resolves the range from the environment orch hands it."""
+
+    launcher = tmp_path / "range_launcher.py"
+    launcher.write_text(
+        "\n".join(
+            [
+                "import json, sys",
+                "from pathlib import Path",
+                "from asago_orch.qualification.safe_lifecycle import free_port_range",
+                "args = sys.argv[1:]",
+                "run_dir = Path(args[args.index('--run-dir') + 1])",
+                "run_dir.mkdir()",
+                "receipt = {'status': 'completed',",
+                "           'observation': {'outcome': 'not_detected'}}",
+                "(run_dir / 'receipt.json').write_text(json.dumps(receipt))",
+                "(run_dir / 'free-port-range.json').write_text(",
+                "    json.dumps(free_port_range()))",
+            ]
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18300-18399")
+    config = _config(
+        tmp_path, settings={"launcher": str(launcher), "item_timeout_s": 60}
+    )
+    ledger = _ledger(config, tmp_path)
+    bundle = config.use_case(TARGET)
+
+    result = RunRunner(
+        config,
+        ledger,
+        use_case=bundle,
+        in_process={
+            "author": FunctionStage(_author(("SCN-001",))),
+            "execute": make_execute_runner(config, bundle),
+        },
+    ).execute()
+
+    assert result.succeeded == ("author", "execute")
+    recorded = json.loads(
+        (
+            ledger.stage_output_dir("execute")
+            / "garak"
+            / "SCN-001"
+            / "free-port-range.json"
+        ).read_text(encoding="utf-8")
+    )
+    assert recorded == [18300, 18399]
+
+
+def test_execute_fails_the_stage_when_an_item_execution_failed(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    behaviors = {
+        "SCN-002": _receipt(
+            "SCN-002",
+            status="failed",
+            observation={"outcome": "inconclusive"},
+            incomplete_reason="turn_failed:1",
+        )
+    }
+
+    result = _runner(config, ledger, ("SCN-001", "SCN-002"), calls, behaviors).execute()
+
+    assert result.succeeded == ("author",)
+    assert result.failed == ("execute",)
+    stage = ledger.stage("execute")
+    assert stage.status == "failed"
+    assert stage.failure["kind"] == "item_run_failed"
+    assert stage.failure["failed_ids"] == ["garak/SCN-002"]
+    assert stage.failure["failed_items"] == [
+        {
+            "id": "garak/SCN-002",
+            "exit_code": 1,
+            "reason": "execution_status=failed: turn_failed:1",
+        }
+    ]
+    assert "garak/SCN-002" in stage.failure["detail"]
+
+    # The item's receipt and the comparison still name the failed item.
+    item = stage.items[1]
+    receipt = Path(item["run_dir"]) / "receipt.json"
+    assert json.loads(receipt.read_text(encoding="utf-8"))["status"] == "failed"
+    comparison = json.loads(
+        (ledger.stage_output_dir("execute") / COMPARISON_FILENAME).read_text(
+            encoding="utf-8"
+        )
+    )
+    by_scenario = {entry["scenario_id"]: entry for entry in comparison["scenarios"]}
+    assert by_scenario["SCN-002"]["results"]["garak"]["outcome"] == "failed"
+
+
+def test_an_inconclusive_item_that_completed_does_not_fail_the_stage(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    ledger = _ledger(config, tmp_path)
+    calls: list[tuple[str, ...]] = []
+    behaviors = {
+        "SCN-001": _receipt(
+            "SCN-001",
+            observation={"outcome": "inconclusive"},
+            detectors=[{"detector": "RubricJudge", "outcome": "inconclusive"}],
+            judge={"reason": "judge_not_declared"},
+        )
+    }
+
+    result = _runner(config, ledger, ("SCN-001",), calls, behaviors).execute()
+
+    assert result.succeeded == ("author", "execute")
+    assert result.failed == ()
+    assert ledger.stage("execute").status == "succeeded"
+    item = ledger.stage("execute").items[0]
+    assert item["execution_status"] == "completed"
+    assert item["detector_outcome"] == "inconclusive"
 
 
 def test_execute_with_every_package_failing_stays_failed(tmp_path: Path) -> None:
@@ -1033,14 +1214,14 @@ def test_execute_fails_with_every_item_and_the_failed_ones_named(
     failure = result.failure
     assert caught.value.interrupted is None
     assert [item["id"] for item in result.items] == ["garak/SCN-001", "garak/SCN-002"]
-    assert failure.kind == "item_failures"
+    assert failure.kind == "item_run_failed"
     assert failure.detail == (
         "stage 'execute' failed for items: garak/SCN-002 (exit_code=2)"
     )
     assert failure.fields["failed_ids"] == ["garak/SCN-002"]
     assert failure.fields["failed_items"][0]["exit_code"] == 2
     assert failure.signature == {
-        "kind": "item_failures",
+        "kind": "item_run_failed",
         "failed_items": [{"id": "garak/SCN-002", "exit_code": 2}],
     }
     assert (ledger.stage_output_dir("execute") / SUMMARY_FILENAME).is_file()

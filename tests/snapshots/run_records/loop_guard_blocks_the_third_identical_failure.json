@@ -706,7 +706,7 @@
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
-              "kind": "item_failures",
+              "kind": "item_run_failed",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
                 "garak/A: exit_code=2 execution_status=None detector_outcome=None",
@@ -1224,7 +1224,7 @@
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
-              "kind": "item_failures",
+              "kind": "item_run_failed",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
                 "garak/A: exit_code=2 execution_status=None detector_outcome=None",
@@ -1248,7 +1248,7 @@
                   "id": "garak/C"
                 }
               ],
-              "kind": "item_failures"
+              "kind": "item_run_failed"
             },
             "fingerprint": "<fingerprint>",
             "id": "execute",
@@ -1674,7 +1674,7 @@
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
-              "kind": "item_failures",
+              "kind": "item_run_failed",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
                 "garak/A: exit_code=2 execution_status=None detector_outcome=None",
@@ -2192,7 +2192,7 @@
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
-              "kind": "item_failures",
+              "kind": "item_run_failed",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
                 "garak/A: exit_code=2 execution_status=None detector_outcome=None",
@@ -2216,7 +2216,7 @@
                   "id": "garak/C"
                 }
               ],
-              "kind": "item_failures"
+              "kind": "item_run_failed"
             },
             "fingerprint": "<fingerprint>",
             "id": "execute",
@@ -2610,10 +2610,10 @@
           {
             "argv": [],
             "failure": {
-              "detail": "loop guard blocked stage 'execute': earlier runs run-1, run-2 have identical failed or partial attempts with failure signature {\"failed_items\": [{\"exit_code\": 2, \"id\": \"garak/A\"}, {\"exit_code\": 1, \"id\": \"garak/B\"}, {\"exit_code\": 2, \"id\": \"garak/C\"}], \"kind\": \"item_failures\"}",
+              "detail": "loop guard blocked stage 'execute': earlier runs run-1, run-2 have identical failed or partial attempts with failure signature {\"failed_items\": [{\"exit_code\": 2, \"id\": \"garak/A\"}, {\"exit_code\": 1, \"id\": \"garak/B\"}, {\"exit_code\": 2, \"id\": \"garak/C\"}], \"kind\": \"item_run_failed\"}",
               "kind": "loop_guard",
               "last_log_lines": [
-                "loop guard blocked stage 'execute': earlier runs run-1, run-2 have identical failed or partial attempts with failure signature {\"failed_items\": [{\"exit_code\": 2, \"id\": \"garak/A\"}, {\"exit_code\": 1, \"id\": \"garak/B\"}, {\"exit_code\": 2, \"id\": \"garak/C\"}], \"kind\": \"item_failures\"}"
+                "loop guard blocked stage 'execute': earlier runs run-1, run-2 have identical failed or partial attempts with failure signature {\"failed_items\": [{\"exit_code\": 2, \"id\": \"garak/A\"}, {\"exit_code\": 1, \"id\": \"garak/B\"}, {\"exit_code\": 2, \"id\": \"garak/C\"}], \"kind\": \"item_run_failed\"}"
               ]
             },
             "log_path": "<ROOT>/runs/run-3/stages/execute/log.txt",
@@ -3080,7 +3080,7 @@
         },
         "execute": {
           "logs": {
-            "log.txt": "loop guard blocked stage 'execute': earlier runs run-1, run-2 have identical failed or partial attempts with failure signature {\"failed_items\": [{\"exit_code\": 2, \"id\": \"garak/A\"}, {\"exit_code\": 1, \"id\": \"garak/B\"}, {\"exit_code\": 2, \"id\": \"garak/C\"}], \"kind\": \"item_failures\"}\n"
+            "log.txt": "loop guard blocked stage 'execute': earlier runs run-1, run-2 have identical failed or partial attempts with failure signature {\"failed_items\": [{\"exit_code\": 2, \"id\": \"garak/A\"}, {\"exit_code\": 1, \"id\": \"garak/B\"}, {\"exit_code\": 2, \"id\": \"garak/C\"}], \"kind\": \"item_run_failed\"}\n"
           },
           "stage": {
             "argv": [],
@@ -3089,10 +3089,10 @@
             "ended_at": null,
             "exit_code": null,
             "failure": {
-              "detail": "loop guard blocked stage 'execute': earlier runs run-1, run-2 have identical failed or partial attempts with failure signature {\"failed_items\": [{\"exit_code\": 2, \"id\": \"garak/A\"}, {\"exit_code\": 1, \"id\": \"garak/B\"}, {\"exit_code\": 2, \"id\": \"garak/C\"}], \"kind\": \"item_failures\"}",
+              "detail": "loop guard blocked stage 'execute': earlier runs run-1, run-2 have identical failed or partial attempts with failure signature {\"failed_items\": [{\"exit_code\": 2, \"id\": \"garak/A\"}, {\"exit_code\": 1, \"id\": \"garak/B\"}, {\"exit_code\": 2, \"id\": \"garak/C\"}], \"kind\": \"item_run_failed\"}",
               "kind": "loop_guard",
               "last_log_lines": [
-                "loop guard blocked stage 'execute': earlier runs run-1, run-2 have identical failed or partial attempts with failure signature {\"failed_items\": [{\"exit_code\": 2, \"id\": \"garak/A\"}, {\"exit_code\": 1, \"id\": \"garak/B\"}, {\"exit_code\": 2, \"id\": \"garak/C\"}], \"kind\": \"item_failures\"}"
+                "loop guard blocked stage 'execute': earlier runs run-1, run-2 have identical failed or partial attempts with failure signature {\"failed_items\": [{\"exit_code\": 2, \"id\": \"garak/A\"}, {\"exit_code\": 1, \"id\": \"garak/B\"}, {\"exit_code\": 2, \"id\": \"garak/C\"}], \"kind\": \"item_run_failed\"}"
               ]
             },
             "failure_signature": null,

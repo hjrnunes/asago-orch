@@ -13,10 +13,16 @@ from typing import Any
 import pytest
 from adapt_support import FakeCompile, adapt_config, ledger_with_packages
 
-from asago_orch.config import ConfigError, Tool
+from asago_orch.config import (
+    RUNTIME_OPENSHELL,
+    RUNTIME_UNMANAGED,
+    ConfigError,
+    Tool,
+)
 from asago_orch.qualification import tool_entry
 from asago_orch.qualification.midojo_entry import stage_midojo_compile_inputs
-from asago_orch.qualification.tool_entry import AdaptHooks, adapt_hooks
+from asago_orch.qualification.target_inputs import stage_compile_inputs
+from asago_orch.qualification.tool_entry import adapt_hooks
 from asago_orch.run import adapt as adapt_module
 from asago_orch.run.adapt import compile_inputs_dir, make_adapt_runner
 from asago_orch.run.stage_runner import StageFailure
@@ -193,14 +199,42 @@ def test_extra_fingerprint_inputs_come_from_the_entry(
     }
 
 
-def test_a_tool_with_default_hooks_adds_nothing(tmp_path: Path) -> None:
-    assert adapt_hooks("garak") == AdaptHooks()
-    config = adapt_config(tmp_path)
-    runner = make_adapt_runner(config, None, tools=("garak",))
+def test_the_garak_hooks_pass_the_staged_config_when_a_target_is_set() -> None:
+    hooks = adapt_hooks("garak")
+    directory = Path("/run/stages/adapt/compile-inputs/garak/SCN-1")
 
-    assert runner.fingerprint_inputs(config.stage("adapt")) == {
-        "tools": {"garak": {"adapter": "asago-bundle-garak"}}
-    }
+    # A package without a planted item compiles without a target config, so an
+    # adapt run without one still compiles the tool.
+    assert hooks.needs_target is False
+    assert hooks.compile_options is not None
+    assert hooks.compile_options(None, directory) == ()
+    assert hooks.compile_options(_target("airbnb"), directory) == (
+        "--target",
+        str(directory / "target.yaml"),
+    )
+    assert hooks.stage_compile_inputs is stage_compile_inputs
+    # Garak runs a planted package's episode through its own probe on the
+    # unmanaged runtime: an item of any other runtime is a named gap, so the
+    # item is recorded without a compile and no sandbox starts.
+    assert hooks.runtime_gap is not None
+    assert hooks.runtime_gap(RUNTIME_UNMANAGED, _target("airbnb")) is None
+    gap = hooks.runtime_gap(RUNTIME_OPENSHELL, _target("airbnb"))
+    assert gap is not None
+    assert "garak openshell" in gap
+    assert "unmanaged runtime" in gap
+
+
+def test_the_garak_staging_copies_the_three_files_byte_for_byte(
+    tmp_path: Path,
+) -> None:
+    target = _target("klarna", _write_target(tmp_path / "declared"))
+    directory = tmp_path / "compile-inputs" / "garak" / "SCN-1"
+
+    assert stage_compile_inputs(target, directory) is None  # type: ignore[func-returns-value]
+
+    assert {path.name: path.read_bytes() for path in directory.iterdir()} == (
+        TARGET_FILES
+    )
 
 
 def test_the_midojo_hooks_need_a_target_and_pass_the_staged_config() -> None:

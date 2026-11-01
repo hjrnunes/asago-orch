@@ -405,8 +405,12 @@ def test_midojo_adapt_compiles_for_executes_judged_turns(tmp_path: Path) -> None
     [
         ("episode", None),
         ("reply-episode", None),
-        ("episode-without-verifiers-key", None),
+        ("legacy-episode", None),
+        ("legacy-reply-episode", None),
+        ("legacy-episode-without-verifiers-key", None),
         ("episode-with-verifier", "names verifiers"),
+        ("legacy-episode-with-verifier", "names verifiers"),
+        ("unknown-version", "names schema version 'asago-midojo-package-v2'"),
     ],
 )
 def test_a_midojo_episode_is_a_template_when_it_names_no_verifier(

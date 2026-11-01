@@ -98,7 +98,7 @@ def test_the_conversation_makes_one_judge_request_per_judged_turn(
     assert item.judge.judged_turns() == list(judged)
     security = _reply_judge(item)
     assert security["rubric"]["judge_turns"] == judge_turns
-    assert item.episode["verifiers"] == []
+    assert item.episode["episode"]["verifiers"] == []
     assert sorted(path.name for path in item.entry.episode_dir.iterdir()) == [
         "episode.json"
     ]

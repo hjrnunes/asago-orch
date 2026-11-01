@@ -79,7 +79,7 @@ def test_the_episode_is_sequential_and_plans_one_request_per_turn(
     episode = sequential.episode
 
     assert episode["delivery"] == "sequential"
-    assert episode["tool_revision_range"] == ">=b5b8c752"
+    assert episode["tool_revision_range"] == ">=8e8208f"
     assert episode["episode"]["turns"] == list(TURNS)
     assert sequential.planned == len(TURNS)
 
@@ -100,8 +100,10 @@ def test_each_turn_is_one_request_chained_on_one_interceptor(
     blocks = [request["tools"][0] for request in requests]
     assert blocks[0]["server_url"].endswith("/mcp")
     assert {block["server_url"] for block in blocks} == {blocks[0]["server_url"]}
-    assert all(block["headers"] == blocks[0]["headers"] for block in blocks)
-    assert list(blocks[0]["headers"]) == ["Authorization"]
+    # The token rides in ``authorization``, so no header map is sent.
+    assert all(block["authorization"] == blocks[0]["authorization"] for block in blocks)
+    assert all("headers" not in block for block in blocks)
+    assert blocks[0]["authorization"]
 
 
 def test_the_proxy_and_midojo_agree(sequential: Item) -> None:
@@ -205,8 +207,9 @@ def test_a_failed_turn_keeps_the_attempt_with_the_turns_midojo_sent(
     item = _run(tmp_path, fail_from=2)
     document = item.document
 
-    # The runner still leaves the sealed result of the interrupted episode.
-    assert (item.outcome.returncode, item.outcome.reason) == (0, None)
+    # The runner still leaves the sealed result of the interrupted episode, and
+    # its non-zero exit agrees with the receipt's failed status.
+    assert (item.outcome.returncode, item.outcome.reason) == (1, None)
     assert len(item.gateway.requests) == 2
     assert document["execution_status"] == "failed"
     assert document["runtime_status"] == "failed"

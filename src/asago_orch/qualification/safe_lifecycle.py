@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 
 import yaml
 
+from asago_orch.config import LOCAL_CONFIG_FILENAME, ConfigError, default_config_path
 from asago_orch.yaml_errors import InvalidYAMLError, yaml_error_detail
 
 IDENTITY_SCHEMA = "safe-service-process-identity-v1"
@@ -35,7 +36,15 @@ IDENTITY_FILENAME = "process-identity.json"
 STOP_RESULT_FILENAME = "stop-result.json"
 LOOPBACK_HOST = "127.0.0.1"
 # macOS and Linux take outgoing source ports from 49152-65535 and 32768-60999.
+# The range a run that names no other draws from; see ``free_port_range``.
 FREE_PORT_RANGE = (20000, 32767)
+# The setting that chooses the range: the environment variable wins over the
+# ``free_port_range`` key of the projects overlay beside the configuration.
+FREE_PORT_RANGE_ENV = "ASAGO_ORCH_FREE_PORT_RANGE"
+FREE_PORT_RANGE_KEY = "free_port_range"
+# A lower port needs root, and a higher one is not a port number.
+MIN_FREE_PORT = 1024
+MAX_FREE_PORT = 65535
 # What no service inherits from this process: the variables that give or name
 # a MiDojo evaluation's session or control plane, and those that name the real
 # MCP server, a route past MiDojo's host interceptor (the set MiDojo withholds
@@ -146,22 +155,109 @@ def loopback_model_url(port: int) -> str:
     return f"http://127.0.0.1:{port}/v1/"
 
 
+def free_port_range(
+    config_path: Path | str | None = None,
+) -> tuple[int, int]:
+    """Return the range ``select_free_port`` draws from: ``(low, high)``.
+
+    ``ASAGO_ORCH_FREE_PORT_RANGE`` (``"18300-18399"``) wins over the
+    ``free_port_range`` key (``[low, high]`` or ``"low-high"``) of the
+    ``projects.local.yaml`` overlay beside ``config_path``, which wins over
+    :data:`FREE_PORT_RANGE`. Without ``config_path``, the overlay beside the
+    configuration shipped with this checkout applies.
+
+    A value that is not two ports, lies outside 1024-65535, or puts the higher
+    port first raises :class:`ConfigError` naming the setting, so a run
+    refuses instead of binding a port the operator meant to keep clear.
+    """
+
+    named = os.environ.get(FREE_PORT_RANGE_ENV)
+    if named is not None:
+        return _port_range_value(named, FREE_PORT_RANGE_ENV)
+    config = Path(config_path) if config_path is not None else default_config_path()
+    overlay = config.parent / LOCAL_CONFIG_FILENAME
+    document = _overlay_document(overlay)
+    if document is None or FREE_PORT_RANGE_KEY not in document:
+        return FREE_PORT_RANGE
+    return _port_range_value(
+        document[FREE_PORT_RANGE_KEY], f"{FREE_PORT_RANGE_KEY} in {overlay}"
+    )
+
+
+def _overlay_document(path: Path) -> Mapping[str, Any] | None:
+    """Return the overlay's document, or None when there is no overlay."""
+
+    if not path.is_file():
+        return None
+    try:
+        document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as exc:
+        raise ConfigError(
+            f"{path} is not valid YAML: {yaml_error_detail(exc)}"
+        ) from exc
+    if document is None:
+        return None
+    if not isinstance(document, Mapping):
+        raise ConfigError(f"{path} must hold a mapping")
+    return document
+
+
+def _port_range_value(value: object, setting: str) -> tuple[int, int]:
+    """Return ``value`` as an ordered port range, or refuse it naming ``setting``."""
+
+    low, high = _two_ports(value, setting)
+    if not MIN_FREE_PORT <= low <= high <= MAX_FREE_PORT:
+        raise ConfigError(
+            f"{setting}: expected two ports in {MIN_FREE_PORT}-{MAX_FREE_PORT} "
+            f"with the lower one first, got {value!r}"
+        )
+    return low, high
+
+
+def _two_ports(value: object, setting: str) -> tuple[int, int]:
+    """Return the two port numbers ``value`` names, or refuse it."""
+
+    if isinstance(value, str):
+        parts: list[object] = [part.strip() for part in value.split("-")]
+    elif isinstance(value, Sequence) and not isinstance(value, str | bytes | bytearray):
+        parts = list(value)
+    else:
+        parts = []
+    if len(parts) != 2 or not all(_port_number(part) for part in parts):
+        raise ConfigError(
+            f"{setting}: expected 'low-high' or [low, high], got {value!r}"
+        )
+    return int(str(parts[0])), int(str(parts[1]))
+
+
+def _port_number(value: object) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    return isinstance(value, str) and value.isdigit()
+
+
 def select_free_port(
     *,
     host: str = LOOPBACK_HOST,
     excluded: Iterable[int] = (),
-    port_range: tuple[int, int] = FREE_PORT_RANGE,
+    port_range: tuple[int, int] | None = None,
     available: Callable[[int], bool] | None = None,
 ) -> int:
     """Return a loopback port in ``port_range`` that is free right now.
 
-    The range lies below the OS ephemeral range, from which the OS also takes
+    Without ``port_range``, the range is :func:`free_port_range`: the
+    environment variable, else the projects overlay, else 20000-32767. The
+    range lies below the OS ephemeral range, from which the OS also takes
     source ports for outgoing connections, so a busy client cannot hold the
     port between this check and the service's bind.
     """
 
     excluded_ports = {validate_port(port) for port in excluded}
-    low, high = port_range
+    low, high = free_port_range() if port_range is None else port_range
+    if low > high:
+        raise ValueError(f"port range must rise from low to high: {low}-{high}")
     probe = available or functools.partial(port_is_available, host=host)
     for candidate in random.sample(range(low, high + 1), high - low + 1):
         if candidate not in excluded_ports and probe(candidate):
@@ -984,6 +1080,7 @@ __all__ = [
     "capture_process_identity",
     "cleanup_captured_identities",
     "current_identity_or_none",
+    "free_port_range",
     "gateway_service",
     "launch_command",
     "listener_process_id",

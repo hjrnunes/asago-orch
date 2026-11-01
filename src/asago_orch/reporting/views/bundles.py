@@ -59,6 +59,10 @@ NOT_SHOWN = "‹not shown›"
 NO_DECIDER = "The template carries no judge rubric or tool-call condition."
 NO_CHECK = "The episode names no security check."
 NO_PLANT = "The episode plants nothing."
+# The consumer's package envelope, which carries MiDojo's v1 episode and keeps
+# the episode's interception, tools and verifiers inside it. The v0 wrapper it
+# wrote before (`midojo-episode-v2`) kept them at the document's top level.
+PACKAGE_ENVELOPE = "asago-midojo-package-v1"
 NAMES_NOTE = (
     "A name in angle quotes, such as ‹judge_url›, stands for a value the run "
     "supplies when it runs the tool. It is never filled in here."
@@ -503,9 +507,22 @@ def _interception(document: Mapping[str, Any]) -> list[tuple[str, Any]]:
     ]
 
 
+def _episode_scope(document: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the mapping that holds the episode's interception, tools and verifiers.
+
+    The consumer's package envelope keeps them at ``episode``, beside MiDojo's
+    v1 document; the v0 wrapper kept them at the document's top level.
+    """
+
+    if document.get("schema_version") == PACKAGE_ENVELOPE:
+        return _mapping(document.get("episode"))
+    return document
+
+
 def _midojo(bundle: Bundle) -> Markup:
     document = _mapping(bundle.files.get(EPISODE_FILE))
     episode = _mapping(document.get("episode"))
+    scope = _episode_scope(document)
     checks = [
         _check(bundle, number, _show(name), spec)
         for number, (name, spec) in enumerate(_mapping(episode.get("security")).items())
@@ -516,12 +533,12 @@ def _midojo(bundle: Bundle) -> Markup:
     ]
     # An episode names verifier code only from before MiDojo's reply_judge.
     verifiers = [
-        _mapping(item).get("module") for item in _items(document.get("verifiers"))
+        _mapping(item).get("module") for item in _items(scope.get("verifiers"))
     ]
     runs = [
         ("Runtime", _stated(_text(_mapping(episode.get("runtime")).get("type")))),
         *([("Verifiers", _names(verifiers))] if verifiers else []),
-        *_interception(document),
+        *_interception(scope),
     ]
     return kit.join(
         [

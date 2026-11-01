@@ -158,7 +158,7 @@ def test_an_invalid_gap_record_fails_the_item(tmp_path: Path) -> None:
         config, ledger, ("SCN-1", "SCN-2"), calls, {"SCN-2": "gap-invalid"}
     ).execute()
 
-    assert result.partial == ("execute",)
+    assert result.failed == ("execute",)
     assert [Path(argv[argv.index("--package") + 1]).name for argv in calls] == ["SCN-1"]
     executed, refused = ledger.stage("execute").items
     assert executed["executed"] is True

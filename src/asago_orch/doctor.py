@@ -27,6 +27,7 @@ from asago_orch.declared_target import (
 from asago_orch.extras_check import check_repository_extras
 from asago_orch.gold_guard import GoldGuard
 from asago_orch.pins import sha256_file
+from asago_orch.qualification.safe_lifecycle import free_port_range
 from asago_orch.run import abandoned
 from asago_orch.runtime_contract import runtime_contract_drift
 from asago_orch.sandbox_image import check_image_record
@@ -63,6 +64,7 @@ def check(
 
     yield _line(f"config: {config.source}")
     yield _line(f"python floor: {config.python_floor}")
+    yield from check_free_port_range(config)
     yield from check_repositories(config)
     yield from check_contract_parity(config)
     yield from check_tools(config)
@@ -89,6 +91,17 @@ def summary(problems: Sequence[str], warnings: Sequence[str]) -> tuple[list[str]
         return lines, 1
     lines.append("\nenvironment ok")
     return lines, 0
+
+
+def check_free_port_range(config: ProjectsConfig) -> Iterator[Finding]:
+    """Report the range orch draws free ports from, or why it refuses it."""
+
+    try:
+        low, high = free_port_range(config.source)
+    except ConfigError as exc:
+        yield _problem(str(exc))
+        return
+    yield _line(f"free ports: {low}-{high}")
 
 
 def check_repositories(config: ProjectsConfig) -> Iterator[Finding]:
@@ -176,15 +189,15 @@ def check_tool_openshell(
 def check_condition_vectors(config: ProjectsConfig) -> Iterator[Finding]:
     """Compare each tool's copy of the condition vectors with the producer lock.
 
-    A tool keeps its own copy of the vector files that the producer's
-    tool-call-condition lock lists under its version's ``vectors/``, so the
+    A tool keeps its own copy of the tool-call-condition contract, and the
+    producer's lock records every file under its version's ``vectors/``, so the
     contract-parity check, which covers the producer and consumer copies,
-    cannot see it go stale. Every version keeps the same file names, so the
-    lock is read by the path it records, never by file name. Each tool that
-    names a ``condition_vectors`` directory is checked and its lines are
-    prefixed with the tool's key. An absent checkout is already a warning in
-    the tool check, and an unusable lock a problem in the parity check; this
-    check reports neither again.
+    cannot see a tool's copy go stale. Every version keeps the same file names,
+    so the lock is read by the path it records, never by file name. Each tool
+    that names a ``condition_vectors`` directory is checked and its lines are
+    prefixed with the tool's key and name the version the copy holds. An absent
+    checkout is already a warning in the tool check, and an unusable lock a
+    problem in the parity check; this check reports neither again.
     """
 
     contract = next((c for c in config.contracts if c.id == _CONDITION_CONTRACT), None)
@@ -197,7 +210,7 @@ def check_condition_vectors(config: ProjectsConfig) -> Iterator[Finding]:
 
 
 def _tool_vectors(
-    key: str, tool: Tool, recorded: dict[str, str] | None
+    key: str, tool: Tool, recorded: tuple[str, dict[str, str]] | None
 ) -> Iterator[Finding]:
     prefix = f"{key} vectors"
     checkout = tool.checkout
@@ -210,31 +223,36 @@ def _tool_vectors(
     if recorded is None:
         yield _line(f"{prefix}: not checked (the producer lock is unusable)")
         return
-    problems = _vector_problems(prefix, checkout / tool.condition_vectors, recorded)
+    version, vectors = recorded
+    problems = _vector_problems(
+        prefix, checkout / tool.condition_vectors, version, vectors
+    )
     if problems:
-        yield _line(f"{prefix}: DIFFERS")
+        yield _line(f"{prefix}: DIFFERS ({version})")
     else:
         yield _line(
-            f"{prefix}: ok ({len(recorded)} files match the producer lock "
-            f"in {checkout})"
+            f"{prefix}: ok ({version}: {len(vectors)} files match the producer "
+            f"lock in {checkout})"
         )
     yield from map(_problem, problems)
 
 
-def _vector_problems(prefix: str, copies: Path, recorded: dict[str, str]) -> list[str]:
+def _vector_problems(
+    prefix: str, copy: Path, version: str, recorded: dict[str, str]
+) -> list[str]:
     if not recorded:
         return [f"{prefix}: the producer lock lists no vector file for its version"]
     checks = (
         _vector_copy_problem(
-            prefix, copies.joinpath(*PurePosixPath(locked).parts[2:]), digest
+            prefix, copy.joinpath(*PurePosixPath(locked).parts), digest
         )
         for locked, digest in sorted(recorded.items())
     )
     return [problem for problem in checks if problem is not None]
 
 
-def _locked_vectors(contract: SharedContract) -> dict[str, str] | None:
-    """Return the lock's vector digests by the path it records, or None.
+def _locked_vectors(contract: SharedContract) -> tuple[str, dict[str, str]] | None:
+    """Return the lock's version and vector digests, or None when unusable.
 
     Only the files under the lock's ``version``, as ``<version>/vectors/...``,
     are kept: a tool carries that version's vectors.
@@ -248,13 +266,15 @@ def _locked_vectors(contract: SharedContract) -> dict[str, str] | None:
     if unusable or not isinstance(files, dict):
         return None
     version = document.get("version")
+    if not isinstance(version, str):
+        return None
     vectors = {}
     for locked, digest in files.items():
         parts = PurePosixPath(locked).parts
         under_version = len(parts) > 2 and parts[:2] == (version, "vectors")
         if under_version and isinstance(digest, str):
             vectors[locked] = digest
-    return vectors
+    return version, vectors
 
 
 def _vector_copy_problem(prefix: str, copy: Path, recorded: str) -> str | None:

@@ -151,11 +151,11 @@ class FakeAdapter:
         bundle = Path(argv[2])
         out = Path(argv[argv.index("--out") + 1])
         report = bundle / "reports/fake.report.json"
-        document = (
-            json.loads(report.read_text())
-            if report.is_file()
-            else _receipt(self._manifest(), None, "report_missing")
-        )
+        if not report.is_file():
+            # The real adapter refuses a report that is not there, naming it;
+            # missing input is not a failed run.
+            return _completed(argv, 1, f"parse: the report does not exist: {report}")
+        document = json.loads(report.read_text())
         option = {argv[i]: argv[i + 1] for i in range(3, len(argv) - 1, 2)}
         document["tool"] = {
             "id": "garak",
@@ -164,9 +164,8 @@ class FakeAdapter:
         }
         if "--records" in option:
             _apply_records(document, Path(option["--records"]))
-        if report.is_file():
-            relative = report.relative_to(out.parent.resolve()).as_posix()
-            document["native"] = [{"path": relative, "sha256": "0" * 64}]
+        relative = report.relative_to(out.parent.resolve()).as_posix()
+        document["native"] = [{"path": relative, "sha256": "0" * 64}]
         out.write_text(json.dumps(document, indent=2))
         return _completed(argv)
 

@@ -330,7 +330,7 @@
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
-              "kind": "item_failures",
+              "kind": "item_run_failed",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
                 "garak/A: exit_code=2 execution_status=None detector_outcome=None",
@@ -848,7 +848,7 @@
                   "reason": "launcher exited with code 2 without writing receipt.json or preflight.json"
                 }
               ],
-              "kind": "item_failures",
+              "kind": "item_run_failed",
               "last_log_lines": [
                 "execute: 3 package(s) for target demo",
                 "garak/A: exit_code=2 execution_status=None detector_outcome=None",
@@ -872,7 +872,7 @@
                   "id": "garak/C"
                 }
               ],
-              "kind": "item_failures"
+              "kind": "item_run_failed"
             },
             "fingerprint": "<fingerprint>",
             "id": "execute",

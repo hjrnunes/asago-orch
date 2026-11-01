@@ -26,7 +26,9 @@ import json
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar
+
+from asago_orch.config import RUNTIME_UNMANAGED
 
 from .bundle_entry import (
     RUN_SETTINGS,
@@ -38,7 +40,16 @@ from .bundle_entry import (
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from .model_limits import GENERATION_MAX_OUTPUT_TOKENS, GENERATION_TIMEOUT_SECONDS
 from .preparation import Preparation
+from .target_inputs import (
+    COMPILE_INPUTS,
+    adapt_compile_options,
+    compile_options,
+    fingerprint_inputs,
+    stage_compile_inputs,
+    stage_target_config,
+)
 from .tool_entry import (
+    AdaptHooks,
     EntryContext,
     FileNative,
     Phase,
@@ -46,6 +57,9 @@ from .tool_entry import (
     register_entry,
 )
 from .tool_evidence import ToolRunFailed
+
+if TYPE_CHECKING:
+    from asago_orch.config import Target
 
 # Garak logs at DEBUG on import, by default into one shared file in its data
 # directory; this variable redirects that log.
@@ -58,6 +72,51 @@ GARAK_LOG = "garak.log"
 GARAK_STATUS = f"{GARAK_CAPTURE}-status.json"
 # The suffix of the report Garak writes and the adapter parses.
 REPORT_SUFFIX = ".report.jsonl"
+
+
+def garak_fingerprint_inputs(target: Target | None) -> dict[str, str]:
+    """Return the digests of the files a Garak compile reads."""
+
+    return fingerprint_inputs(target, "garak")
+
+
+# Why Garak cannot run a planted package off the unmanaged runtime: the
+# consumer's Garak compile fixes the episode source's runtime to unmanaged,
+# and garak's RunSettings carries no runtime field. The gap names the tool and
+# the runtime it cannot run.
+RUNTIME_GAP = (
+    "garak runs a planted package's episode through its own IPIEpisode probe on "
+    "the unmanaged runtime: the consumer's Garak compile fixes the episode source "
+    "to it and garak's run settings carry no runtime field, so the garak "
+    "{runtime} route is not built yet"
+)
+
+
+def runtime_gap(runtime: str, target: Target) -> str | None:
+    """Return why Garak cannot run ``target``'s items of ``runtime``, or None.
+
+    An unmanaged item always runs. Every other runtime is a gap, because the
+    Garak route runs the probe's own unmanaged runtime whatever the target
+    offers.
+    """
+
+    if runtime == RUNTIME_UNMANAGED:
+        return None
+    return RUNTIME_GAP.format(runtime=runtime)
+
+
+# The target files Garak's compile reads: a planted package compiles against
+# the target's tools and runtime spec into the probe's episode source. A
+# package without a planted item compiles without them, so an adapt run
+# without a target config still compiles; the consumer refuses the planted
+# package it cannot compile.
+GARAK_ADAPT = AdaptHooks(
+    needs_target=False,
+    compile_options=adapt_compile_options,
+    stage_compile_inputs=stage_compile_inputs,
+    fingerprint_inputs=garak_fingerprint_inputs,
+    runtime_gap=runtime_gap,
+)
 
 
 class GarakRunFailed(ToolRunFailed):
@@ -73,10 +132,39 @@ class GarakEntry(BundleEntry):
     """The adapter and Garak interpreter one package run uses."""
 
     run_timeout_s: float = GENERATION_PROCESS_TIMEOUT_SECONDS
+    # The target's tools-list.json and runtime-spec.yaml, which the compile
+    # reads beside the target config (``target_config``).
+    target_declarations: tuple[Path, Path] | None = None
     identity = ToolIdentity("garak")
     adapter_name: ClassVar[str] = ADAPTER
     run_failed: ClassVar[type[ToolRunFailed]] = GarakRunFailed
     prepares_in_instantiate: ClassVar[bool] = True
+
+    def compile_options(self) -> tuple[str, ...]:
+        """Stage the target config for the compile; return its options.
+
+        A planted package compiles into the probe's episode source against the
+        target's tools and runtime spec, so the compile takes the target the
+        same way MiDojo's does. Called only right before the compile runs: the
+        files go to ``work/compile-inputs``, beside the template it writes.
+        """
+
+        if self.target_config is None or self.target_declarations is None:
+            raise self.failure(
+                "compile",
+                0,
+                "a Garak compile needs the target config and its declarations",
+            )
+        directory = self.work / COMPILE_INPUTS
+        try:
+            target_yaml = stage_target_config(
+                self._target_config("compile"), self.target_declarations, directory
+            )
+        except OSError as error:
+            raise self.failure(
+                "compile", 0, f"cannot stage the target config in {directory}: {error}"
+            ) from None
+        return compile_options(target_yaml)
 
     def prepare(
         self,
@@ -257,18 +345,22 @@ def _garak_entry(context: EntryContext) -> GarakEntry:
         runner=context.runner,
         template=context.template,
         target_config=context.target_config,
+        target_declarations=context.target_declarations,
         consumer_python=context.consumer_python,
         run_timeout_s=context.run_timeout_s,
     )
 
 
 # The entrypoint the adapter compiles is ``{tool_python} -m garak ...``.
-register_entry("garak", _garak_entry, needs_interpreter=True)
+register_entry("garak", _garak_entry, adapt=GARAK_ADAPT, needs_interpreter=True)
 
 
 __all__ = [
     "ADAPTER",
+    "GARAK_ADAPT",
     "GarakEntry",
     "GarakRunFailed",
+    "RUNTIME_GAP",
     "entrypoint",
+    "runtime_gap",
 ]

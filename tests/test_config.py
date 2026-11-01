@@ -38,7 +38,7 @@ def config() -> ProjectsConfig:
 
 def test_shipped_config_resolves(config: ProjectsConfig) -> None:
     assert config.version == 1
-    assert config.python_floor == ">=3.11"
+    assert config.python_floor == ">=3.12"
     assert set(config.repositories) == {"orch", "producer", "consumer", "target"}
 
 
@@ -1176,9 +1176,15 @@ def test_missing_repository_reports_the_missing_interpreter(
 
 def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
     garak = config.tools["garak"]
-    assert garak.revision == "9d439da2bd931fabf0f9fe326c334f0856cbc111"
+    assert garak.revision == "cccdf59132854f0a556da56d92a17712768b7aa0"
     assert "hjrnunes/garak" in garak.repository
-    assert garak.ref == "refs/heads/w3/garak-fork"
+    assert garak.ref == "refs/heads/m90/main"
+
+
+def test_the_midojo_tool_pins_the_epic_branch_head(config: ProjectsConfig) -> None:
+    midojo = config.tools["midojo"]
+    assert midojo.ref == "refs/heads/m90/main"
+    assert midojo.revision == "40707abf1c324d817a01486785b311dc45be103a"
 
 
 def test_no_stage_has_a_garak_specific_tool_accessor() -> None:
