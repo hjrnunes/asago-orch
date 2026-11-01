@@ -1370,11 +1370,14 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `selected`, `transformation` and `emitted`, so a snapshot sealed by an
   earlier MiDojo has another ID than the same records read at 13d5487 or
   later (8239e16 keeps that encoding); never grade or
-  parse an earlier snapshot with a verdict from 13d5487 on. A compile made
-  after 8e8208f writes the consumer's `asago-midojo-package-v1` envelope and
-  declares `tool_revision_range: ">=8e8208f"`, the merge that added the v1
-  episode document, which the envelope's `episode` member holds. A compile
-  made before it (the v0 wrapper, `midojo-episode-v2`) declared
+  parse an earlier snapshot with a verdict from 13d5487 on. The consumer's
+  compile writes its `asago-midojo-package-v1` envelope and declares
+  `tool_revision_range: ">=2a794f3"`: the first MiDojo that reads the
+  envelope's `episode` member, `midojo-injection-spec-v1`. A compile made
+  before the document's rename declared `">=8e8208f"`, the merge that added
+  the v1 episode document under its old ID; the recorded fixtures keep that
+  range until M9. A compile made before the v1 episode document (the v0
+  wrapper, `midojo-episode-v2`) declared
   `">=cab2a35e"` for a reply injection spec, the first MiDojo with the
   built-in `reply_judge` (and every capability below it); otherwise
   `">=b5b8c752"`, the merge that matches an
