@@ -26,13 +26,20 @@ GATEWAY_LOG = Path("runtime_state") / "gateway" / "service.log"
 RECORD_NAME = "gateway-accounting.json"
 
 _ACCESS_LINE = re.compile(
-    r'"(?P<method>[A-Z]+) (?P<path>\S+) HTTP/[0-9.]+" (?P<status>\d{3})\b'
+    r'"(?P<method>[A-Z]+)\s+(?P<path>\S+)\s+HTTP/[0-9.]+"\s+(?P<status>\d{3})\b'
 )
 _RESPONSES_PATH = re.compile(r"^/v1/responses/?(?:\?.*)?$")
 
 
 def parse_gateway_log(text: str) -> dict[str, Any]:
-    """Count the ``POST /v1/responses`` access lines and their statuses."""
+    """Count the ``POST /v1/responses`` access lines and their statuses.
+
+    The gateway's logger reports an 80-column terminal when a console
+    variable such as ``FORCE_COLOR`` is set, and Rich then folds a long
+    record over two or more lines, padding each to the width. A fold falls
+    between two tokens (Rich word-wraps), so the request line's separators
+    may span lines; the tokens themselves stay whole.
+    """
 
     statuses: Counter[str] = Counter()
     other = 0

@@ -13,6 +13,7 @@ import yaml
 
 from asago_orch.qualification import safe_lifecycle
 from asago_orch.qualification.safe_lifecycle import (
+    GATEWAY_CONSOLE_ENV,
     TOOL_SESSION_ENV,
     PortInUseError,
     SafeService,
@@ -69,6 +70,7 @@ def test_the_gateway_service_runs_the_checkout_s_ogx_on_its_port(
         stop=("pid", str(SAFE_GATEWAY_PORT)),
         healthcheck=("port", str(SAFE_GATEWAY_PORT)),
         cwd=str(tmp_path),
+        unset_env=GATEWAY_CONSOLE_ENV,
     )
     ogx = tmp_path / ".venv" / "bin" / "ogx"
     ogx.parent.mkdir(parents=True)
@@ -305,6 +307,53 @@ def test_start_safe_service_drops_each_inherited_unset_variable(
     assert environments[0]["DEMO_KEEP"] == "kept"
     assert environments[0]["PATH"] == os.environ["PATH"]
     assert environments[1]["MINI_AGENTS_STATE_SUMMARY"] == "1"
+
+
+def test_the_gateway_child_never_inherits_a_console_variable(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A forced terminal folds the access log at 80 columns and hides it.
+
+    The gateway's logger treats the redirected log as a terminal when
+    ``FORCE_COLOR`` (or ``TTY_COMPATIBLE=1``) is set, Rich then folds an
+    access line over two lines, and gateway accounting counts nothing.
+    """
+
+    class FakeProcess:
+        pid = 4321
+
+    environments: list[dict[str, str]] = []
+
+    def fake_popen(_command, **kwargs):
+        environments.append(kwargs["env"])
+        return FakeProcess()
+
+    for name in GATEWAY_CONSOLE_ENV:
+        monkeypatch.setenv(name, "1")
+    monkeypatch.setenv("DEMO_KEEP", "kept")
+    service = gateway_service(
+        tmp_path,
+        gateway_config=tmp_path / "state" / "gateway-safe.yaml",
+        port=18321,
+    )
+
+    start_safe_service(
+        service,
+        popen=fake_popen,
+        identity=lambda pid: {"pid": pid, "command": "ogx", "owner": "t"},
+        state_dir=tmp_path,
+        port_probe=lambda _port: True,
+    )
+
+    assert set(GATEWAY_CONSOLE_ENV) == {
+        "FORCE_COLOR",
+        "NO_COLOR",
+        "CLICOLOR_FORCE",
+        "TTY_COMPATIBLE",
+    }
+    assert set(GATEWAY_CONSOLE_ENV) <= set(service.unset_env)
+    assert not (set(GATEWAY_CONSOLE_ENV) & set(environments[0]))
+    assert environments[0]["DEMO_KEEP"] == "kept"
 
 
 def test_no_service_inherits_a_midojo_session_or_the_real_mcp_url(
