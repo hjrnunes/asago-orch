@@ -70,11 +70,13 @@ from asago_orch.qualification.bundle_entry import (
 from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from asago_orch.qualification.frozen_live_dispatch import (
     package_observation_level,
-    package_planted,
     package_turn_plan,
 )
+from asago_orch.qualification.judge_route import (
+    judges_through_service,
+    template_is_episode,
+)
 from asago_orch.qualification.judge_service import judge_wait_seconds
-from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
 from asago_orch.qualification.midojo_openshell import (
     LAUNCHER_HEADROOM_SECONDS,
     item_timeout,
@@ -790,7 +792,7 @@ class ExecuteRunner(StageDefaults):
             argv,
             settings.orch_root,
             log_path,
-            _launcher_timeout(settings, tool, package),
+            _launcher_timeout(settings, tool, package, template),
         )
         record: dict[str, Any] = {
             "id": item_id,
@@ -811,20 +813,25 @@ class ExecuteRunner(StageDefaults):
         return record
 
 
-def _launcher_timeout(settings: ExecuteSettings, tool: str, package: Path) -> float:
+def _launcher_timeout(
+    settings: ExecuteSettings, tool: str, package: Path, template: Path | None = None
+) -> float:
     """Return how long one item's launcher may run.
 
     ``item_timeout_s``, or the longer of it and what the item's run phase may
     take with the launcher's headroom: for an openshell tool, ``item_timeout``
-    of the agent timeout and the package's planned turns. A reply MiDojo
-    item's run may also wait for the judge service
+    of the agent timeout and the package's planned turns. A reply item's run
+    may also wait for the judge service
     (``judge_service.judge_wait_seconds``), on top of either runtime's run
-    phase.
+    phase, when its executed bundle grades through the service.
+
+    ``template`` is the adapt template the launcher runs, or None when the
+    stage reads no adapt output and the launcher compiles the bundle.
     """
 
     chosen = settings.tool_settings[tool]
     openshell = chosen.runtime == RUNTIME_OPENSHELL and chosen.runtime_gap is None
-    judge_wait = _judge_wait(chosen.tool, settings.judge_turns, package)
+    judge_wait = _judge_wait(chosen.tool, settings.judge_turns, package, template)
     if openshell:
         floor = item_timeout(
             chosen.openshell.agent_timeout_s, _planned_turns(package), judge_wait
@@ -838,22 +845,32 @@ def _launcher_timeout(settings: ExecuteSettings, tool: str, package: Path) -> fl
     return max(settings.item_timeout_s, floor)
 
 
-def _judge_wait(tool: str, judge_turns: str, package: Path) -> float:
+def _judge_wait(
+    tool: str, judge_turns: str, package: Path, template: Path | None = None
+) -> float:
     """Return how long an item's run may wait for the judge service.
 
     0 for any other item, and for a package that cannot be read (its
     launcher's preflight refuses it). A reply MiDojo item grades through the
-    service; so does any other tool's reply item whose package is planted,
-    which the consumer compiles to a MiDojo episode. A reply item of another
-    tool whose package is not planted grades inside the tool, Garak's
+    service. So does any other tool's reply item whose executed bundle is the
+    consumer's IPI episode; the bundle's template decides, as it does for the
+    launcher, not the package's delivery. A reply item of another tool whose
+    bundle declares another template grades inside the tool, Garak's
     ``RubricJudge`` say, and waits for nothing.
+
+    ``template`` is the adapt template the launcher runs. Without one the
+    launcher compiles the bundle, so the stage cannot know its template; it
+    reserves the wait for any reply item then, because an over-long timeout is
+    harmless and a planted package compiles to the episode.
     """
 
     try:
         loaded = load_artifact_package(package)
-        if package_observation_level(loaded) != "reply":
+        level = package_observation_level(loaded)
+        if level != "reply":
             return 0.0
-        if tool != MIDOJO_TOOL_ID and not package_planted(loaded):
+        episode = template_is_episode(template) if template is not None else True
+        if not judges_through_service(tool, level, episode=episode):
             return 0.0
         turns = package_turn_plan(loaded)[1]
     except Exception:  # noqa: BLE001 - any unreadable package

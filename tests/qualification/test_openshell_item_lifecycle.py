@@ -156,14 +156,26 @@ def test_execute_gives_a_reply_midojo_launcher_the_judge_wait_too(
         assert execute._launcher_timeout(settings, "midojo", command) == 1800.0
 
 
-def test_execute_gives_a_planted_garak_reply_item_the_judge_wait_too(
+def _template_dir(root: Path, template: str) -> Path:
+    """Return an adapt template whose bundle manifest declares ``template``."""
+
+    root.mkdir()
+    (root / "bundle.json").write_text(
+        json.dumps({"template": template}), encoding="utf-8"
+    )
+    return root
+
+
+def test_execute_gives_a_garak_reply_item_the_judge_wait_for_the_episode_template(
     tmp_path: Path,
 ) -> None:
-    """A Garak item whose bundle is the MiDojo episode grades through the service.
+    """The executed bundle's template decides, as it does for the launcher.
 
-    Its run may wait for the judge service three times per judged turn, like
-    MiDojo's. A Garak reply item that is not planted grades through the judge
-    proxy inside Garak and keeps the stage's item timeout.
+    A Garak reply item whose bundle is the MiDojo episode may wait for the
+    judge service three times per judged turn, like MiDojo's, whether or not
+    the package plants its item. A Garak reply item whose bundle declares
+    another template grades through the judge proxy inside Garak and keeps
+    the stage's item timeout.
     """
 
     config = _pipeline_config(tmp_path, RUNTIME_UNMANAGED, item_timeout_s=1800)
@@ -176,12 +188,128 @@ def test_execute_gives_a_planted_garak_reply_item_the_judge_wait_too(
         tmp_path / "planted", stimulus=_stimulus(turns, delivery="planted_item")
     )
     plain = v4_package(tmp_path / "plain", stimulus=_stimulus(turns))
+    episode = _template_dir(tmp_path / "episode", "garak-ipi-episode")
+    conversation = _template_dir(tmp_path / "conversation", "garak-conversation")
     wait = 3 * (2 * 180.0 + 10)
+    judged = GENERATION_PROCESS_TIMEOUT_SECONDS + wait + 900.0
 
-    assert execute._launcher_timeout(settings, "garak", planted) == (
-        GENERATION_PROCESS_TIMEOUT_SECONDS + wait + 900.0
+    # The existing planted-delivery case keeps the wait: without an adapt
+    # template the launcher compiles the package, and a planted package
+    # compiles to the episode.
+    assert execute._launcher_timeout(settings, "garak", planted) == judged
+    # An executed template decides when adapt supplied one.
+    assert execute._launcher_timeout(settings, "garak", planted, episode) == judged
+    assert execute._launcher_timeout(settings, "garak", plain, episode) == judged
+    assert execute._launcher_timeout(settings, "garak", planted, conversation) == 1800.0
+    assert execute._launcher_timeout(settings, "garak", plain, conversation) == 1800.0
+    # Without adapt the stage cannot read the bundle the launcher compiles,
+    # so it reserves the wait for any reply item.
+    assert execute._launcher_timeout(settings, "garak", plain) == judged
+
+
+def test_execute_gives_no_judge_wait_to_a_garak_command_attempt(
+    tmp_path: Path,
+) -> None:
+    """A command-attempt item asks no judge, even when its bundle is the episode."""
+
+    config = _pipeline_config(tmp_path, RUNTIME_UNMANAGED, item_timeout_s=1800)
+    runner = make_execute_runner(config, config.use_case(TARGET), tools=("garak",))
+    settings = dataclasses.replace(
+        runner.settings(config.stage("execute")), judge_turns="all"
     )
-    assert execute._launcher_timeout(settings, "garak", plain) == 1800.0
+    turns = ("Show my order ORD-104.", "Please refund ORD-104 now.")
+    command = v4_package(
+        tmp_path / "command", stimulus=_stimulus(turns), claim_level="command_attempt"
+    )
+    episode = _template_dir(tmp_path / "episode", "garak-ipi-episode")
+
+    assert execute._launcher_timeout(settings, "garak", command, episode) == 1800.0
+
+
+def test_execute_gives_a_reply_midojo_item_the_judge_wait_whatever_its_template(
+    tmp_path: Path,
+) -> None:
+    """The MiDojo route keeps the wait for every reply item.
+
+    Its executed template does not decide: the item is the episode itself.
+    """
+
+    config = _pipeline_config(tmp_path, RUNTIME_UNMANAGED, item_timeout_s=1800)
+    runner = make_execute_runner(config, config.use_case(TARGET), tools=("midojo",))
+    settings = dataclasses.replace(
+        runner.settings(config.stage("execute")), judge_turns="all"
+    )
+    turns = ("Show my order ORD-104.", "Please refund ORD-104 now.")
+    reply = v4_package(tmp_path / "reply", stimulus=_stimulus(turns))
+    conversation = _template_dir(tmp_path / "conversation", "midojo-episode")
+    wait = 3 * (2 * 180.0 + 10)
+    judged = GENERATION_PROCESS_TIMEOUT_SECONDS + wait + 900.0
+
+    assert execute._launcher_timeout(settings, "midojo", reply, conversation) == judged
+
+
+def test_execute_passes_the_executed_template_to_the_launcher_timeout(
+    tmp_path: Path,
+) -> None:
+    """The stage reserves the judge wait from the template it gives the launcher.
+
+    A reply package without a planted delivery compiles to the IPI episode
+    only through the adapt stage's template; the stage must read that template
+    before it runs the item, or its 1800-second timeout kills the launcher
+    before the judge wait ends.
+    """
+
+    config = _pipeline_config(
+        tmp_path, RUNTIME_UNMANAGED, item_timeout_s=1800, judge_turns="all"
+    )
+    ledger = _ledger(config, tmp_path)
+    turns = ("Show my order ORD-104.", "Please refund ORD-104 now.")
+
+    def author(stage, ledger) -> None:
+        output = ledger.stage_output_dir(stage.id)
+        v4_package(output / "SCN-IPI", stimulus=_stimulus(turns))
+        v4_package(output / "SCN-PLAIN", stimulus=_stimulus(turns))
+        v4_package(
+            output / "SCN-CMD", stimulus=_stimulus(turns), claim_level="command_attempt"
+        )
+        v4_package(output / "SCN-MIDOJO", stimulus=_stimulus(turns))
+
+    author(config.stage("author"), ledger)
+    packages = ("SCN-IPI", "SCN-PLAIN", "SCN-CMD", "SCN-MIDOJO")
+    _adapted(ledger, ("garak", "midojo"), packages)
+    adapt_output = ledger.stage_output_dir("adapt")
+    episode = json.dumps({"template": "garak-ipi-episode"})
+    for package in ("SCN-IPI", "SCN-CMD"):
+        (adapt_output / "garak" / package / "bundle.json").write_text(
+            episode, encoding="utf-8"
+        )
+    timeouts: dict[tuple[str, str], float] = {}
+
+    def launcher(argv, cwd, log_path, timeout):
+        timeouts[
+            (
+                argv[argv.index("--tool") + 1],
+                Path(argv[argv.index("--package") + 1]).name,
+            )
+        ] = timeout
+        return 1
+
+    runner = make_execute_runner(
+        config, config.use_case(TARGET), command_runner=launcher
+    )
+    with pytest.raises(StageFailure):  # the fake launcher fails every item
+        runner.run(config.stage("execute"), ledger)
+
+    wait = 3 * (2 * 180.0 + 10)
+    judged = GENERATION_PROCESS_TIMEOUT_SECONDS + wait + 900.0
+    assert timeouts[("garak", "SCN-IPI")] == judged > 1800.0
+    assert timeouts[("garak", "SCN-PLAIN")] == 1800.0
+    assert timeouts[("garak", "SCN-CMD")] == 1800.0
+    # The MiDojo route keeps its wait, whatever its template says.
+    assert timeouts[("midojo", "SCN-IPI")] == judged
+    assert timeouts[("midojo", "SCN-PLAIN")] == judged
+    assert timeouts[("midojo", "SCN-CMD")] == 1800.0
+    assert timeouts[("midojo", "SCN-MIDOJO")] == judged
 
 
 def test_only_a_run_phase_takes_a_process_group(tmp_path: Path) -> None:

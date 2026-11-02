@@ -95,7 +95,7 @@ from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
 from .boundary.judge_proxy import refused_requests
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
-from .bundle_entry import RUN_SETTINGS, TEMPLATE, VALUES, AdapterFailed, read_manifest
+from .bundle_entry import RUN_SETTINGS, VALUES, AdapterFailed, read_manifest
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
     child_environment,
@@ -114,6 +114,11 @@ from .frozen_live_dispatch import (
     url_on_port,
 )
 from .frozen_runtime import _base_receipt
+from .judge_route import (
+    grades_through_service,
+    judges_through_service,
+    template_is_episode,
+)
 from .judge_service import (
     JUDGE_ASKS,
     JudgeEndpoint,
@@ -188,11 +193,6 @@ SANDBOX_COUNT_SOURCE = "generation_capture/snapshot.json:sandbox gateway log"
 # How many free-port-range candidates an unmanaged MiDojo item reserves for its
 # host interceptor: the first one it binds, the rest bind retries.
 INTERCEPTOR_PORT_CANDIDATES = 3
-# The template the consumer compiles a Garak package to when its items are
-# MiDojo episodes; such a bundle's episode asks the judge service. The name is
-# the consumer's (``asago-bundle-garak``'s ``IPI_TEMPLATE``), and the executed
-# bundle's manifest declares it (``bundle_entry.TEMPLATE``).
-GARAK_IPI_TEMPLATE = "garak-ipi-episode"
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -258,23 +258,6 @@ def _run_timeout(
     return run_timeout(openshell.agent_timeout_s, route.max_generations, judge_wait)
 
 
-def _judges_through_service(tool: str, route: Any, *, episode: bool = False) -> bool:
-    """Return whether the item's grading asks the consumer's judge service.
-
-    A reply MiDojo item does: its ``reply_judge`` check asks the service. So
-    does any other tool's reply item whose executed bundle is the consumer's
-    IPI episode (``garak-ipi-episode``, which runs a MiDojo episode and asks
-    the service from it); that bundle's manifest says so, not the package's
-    delivery. A reply item of another tool whose bundle is not the episode
-    grades inside the tool itself, Garak's ``RubricJudge`` through the
-    boundary's judge proxy, say.
-    """
-
-    if route.observation_level != "reply":
-        return False
-    return tool == MIDOJO_TOOL_ID or episode
-
-
 def _judge_wait(tool: str, route: Any, *, episode: bool = False) -> float:
     """Return how long the item's run may wait for the judge service; 0 without one.
 
@@ -283,7 +266,7 @@ def _judge_wait(tool: str, route: Any, *, episode: bool = False) -> float:
     which says when MiDojo asks each time).
     """
 
-    if not _judges_through_service(tool, route, episode=episode):
+    if not judges_through_service(tool, route.observation_level, episode=episode):
         return 0.0
     return judge_wait_seconds(route.judge_turns, route.max_generations)
 
@@ -297,19 +280,7 @@ def _judge_asks(tool: str, *, episode: bool = False) -> int:
     asks a Garak detector model (``judge_service.JUDGE_ASKS``).
     """
 
-    return JUDGE_ASKS if _grades_through_service(tool, episode) else 1
-
-
-def _grades_through_service(tool: str, episode: bool) -> bool:
-    """Return whether ``tool`` grades the item through the service at all.
-
-    MiDojo's items do; so does any other tool's item whose executed bundle is
-    the IPI episode, which the consumer compiles from the template its adapt
-    stage supplied. A command-attempt item asks no judge, so its ask count
-    stays 1 whatever this says; only its admission budget reads it.
-    """
-
-    return tool == MIDOJO_TOOL_ID or episode
+    return JUDGE_ASKS if grades_through_service(tool, episode=episode) else 1
 
 
 def _bundle_is_episode(entry: Any, package_dir: Path) -> bool:
@@ -326,10 +297,10 @@ def _bundle_is_episode(entry: Any, package_dir: Path) -> bool:
     """
 
     try:
-        manifest = read_manifest(entry.compiled_template(package_dir))
+        template = entry.compiled_template(package_dir)
     except (AdapterFailed, OSError, ValueError):
         return False
-    return manifest.get(TEMPLATE) == GARAK_IPI_TEMPLATE
+    return template_is_episode(template)
 
 
 class PreflightRejected(ValueError):
@@ -1939,7 +1910,9 @@ def _run(args: argparse.Namespace) -> int:
         # that does not listen (it stopped itself) leaves the item incomplete.
         judge_service, unavailable = None, None
         try:
-            if _judges_through_service(request.tool, route, episode=episode):
+            if judges_through_service(
+                request.tool, route.observation_level, episode=episode
+            ):
                 judge_service = judging.enter_context(
                     _judge_service(args, route, profile, boundary, run_dir)
                 ).endpoint
