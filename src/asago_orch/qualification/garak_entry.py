@@ -38,8 +38,9 @@ from .bundle_entry import (
     read_manifest,
 )
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
+from .judge_service import JudgeEndpoint
 from .judge_transport import JUDGE_TURNS_FINAL
-from .midojo_entry import midojo_judge_turns_options
+from .midojo_entry import JUDGE_SERVICE_ENV, midojo_judge_turns_options
 from .model_limits import GENERATION_MAX_OUTPUT_TOKENS, GENERATION_TIMEOUT_SECONDS
 from .preparation import Preparation
 from .target_inputs import (
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
 # Garak logs at DEBUG on import, by default into one shared file in its data
 # directory; this variable redirects that log.
 GARAK_LOG_FILE_ENV = "GARAK_LOG_FILE"
+TOOL_ID = "garak"
 ADAPTER = "asago-bundle-garak"
 GARAK_CAPTURE = "garak"
 GARAK_STDOUT = f"{GARAK_CAPTURE}-stdout.bin"
@@ -187,7 +189,11 @@ class GarakEntry(BundleEntry):
     # The turns a reply episode's judge grades; the compile fixes them in the
     # episode, so a template compiled for other turns cannot run this item.
     judge_turns: str = JUDGE_TURNS_FINAL
-    identity = ToolIdentity("garak")
+    # The run's judge service, for an item the consumer compiles to a MiDojo
+    # episode: its ``reply_judge`` check asks the service. A Garak reply item
+    # that is not planted grades inside Garak and gets none.
+    judge_service: JudgeEndpoint | None = None
+    identity = ToolIdentity(TOOL_ID)
     adapter_name: ClassVar[str] = ADAPTER
     run_failed: ClassVar[type[ToolRunFailed]] = GarakRunFailed
     prepares_in_instantiate: ClassVar[bool] = True
@@ -319,9 +325,21 @@ class GarakEntry(BundleEntry):
         ]
 
     def environment(self, base: Mapping[str, str]) -> dict[str, str]:
-        """Return ``base`` plus the file that receives Garak's log."""
+        """Return ``base`` plus the file that receives Garak's log.
 
-        return {**base, GARAK_LOG_FILE_ENV: str(self.work / GARAK_LOG)}
+        A planted reply item's episode grades through the judge service, so
+        its URL and token (``JUDGE_SERVICE_ENV``) come from its
+        ``judge_service`` alone; any other item's run gets neither, even when
+        the launcher inherited them. Garak's own reply detector reads the
+        gateway through ``OPENAICOMPATIBLE_API_KEY``, which the bundle sets.
+        """
+
+        environment = {**base, GARAK_LOG_FILE_ENV: str(self.work / GARAK_LOG)}
+        for name in JUDGE_SERVICE_ENV:
+            environment.pop(name, None)
+        if self.judge_service is not None:
+            environment.update(self.judge_service.environment())
+        return environment
 
     def native(self) -> list[FileNative]:
         """Return the report files the bundle's manifest names, built first."""
@@ -429,6 +447,7 @@ def _garak_entry(context: EntryContext) -> GarakEntry:
         consumer_python=context.consumer_python,
         run_timeout_s=context.run_timeout_s,
         judge_turns=context.judge_turns,
+        judge_service=context.judge_service,
     )
 
 
@@ -442,6 +461,7 @@ __all__ = [
     "GarakEntry",
     "GarakRunFailed",
     "RUNTIME_GAP",
+    "TOOL_ID",
     "compiled_judge_turns",
     "entrypoint",
     "runtime_gap",

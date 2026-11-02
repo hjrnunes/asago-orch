@@ -60,6 +60,7 @@ from .stimulus import (
     SINGLE_MODE,
     sequential_user_turns,
     stimulus_mode,
+    stimulus_planted,
 )
 from .target_launch import TargetCommandFailed, TargetLaunch
 
@@ -270,6 +271,18 @@ def package_observation_level(package: ArtifactPackage) -> str:
     if level not in SUPPORTED_OBSERVATION_LEVELS:
         raise RouteDerivationError(f"observation_level_unsupported:{level}")
     return level
+
+
+def package_planted(package: ArtifactPackage) -> bool:
+    """Return whether the package's stimulus plants its item in the target.
+
+    The consumer compiles a planted package to the IPI route, which runs a
+    MiDojo episode whatever tool runs the item: Garak's ``garak-ipi-episode``
+    template. A package without a planted item compiles to the tool's own
+    template, a Garak conversation that grades itself.
+    """
+
+    return stimulus_planted(package.json_member("stimulus.json", default={}))
 
 
 def package_semantic_judge_limit(package: ArtifactPackage) -> int:
@@ -2144,6 +2157,7 @@ __all__ = [
     "live_target",
     "package_observation_level",
     "package_operations",
+    "package_planted",
     "package_runtime_contract",
     "package_max_planned_turns",
     "package_semantic_judge_limit",

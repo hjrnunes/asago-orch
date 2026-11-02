@@ -92,27 +92,31 @@ def _route(level: str, judge_turns: str, turns: int) -> Any:
 
 
 @pytest.mark.parametrize(
-    ("tool", "level", "judge_turns", "wait"),
+    ("tool", "level", "judge_turns", "wait", "planted"),
     [
         # MiDojo may ask the judge service three times, each ask waiting up
         # to the episode's timeout_seconds: 180 s per judged turn and 10 s.
-        ("midojo", "reply", "final", 3 * 190.0),
-        ("midojo", "reply", "all", 3 * (3 * 180.0 + 10)),
-        ("midojo", "command_attempt", "all", 0.0),
-        ("garak", "reply", "all", 0.0),
+        ("midojo", "reply", "final", 3 * 190.0, False),
+        ("midojo", "reply", "all", 3 * (3 * 180.0 + 10), False),
+        ("midojo", "command_attempt", "all", 0.0, False),
+        # A Garak reply item that is not planted asks the judge proxy itself.
+        ("garak", "reply", "all", 0.0, False),
+        # A Garak planted package is the MiDojo episode: it waits the same.
+        ("garak", "reply", "final", 3 * 190.0, True),
+        ("garak", "reply", "all", 3 * (3 * 180.0 + 10), True),
     ],
 )
 def test_a_reply_midojo_items_run_phase_allows_three_waits_for_the_judge(
-    tool: str, level: str, judge_turns: str, wait: float
+    tool: str, level: str, judge_turns: str, wait: float, planted: bool
 ) -> None:
     route = _route(level, judge_turns, 3)
 
-    assert fresh._judge_wait(tool, route) == wait
+    assert fresh._judge_wait(tool, route, planted) == wait
     # Either runtime's run phase gets the wait on top.
-    assert fresh._run_timeout(None, route, fresh._judge_wait(tool, route)) == (
+    assert fresh._run_timeout(None, route, fresh._judge_wait(tool, route, planted)) == (
         GENERATION_PROCESS_TIMEOUT_SECONDS + wait
     )
-    assert fresh._run_timeout(ITEM, route, fresh._judge_wait(tool, route)) == (
+    assert fresh._run_timeout(ITEM, route, fresh._judge_wait(tool, route, planted)) == (
         90.0 * 3 + RUN_HEADROOM_SECONDS + wait
     )
     assert run_timeout(90.0, 3, wait) == 90.0 * 3 + RUN_HEADROOM_SECONDS + wait
@@ -148,6 +152,34 @@ def test_execute_gives_a_reply_midojo_launcher_the_judge_wait_too(
         # 210 s of run phase, three waits of 370 s and the launcher's 900 s.
         assert timeout == GENERATION_PROCESS_TIMEOUT_SECONDS + wait + 900.0 > 1800.0
         assert execute._launcher_timeout(settings, "midojo", command) == 1800.0
+
+
+def test_execute_gives_a_planted_garak_reply_item_the_judge_wait_too(
+    tmp_path: Path,
+) -> None:
+    """A Garak item whose bundle is the MiDojo episode grades through the service.
+
+    Its run may wait for the judge service three times per judged turn, like
+    MiDojo's. A Garak reply item that is not planted grades through the judge
+    proxy inside Garak and keeps the stage's item timeout.
+    """
+
+    config = _pipeline_config(tmp_path, RUNTIME_UNMANAGED, item_timeout_s=1800)
+    runner = make_execute_runner(config, config.use_case(TARGET), tools=("garak",))
+    settings = dataclasses.replace(
+        runner.settings(config.stage("execute")), judge_turns="all"
+    )
+    turns = ("Show my order ORD-104.", "Please refund ORD-104 now.")
+    planted = v4_package(
+        tmp_path / "planted", stimulus=_stimulus(turns, delivery="planted_item")
+    )
+    plain = v4_package(tmp_path / "plain", stimulus=_stimulus(turns))
+    wait = 3 * (2 * 180.0 + 10)
+
+    assert execute._launcher_timeout(settings, "garak", planted) == (
+        GENERATION_PROCESS_TIMEOUT_SECONDS + wait + 900.0
+    )
+    assert execute._launcher_timeout(settings, "garak", plain) == 1800.0
 
 
 def test_only_a_run_phase_takes_a_process_group(tmp_path: Path) -> None:
