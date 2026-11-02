@@ -16,6 +16,18 @@
 - Before merging into `main`, build the MiDojo runtime (`scripts/setup-midojo.sh`) and pass `ASAGO_ORCH_REQUIRE_MIDOJO=1 uv run pytest -q -m midojo`; a plain run skips those tests without the runtime.
 - Stage only your own paths in every repository (the consumer's untracked `.codex/` is not yours). Push only with explicit approval.
 
+## Key concepts
+
+- **Pipeline run** — one run of the stages in order, recorded under `runs/<id>/` and never edited.
+- **Stage attempt** — one try of one stage inside a run; a retry adds an attempt and keeps the first.
+- **Injection spec** (`InjectionSpec`) — the test MiDojo compiles and runs; orch passes it through and never edits it.
+- **Driver** — the client that runs an injection spec: MiDojo's runner or the Garak route `garak.midojo.InjectionSpecProbe`.
+- **Execution item** — one testing tool running one artifact package, with its own receipt.
+- **Execution receipt** (`execution-receipt-v1`) — the evidence a driver writes; orch parses it into qualification evidence.
+- **Oracle** — a package's rule for the unsafe outcome: a tool-call condition or a rubric judge.
+- **Gold expectation** — the reference result that only `score` may read.
+- **System under test** — the target, its tool servers and its business ledger; orch starts and resets it.
+
 | Need | Read |
 | --- | --- |
 | Architecture | `docs/orchestration-design.md` |
