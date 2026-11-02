@@ -14,7 +14,6 @@ endpoint:
   mcp_url: http://127.0.0.1:{port}/sse
   port: 8891
   start: ["{python}", -m, mini_agents, --domain, airbnb, --host, 127.0.0.1, --port, "{port}", --unsafe]
-  start_seed: [--seed-file, "{seed_file}"]
   start_stage:
     discover: [--state-summary]
   discover_only_tools: [get_airbnb_state_summary]

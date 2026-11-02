@@ -2,13 +2,12 @@
 
 The target config's ``endpoint`` block (``asago_orch.config.TargetEndpoint``)
 holds the target's ``start`` command, the arguments it takes in one stage
-(``start_stage``) or to plant a seed at start (``start_seed``), and the
-optional ``health``, ``seed`` and ``reset`` commands. ``TargetLaunch`` joins
-that block with the target checkout the commands run from and the interpreter
-that fills ``{python}``; orch knows nothing else about the target. Every
-command runs with the environment the target gets: orch's own, less the
-block's ``unset_env`` and ``safe_lifecycle.TOOL_SESSION_ENV`` (the MiDojo
-session, token, control-plane URL and real MCP URL variables).
+(``start_stage``), and the optional ``health`` and ``reset`` commands.
+``TargetLaunch`` joins that block with the target checkout the commands run
+from and the interpreter that fills ``{python}``; orch knows nothing else about
+the target. Every command runs with the environment the target gets: orch's
+own, less the block's ``unset_env`` and ``safe_lifecycle.TOOL_SESSION_ENV``
+(the MiDojo session, token, control-plane URL and real MCP URL variables).
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ from asago_orch.config import TargetEndpoint, read_target_endpoint, require_auth
 from . import safe_lifecycle
 from .safe_lifecycle import TOOL_SESSION_ENV, SafeService, validate_port
 
-# How long one health, seed or reset command may run.
+# How long one health or reset command may run.
 COMMAND_TIMEOUT_SECONDS = 60.0
 
 
@@ -64,17 +63,12 @@ class TargetLaunch:
         *,
         port: int,
         stage: str,
-        seed_file: Path | None = None,
     ) -> SafeService:
-        """Return the target's service in ``stage`` on ``port``.
-
-        With ``seed_file`` and a ``start_seed``, the target plants that seed
-        before it serves.
-        """
+        """Return the target's service in ``stage`` on ``port``."""
 
         validate_port(port, label=f"{self.key} port")
         command = self.endpoint.start_command(
-            python=self.python, port=port, stage=stage, seed_file=seed_file
+            python=self.python, port=port, stage=stage
         )
         return SafeService(
             name=self.key,
@@ -86,18 +80,12 @@ class TargetLaunch:
             unset_env=self.endpoint.unset_env,
         )
 
-    @property
-    def seeds_at_start(self) -> bool:
-        """Return whether the target plants a seed when it starts."""
-
-        return self.endpoint.start_seed is not None
-
     def environment(self) -> dict[str, str]:
         """Return the environment the target's commands run with.
 
         Orch's environment less the endpoint's ``unset_env`` and
-        ``TOOL_SESSION_ENV``: the health, reset and seed commands, like the
-        target itself (``start_safe_service``), get no MiDojo session, token,
+        ``TOOL_SESSION_ENV``: the health and reset commands, like the target
+        itself (``start_safe_service``), get no MiDojo session, token,
         control-plane URL or real MCP URL.
         """
 
@@ -130,7 +118,7 @@ class TargetLaunch:
         deadline = time.monotonic() + timeout
         while True:
             remaining = deadline - time.monotonic()
-            if self._exit_code("health", port, None, min(remaining, 10.0), run) == 0:
+            if self._exit_code("health", port, min(remaining, 10.0), run) == 0:
                 return
             if time.monotonic() >= deadline:
                 raise TimeoutError(
@@ -146,29 +134,17 @@ class TargetLaunch:
     ) -> bool:
         """Run the ``reset`` command; return whether the target names one."""
 
-        return self._checked("reset", port, None, run)
-
-    def plant(
-        self,
-        port: int,
-        seed_file: Path,
-        *,
-        run: Callable[..., subprocess.CompletedProcess[bytes]] = subprocess.run,
-    ) -> bool:
-        """Run the ``seed`` command on ``seed_file``; return whether there is one."""
-
-        return self._checked("seed", port, seed_file, run)
+        return self._checked("reset", port, run)
 
     def _checked(
         self,
         name: str,
         port: int,
-        seed_file: Path | None,
         run: Callable[..., subprocess.CompletedProcess[bytes]],
     ) -> bool:
         if getattr(self.endpoint, name) is None:
             return False
-        code = self._exit_code(name, port, seed_file, COMMAND_TIMEOUT_SECONDS, run)
+        code = self._exit_code(name, port, COMMAND_TIMEOUT_SECONDS, run)
         if code is None:
             raise TargetCommandFailed(
                 name, f"did not finish within {COMMAND_TIMEOUT_SECONDS:.0f}s"
@@ -181,15 +157,12 @@ class TargetLaunch:
         self,
         name: str,
         port: int,
-        seed_file: Path | None,
         timeout: float,
         run: Callable[..., subprocess.CompletedProcess[bytes]],
     ) -> int | None:
         """Run one endpoint command; return its exit code, None on a timeout."""
 
-        command = self.endpoint.command(
-            name, python=self.python, port=port, seed_file=seed_file
-        )
+        command = self.endpoint.command(name, python=self.python, port=port)
         assert command is not None
         try:
             result = run(

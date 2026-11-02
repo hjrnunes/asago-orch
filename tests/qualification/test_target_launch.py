@@ -96,7 +96,7 @@ def test_the_service_runs_from_the_checkout_without_the_unset_variables(
     assert launch.environment()["DEMO_KEEP"] == "kept"
 
 
-def test_the_health_reset_and_seed_commands_get_no_midojo_session(
+def test_the_health_and_reset_commands_get_no_midojo_session(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     # Each command records the names of the variables it was given.
@@ -104,14 +104,11 @@ def test_the_health_reset_and_seed_commands_get_no_midojo_session(
         "import json, os, sys; "
         "open(sys.argv[1], 'w').write(json.dumps(sorted(os.environ)))"
     )
-    health, reset, seed = (
-        tmp_path / f"{name}.json" for name in ("health", "reset", "seed")
-    )
+    health, reset = (tmp_path / f"{name}.json" for name in ("health", "reset"))
     launch = _launch(
         tmp_path,
         health=("{python}", "-c", record, str(health)),
         reset=("{python}", "-c", record, str(reset)),
-        seed=("{python}", "-c", record, str(seed)),
     )
     for name in TOOL_SESSION_ENV:
         monkeypatch.setenv(name, "inherited")
@@ -119,9 +116,8 @@ def test_the_health_reset_and_seed_commands_get_no_midojo_session(
 
     launch.wait_until_serving(18101, timeout=10.0, probe=lambda _port: False)
     assert launch.reset(18101) is True
-    assert launch.plant(18101, tmp_path / "seed-file.json") is True
 
-    for written in (health, reset, seed):
+    for written in (health, reset):
         names = set(json.loads(written.read_text()))
         assert not names & set(TOOL_SESSION_ENV), written.name
         assert "DEMO_KEEP" in names
@@ -166,31 +162,21 @@ def test_a_health_command_that_never_passes_times_out(tmp_path: Path) -> None:
         launch.wait_until_serving(18101, timeout=0.0, run=_Runs(1, 1, 1, 1), sleep=0.0)
 
 
-@pytest.mark.parametrize("name", ["reset", "plant"])
-def test_a_target_without_the_command_runs_nothing(tmp_path: Path, name: str) -> None:
+def test_a_target_without_the_reset_command_runs_nothing(tmp_path: Path) -> None:
     runs = _Runs()
     launch = _launch(tmp_path)
 
-    if name == "reset":
-        assert launch.reset(18101, run=runs) is False
-    else:
-        assert launch.plant(18101, tmp_path / "seed.json", run=runs) is False
+    assert launch.reset(18101, run=runs) is False
     assert runs.calls == []
 
 
-def test_the_reset_and_seed_commands_are_filled_and_checked(tmp_path: Path) -> None:
-    runs = _Runs(0, 0)
-    launch = _launch(
-        tmp_path,
-        reset=("{python}", "reset", "{port}"),
-        seed=("{python}", "seed", "{seed_file}"),
-    )
+def test_the_reset_command_is_filled_and_checked(tmp_path: Path) -> None:
+    runs = _Runs(0)
+    launch = _launch(tmp_path, reset=("{python}", "reset", "{port}"))
 
     assert launch.reset(18101, run=runs) is True
-    assert launch.plant(18101, tmp_path / "seed.json", run=runs) is True
     assert [call["command"] for call in runs.calls] == [
         [sys.executable, "reset", "18101"],
-        [sys.executable, "seed", str(tmp_path / "seed.json")],
     ]
 
 

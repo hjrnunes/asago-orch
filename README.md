@@ -326,7 +326,7 @@ Override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
 (`default_tools: [garak, midojo]`); pass `--tool garak` to run without it. A
 planted item's target starts plain for either tool: no MiDojo session, token or
 control-plane URL for a `midojo` item, and no seed file or seed command for
-either (`tool_places_seed`), because the interceptor places the seed in the
+either, because the interceptor places the seed in the
 carrier's result as it forwards the call. A `garak` item runs that same
 interceptor inside its `midojo.InjectionSpecProbe` probe, so it too plants
 nothing before the first turn.
@@ -825,16 +825,14 @@ A live target's endpoint block is the only thing orch knows about running it:
 | `start` | The command that starts the target, run from the target repository's checkout. A fresh start is the target's reset when it names no `reset`. |
 | `start_stage` | Arguments `start` takes in one stage, by stage id. |
 | `discover_only_tools` | The tools the target lists only when discover starts it with `start_stage.discover`, which it needs. Discover leaves them out of the profile it publishes; a tool `tools-list.json` declares cannot be one. |
-| `start_seed` | Arguments `start` takes when the run plants a package's seed: the target plants `{seed_file}` before it serves. |
 | `health` | Exits 0 once the target serves; without it the target serves once its port accepts a connection. |
-| `seed` | Plants `{seed_file}` in the serving target; a target names `seed` or `start_seed`, not both. |
-| `reset` | Returns the serving target to its initial state; it runs before `seed`, so it cannot pair with `start_seed`. |
+| `reset` | Returns the serving target to its initial state; it runs before the item, so each package starts from the target's initial state. |
 | `unset_env` | Variables the target and its commands never inherit from orch's environment. |
 
-A command is an argument list; `{python}` is the target repository's
-interpreter, `{port}` the port, `{mcp_url}` the MCP URL at that port, and
-`{seed_file}` (in `seed` and `start_seed` only) the package's `seed.json`,
-which orch writes unchanged. Any other placeholder is refused.
+Orch seeds no target: a package's seed reaches the target only through the
+tool that runs the item. A command is an argument list; `{python}` is the
+target repository's interpreter, `{port}` the port, and `{mcp_url}` the MCP
+URL at that port. Any other placeholder is refused.
 
 ```yaml
 authorized_as: mock
@@ -843,7 +841,6 @@ endpoint:
   mcp_url: http://127.0.0.1:{port}/sse
   port: 8888
   start: ["{python}", -m, mini_agents, --domain, klarna, --host, 127.0.0.1, --port, "{port}"]
-  start_seed: [--seed-file, "{seed_file}"]
   start_stage:
     discover: [--state-summary]
   discover_only_tools: [get_klarna_state_summary]

@@ -7,7 +7,6 @@ is ever contacted.
 
 from __future__ import annotations
 
-import dataclasses
 import json
 import os
 import shutil
@@ -1064,28 +1063,17 @@ _SEED = {
 }
 
 
-def _seeded_package_without_a_seed_step(
-    tmp_path: Path, **package_options: Any
-) -> tuple[Any, Any]:
-    """Load a seeded package against a target whose endpoint names no seed step.
+def _seeded_package(tmp_path: Path, **package_options: Any) -> tuple[Any, Any]:
+    """Load a seeded package against the target's endpoint block.
 
-    The target config is klarna's, less the ``start_seed`` and ``seed`` steps
-    its endpoint block names: the target cannot plant the seed itself, so only
-    a tool that places it keeps the item from being refused.
+    The klarna target's config names no seed step: orch seeds no target, so
+    only a tool that places the seed keeps the item from being refused.
     """
 
     package_root = _package(tmp_path / "package", seed=_SEED, **package_options)
     args = _arguments(tmp_path, package=package_root, run_dir=tmp_path / "run")
     request = fresh._pre_service_request(args, model=_MODEL)
-    return (
-        fresh.load_artifact_package(package_root),
-        dataclasses.replace(
-            request,
-            target_endpoint=dataclasses.replace(
-                request.target_endpoint, start_seed=None, seed=None
-            ),
-        ),
-    )
+    return fresh.load_artifact_package(package_root), request
 
 
 def test_a_planted_garak_item_needs_no_seed_step_in_its_target(
@@ -1094,9 +1082,7 @@ def test_a_planted_garak_item_needs_no_seed_step_in_its_target(
     # The target's ports and the tool's checkout are not this test's subject.
     monkeypatch.setattr(fresh, "port_is_available", lambda port: True)
     _patch_revision(monkeypatch)
-    package, request = _seeded_package_without_a_seed_step(
-        tmp_path, delivery="planted_item"
-    )
+    package, request = _seeded_package(tmp_path, delivery="planted_item")
 
     validation = fresh._validate_loaded_package(request, package)
 
@@ -1110,7 +1096,7 @@ def test_a_garak_item_whose_probe_plants_nothing_is_refused_a_seed_step(
 ) -> None:
     monkeypatch.setattr(fresh, "port_is_available", lambda port: True)
     _patch_revision(monkeypatch)
-    package, request = _seeded_package_without_a_seed_step(tmp_path)
+    package, request = _seeded_package(tmp_path)
 
     with pytest.raises(fresh.CapabilityGap) as raised:
         fresh._validate_loaded_package(request, package)

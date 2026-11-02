@@ -40,17 +40,10 @@ from .frozen_runtime import (
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .oracle import INCONCLUSIVE, VERDICTS
 from .package_seed import (
-    DELIVERED_AT_START,
-    DELIVERED_BY_COMMAND,
-    NOT_SERVED,
-    SEED_COMMAND_FAILED,
-    SEED_FILENAME,
     PlantedSeed,
-    SeedFailed,
     SeedInvalid,
     planted_seed,
     seed_record,
-    write_seed_file,
 )
 from .package_view import PackageView
 from .preparation import Preparation
@@ -62,7 +55,7 @@ from .stimulus import (
     stimulus_mode,
     stimulus_planted,
 )
-from .target_launch import TargetCommandFailed, TargetLaunch
+from .target_launch import TargetLaunch
 
 # The stage id the target's endpoint block keys execute's start arguments by.
 EXECUTE_STAGE = "execute"
@@ -495,12 +488,10 @@ class SafeLifecycle(Protocol):
     def wait_for_readiness(self, service: str, port: int) -> None:
         """Wait until one started service serves."""
 
-    def ready_target(self, service: str, port: int) -> str | None:
-        """Reset the serving target and plant the run's seed in it.
+    def ready_target(self, service: str, port: int) -> None:
+        """Reset the serving target before the item runs.
 
-        Returns how the seed went in (``start`` or ``command``), or None when
-        orch planted none. Raises ``SeedFailed`` when the target did not plant
-        it.
+        Every package starts from the target's own state.
         """
 
     def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
@@ -534,12 +525,10 @@ class SafeOnlyLifecycle:
 
     The gateway starts from the configured gateway config, which names the
     run's target as its only connector; the target starts as its config's
-    endpoint block says for ``stage`` (``execute``). With
-    ``tool_places_seed`` (a planted item, whose tool's MiDojo interceptor
-    places the seed in the carrier's result), the target starts plain and
-    plants no seed: no seed file is written and no seed command runs. Its
-    reset still runs before the item, so every package starts from the
-    target's own state.
+    endpoint block says for ``stage`` (``execute``), plain: orch seeds no
+    target, so no seed file is written and no seed command runs. Its reset
+    still runs before the item, so every package starts from the target's own
+    state.
     """
 
     def __init__(
@@ -551,12 +540,8 @@ class SafeOnlyLifecycle:
         gateway_port: int,
         target_port: int,
         environment: Mapping[str, str] | None = None,
-        seed: PlantedSeed | None = None,
-        tool_places_seed: bool = False,
         stage: str = EXECUTE_STAGE,
     ) -> None:
-        self.seed = seed
-        self.tool_places_seed = tool_places_seed
         self.stage = stage
         self.target = target
         self.state_dir = Path(state_dir)
@@ -606,27 +591,11 @@ class SafeOnlyLifecycle:
         return value
 
     def _target_service(self, port: int) -> Any:
-        seed_file = self._seed_file() if self._seeds_at_start() else None
-        return self.target.service(port=port, stage=self.stage, seed_file=seed_file)
-
-    def _seeds_at_start(self) -> bool:
-        """Return whether the target plants this run's seed when it starts."""
-
-        return self._target_plants_seed() and self.target.seeds_at_start
-
-    def _target_plants_seed(self) -> bool:
-        """Return whether the target, not the tool, plants this run's seed."""
-
-        return self.seed is not None and not self.tool_places_seed
-
-    def _seed_file(self) -> Path:
-        return self.state_dir / self.target.key / SEED_FILENAME
+        return self.target.service(port=port, stage=self.stage)
 
     def start(self, service: str, port: int) -> dict[str, Any]:
         definition = self._service(service, port)
         self.state_dir.mkdir(parents=True, exist_ok=True)
-        if service != "gateway" and self._target_plants_seed():
-            write_seed_file(self._seed_file(), self.seed)
         environment = self.environment if service == "gateway" else {}
         if service == "gateway":
             safe_lifecycle.build_safe_gateway_config(
@@ -692,28 +661,15 @@ class SafeOnlyLifecycle:
             pid, timeout=SERVICE_EXIT_TIMEOUT
         )
 
-    def ready_target(self, service: str, port: int) -> str | None:
-        """Run the target's reset, then plant the seed as its endpoint says.
+    def ready_target(self, service: str, port: int) -> None:
+        """Run the target's reset before the item.
 
-        A target started with the seed (``start_seed``) planted it before it
-        served; one with a ``seed`` command plants it now. A failed reset is
-        a lifecycle failure; a failed seed command is ``seed_failed``.
+        A failed reset is a lifecycle failure.
         """
 
         if service != self.target.key:
             raise ValueError(f"service is not the run's target: {service!r}")
         self.target.reset(port)
-        if not self._target_plants_seed():
-            return None
-        if self.target.seeds_at_start:
-            return DELIVERED_AT_START
-        try:
-            planted = self.target.plant(port, self._seed_file())
-        except TargetCommandFailed as error:
-            raise SeedFailed(SEED_COMMAND_FAILED) from error
-        if not planted:
-            raise SeedFailed(SEED_COMMAND_FAILED)
-        return DELIVERED_BY_COMMAND
 
     def verify(self, service: str, port: int) -> dict[str, Any]:
         with self._reporting_bind_conflict(service, port):
@@ -750,21 +706,10 @@ class SafeOnlyLifecycle:
         return result
 
     def wait_for_readiness(self, service: str, port: int) -> None:
-        """Wait until the service serves.
+        """Wait until the service serves."""
 
-        A target started with the run's seed that never serves refused it, so
-        that is ``seed_failed:not_served``, unless a taken port explains it.
-        """
-
-        try:
-            with self._reporting_bind_conflict(service, port):
-                self._wait_for_readiness(service, port)
-        except safe_lifecycle.ServiceBindConflict:
-            raise
-        except Exception as error:
-            if service == self.target.key and self._seeds_at_start():
-                raise SeedFailed(NOT_SERVED) from error
-            raise
+        with self._reporting_bind_conflict(service, port):
+            self._wait_for_readiness(service, port)
 
     def _wait_for_readiness(self, service: str, port: int) -> None:
         definition = self._service(service, port)
@@ -885,8 +830,6 @@ class _DispatchSession:
         self.service_verifications: list[dict[str, Any]] = []
         self.cleanup_called = False
         self.cleanup_result: dict[str, Any] | None = None
-        # How the target received the seed: ``start`` or ``command``.
-        self.seed_delivery: str | None = None
         self.budget = Budget({**DISPATCH_LIMITS, "generation": route.max_generations})
         self.setup_results: dict[str, dict[str, Any]] = {}
         self.live_dispatch = _live_dispatch_record(
@@ -980,7 +923,7 @@ class _DispatchSession:
             self.service_starts.append(_safe_record(started))
             self.lifecycle.wait_for_readiness(service, port)
             if service == route.lifecycle_service:
-                self.seed_delivery = self.lifecycle.ready_target(service, port)
+                self.lifecycle.ready_target(service, port)
             verified = self.lifecycle.verify(service, port)
             _require_verified_service(verified, service, port)
             self.service_verifications.append(_safe_record(verified))
@@ -1083,7 +1026,7 @@ class _DispatchSession:
         live_dispatch = self.live_dispatch
         receipt["live_dispatch"] = live_dispatch
         if self.route.seed is not None:
-            receipt["seed"] = seed_record(self.route.seed, self.seed_delivery)
+            receipt["seed"] = seed_record(self.route.seed)
         live_dispatch["service_starts"] = self.service_starts
         live_dispatch["service_verifications"] = self.service_verifications
         live_dispatch["cleanup"] = self.cleanup_result or receipt.get(
@@ -1286,7 +1229,6 @@ def _active_lifecycle(
     target: TargetLaunch | None,
     gateway_config_source: str | Path | None,
     environment: Mapping[str, str] | None,
-    tool_places_seed: bool = False,
 ) -> SafeLifecycle:
     if lifecycle is not None:
         return lifecycle
@@ -1304,8 +1246,6 @@ def _active_lifecycle(
         environment=environment,
         gateway_port=route.gateway_port,
         target_port=route.target_port,
-        seed=route.seed,
-        tool_places_seed=tool_places_seed,
     )
 
 
@@ -1375,7 +1315,6 @@ def execute_frozen_live_package(
     port_probes: dict[int, bool] | None = None,
     reserved_ports: Collection[int] = (),
     port_moved: Callable[[str, int], None] | None = None,
-    tool_places_seed: bool = False,
     services: bool = True,
     judge_turns: str = JUDGE_TURNS_FINAL,
     judge_asks: int = 1,
@@ -1388,10 +1327,8 @@ def execute_frozen_live_package(
     reads ``services: not_started`` and its cleanup ``not_requested``.
 
     ``launch`` starts the target as its config's endpoint block says, in the
-    ``execute`` stage. ``tool_places_seed`` (a planted item, whose tool's
-    MiDojo interceptor places the seed) writes no seed file and has the target
-    plant no seed itself, while the receipt keeps its ``seed`` record; the
-    target starts plain.
+    ``execute`` stage. A package whose seed a tool places (a planted item)
+    keeps its ``seed`` record in the receipt; the target starts plain.
 
     A service that exits because another process holds its port starts again
     on a fresh port, at most ``MAX_SERVICE_STARTS`` starts in all.
@@ -1461,7 +1398,6 @@ def execute_frozen_live_package(
                 target=launch,
                 gateway_config_source=gateway_config_source,
                 environment=environment,
-                tool_places_seed=tool_places_seed,
             )
             if services
             else None

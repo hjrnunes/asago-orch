@@ -801,15 +801,14 @@ _SEED = {
 }
 
 
-def _seeded_launch(root: Path) -> TargetLaunch:
-    """Return a target whose own endpoint block would plant a seed at start."""
+def _klarna_launch(root: Path) -> TargetLaunch:
+    """Return the klarna target's launch, whose endpoint names no seed step."""
 
     endpoint = TargetEndpoint(
         agent_url="http://127.0.0.1:8321/v1",
         mcp_url="http://127.0.0.1:{port}/sse",
         port=TARGET_PORTS["klarna"],
         start=("{python}", "-m", "demo", "--port", "{port}"),
-        start_seed=("--seed-file", "{seed_file}"),
     )
     return TargetLaunch("klarna", endpoint, root, root / "python")
 
@@ -866,7 +865,7 @@ def test_a_planted_garak_item_starts_its_target_plain(
     result = _execute(
         package,
         target="klarna",
-        launch=_seeded_launch(tmp_path / "target"),
+        launch=_klarna_launch(tmp_path / "target"),
         state_dir=state,
         gateway_config_source=tmp_path / "gateway.yaml",
         environment={"MODEL_ID": "gemma"},
@@ -874,7 +873,6 @@ def test_a_planted_garak_item_starts_its_target_plain(
         # The ports are not this test's subject, and the gateway's is a live
         # process's.
         port_probes={SAFE_GATEWAY_PORT: True, TARGET_PORTS["klarna"]: True},
-        tool_places_seed=True,
         generation_dispatch=lambda request: {"messages": [], "tool_calls": []},
     )
 

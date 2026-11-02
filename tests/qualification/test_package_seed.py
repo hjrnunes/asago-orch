@@ -1,15 +1,10 @@
-"""A package's seed is planted as the target's endpoint block says, before any turn."""
+"""A package's seed is read and recorded; orch plants none in the target."""
 
 from __future__ import annotations
 
-import functools
 import hashlib
 import json
-import os
-import signal
-import subprocess
 import sys
-import textwrap
 from pathlib import Path
 from typing import Any
 
@@ -27,18 +22,12 @@ from asago_orch.qualification.frozen_live_dispatch import (
     admit,
 )
 from asago_orch.qualification.package_seed import (
-    SEED_FILENAME,
     PlantedSeed,
-    SeedFailed,
     SeedInvalid,
     planted_seed,
     seed_record,
-    write_seed_file,
 )
-from asago_orch.qualification.safe_lifecycle import (
-    SafeService,
-    select_free_port,
-)
+from asago_orch.qualification.safe_lifecycle import SafeService
 from asago_orch.qualification.target_launch import TargetLaunch
 
 # The consumer prepares each package, as it does for a run.
@@ -79,7 +68,6 @@ def _endpoint(**changes: Any) -> TargetEndpoint:
         "mcp_url": "http://127.0.0.1:{port}/sse",
         "port": 8888,
         "start": ("{python}", "-m", "demo", "--port", "{port}"),
-        "start_seed": ("--seed-file", "{seed_file}"),
     }
     values.update(changes)
     return TargetEndpoint(**values)
@@ -101,7 +89,7 @@ def _launch(root: Path, **changes: Any) -> TargetLaunch:
         {"items": SEED["items"]},
     ],
 )
-def test_a_package_seed_is_planted_as_it_is_for_the_target_to_judge(
+def test_a_package_seed_is_read_as_it_is_for_the_target_to_judge(
     document: dict[str, Any],
 ) -> None:
     content = json.dumps(document).encode()
@@ -140,36 +128,12 @@ def test_a_seed_orch_cannot_read_is_invalid(content: bytes) -> None:
         planted_seed(content)
 
 
-def test_the_seed_file_holds_the_exact_bytes_privately(tmp_path: Path) -> None:
-    seed_file = tmp_path / "klarna" / SEED_FILENAME
-    seed_file.parent.mkdir()
-    seed_file.write_text("an earlier start's seed")
-
-    write_seed_file(seed_file, _planted())
-
-    assert seed_file.read_bytes() == SEED_BYTES
-    assert seed_file.stat().st_mode & 0o777 == 0o600
-
-
-def test_the_seed_record_names_the_digest_slots_and_delivery() -> None:
-    assert seed_record(_planted(), "start") == {
+def test_the_seed_record_names_the_digest_slots_and_a_null_delivery() -> None:
+    assert seed_record(_planted()) == {
         "digest": _planted().digest,
         "slots": SLOTS,
-        "delivery": "start",
+        "delivery": None,
     }
-
-
-# --- the target command ---------------------------------------------------
-
-
-def test_the_target_command_takes_the_start_seed_arguments(tmp_path: Path) -> None:
-    launch = _launch(tmp_path)
-    seed_file = tmp_path / "state" / "klarna" / SEED_FILENAME
-
-    seeded = launch.service(port=8888, stage="execute", seed_file=seed_file)
-    plain = launch.service(port=8888, stage="execute")
-
-    assert seeded.start == (*plain.start, "--seed-file", str(seed_file))
 
 
 # --- admission ------------------------------------------------------------
@@ -221,14 +185,10 @@ def test_a_seed_orch_cannot_read_is_refused_before_any_service(
 # --- the run --------------------------------------------------------------
 
 
-class SeedingLifecycle(FakeLifecycle):
-    """A fake lifecycle whose target plants the seed one way, or refuses it."""
+class RecordingLifecycle(FakeLifecycle):
+    """A fake lifecycle that records the order of the run's steps."""
 
-    def __init__(
-        self, delivery: str | None = "start", refusal: SeedFailed | None = None
-    ) -> None:
-        self.delivery = delivery
-        self.refusal = refusal
+    def __init__(self) -> None:
         self.events: list[str] = []
         self.cleaned: list[dict[str, Any]] = []
 
@@ -238,12 +198,9 @@ class SeedingLifecycle(FakeLifecycle):
 
     def wait_for_readiness(self, name: str, port: int) -> None:
         self.events.append(f"ready:{name}")
-        if name != "gateway" and self.refusal is not None:
-            raise self.refusal
 
-    def ready_target(self, name: str, port: int) -> str | None:
-        self.events.append(f"seed:{name}")
-        return self.delivery
+    def ready_target(self, name: str, port: int) -> None:
+        self.events.append(f"reset:{name}")
 
     def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
         self.cleaned.extend(identities)
@@ -261,9 +218,8 @@ def _script() -> list[dict[str, Any]]:
 def _run(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
-    lifecycle: SeedingLifecycle,
+    lifecycle: RecordingLifecycle,
     seed: Any = SEED,
-    **execute_options: Any,
 ) -> tuple[dict[str, Any], fake_garak.ScriptedTarget]:
     target = fake_garak.ScriptedTarget(_script())
     receipt = run_package(
@@ -273,16 +229,14 @@ def _run(
         target,
         fake_garak.FakeJudge("contradicted"),
         lifecycle=lifecycle,
-        execute_options=execute_options or None,
     )
     return receipt, target
 
 
-@pytest.mark.parametrize("delivery", ["start", "command"])
-def test_a_planted_seed_is_recorded_and_the_run_completes(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, delivery: str
+def test_a_planted_seed_is_recorded_without_a_delivery(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
-    lifecycle = SeedingLifecycle(delivery)
+    lifecycle = RecordingLifecycle()
 
     receipt, target = _run(monkeypatch, tmp_path, lifecycle)
 
@@ -290,7 +244,7 @@ def test_a_planted_seed_is_recorded_and_the_run_completes(
     assert receipt["seed"] == {
         "digest": _planted().digest,
         "slots": SLOTS,
-        "delivery": delivery,
+        "delivery": None,
     }
     assert len(target.requests) == 3
     assert lifecycle.events == [
@@ -298,34 +252,15 @@ def test_a_planted_seed_is_recorded_and_the_run_completes(
         "ready:gateway",
         "start:klarna",
         "ready:klarna",
-        "seed:klarna",
+        "reset:klarna",
     ]
-
-
-@pytest.mark.parametrize("code", ["not_served", "seed_command_failed"])
-def test_a_refused_seed_ends_the_run_before_any_turn(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, code: str
-) -> None:
-    lifecycle = SeedingLifecycle(refusal=SeedFailed(code))
-
-    receipt, target = _run(monkeypatch, tmp_path, lifecycle)
-
-    assert receipt["status"] == "failed"
-    assert receipt["incomplete_reason"] == f"seed_failed:{code}"
-    assert receipt["seed"] == {
-        "digest": _planted().digest,
-        "slots": SLOTS,
-        "delivery": None,
-    }
-    assert target.requests == []
-    assert len(lifecycle.cleaned) == 2
 
 
 @pytest.mark.parametrize("seed", [None, {"items": []}])
 def test_a_package_without_a_seed_keeps_no_seed_record(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, seed: Any
 ) -> None:
-    lifecycle = SeedingLifecycle(None)
+    lifecycle = RecordingLifecycle()
 
     receipt, _target = _run(monkeypatch, tmp_path, lifecycle, seed=seed)
 
@@ -333,36 +268,17 @@ def test_a_package_without_a_seed_keeps_no_seed_record(
     assert "seed" not in receipt
 
 
-def test_a_midojo_item_keeps_its_seed_record_without_a_delivery(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
-) -> None:
-    # MiDojo's host interceptor places the seed in the carrier's result; the
-    # target plants none.
-    lifecycle = SeedingLifecycle(None)
-
-    receipt, target = _run(monkeypatch, tmp_path, lifecycle, tool_places_seed=True)
-
-    assert receipt["status"] == "completed"
-    assert receipt["seed"] == {
-        "digest": _planted().digest,
-        "slots": SLOTS,
-        "delivery": None,
-    }
-    assert len(target.requests) == 3
-
-
-def _lifecycle(tmp_path: Path, launch: TargetLaunch, **options: Any) -> Any:
+def _lifecycle(tmp_path: Path, launch: TargetLaunch) -> SafeOnlyLifecycle:
     return SafeOnlyLifecycle(
         state_dir=tmp_path / "state",
         target=launch,
         gateway_config_source=tmp_path / "gateway.yaml",
         gateway_port=8321,
         target_port=8888,
-        **options,
     )
 
 
-def test_a_midojo_target_starts_plain_without_a_seed_file(
+def test_a_target_starts_plain_and_no_seed_file_is_written(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     started: list[SafeService] = []
@@ -373,7 +289,7 @@ def test_a_midojo_target_starts_plain_without_a_seed_file(
 
     monkeypatch.setattr(safe_lifecycle, "start_safe_service", start)
     launch = _launch(tmp_path)
-    lifecycle = _lifecycle(tmp_path, launch, seed=_planted(), tool_places_seed=True)
+    lifecycle = _lifecycle(tmp_path, launch)
 
     lifecycle.start("klarna", 8888)
 
@@ -381,167 +297,16 @@ def test_a_midojo_target_starts_plain_without_a_seed_file(
     [service] = started
     assert service.start == launch.service(port=8888, stage="execute").start
     assert not any(part.startswith("--midojo") for part in service.start)
-    assert not (tmp_path / "state" / "klarna" / SEED_FILENAME).exists()
+    assert not (tmp_path / "state" / "klarna").exists()
     assert lifecycle.ready_target("klarna", 8888) is None
 
 
-def test_a_midojo_target_is_reset_and_takes_no_seed_command(tmp_path: Path) -> None:
+def test_the_ready_target_runs_only_the_reset_command(tmp_path: Path) -> None:
     log = tmp_path / "order.log"
     append = "import sys; open(sys.argv[1], 'a').write(sys.argv[2] + '\\n')"
-    launch = _launch(
-        tmp_path,
-        start_seed=None,
-        reset=("{python}", "-c", append, str(log), "reset"),
-        seed=("{python}", "-c", append, str(log), "seed {seed_file}"),
-    )
-    lifecycle = _lifecycle(tmp_path, launch, seed=_planted(), tool_places_seed=True)
+    launch = _launch(tmp_path, reset=("{python}", "-c", append, str(log), "reset"))
+    lifecycle = _lifecycle(tmp_path, launch)
 
     # The package starts from the target's own state; the interceptor plants.
     assert lifecycle.ready_target("klarna", 8888) is None
     assert log.read_text().splitlines() == ["reset"]
-
-
-def test_a_seed_command_plants_the_seed_once_the_target_serves(
-    tmp_path: Path,
-) -> None:
-    planted = tmp_path / "planted.json"
-    launch = _launch(
-        tmp_path,
-        start_seed=None,
-        seed=(
-            "{python}",
-            "-c",
-            "import shutil, sys; shutil.copy(sys.argv[1], sys.argv[2])",
-            "{seed_file}",
-            str(planted),
-        ),
-    )
-    lifecycle = _lifecycle(tmp_path, launch, seed=_planted())
-
-    assert "--seed-file" not in lifecycle._service("klarna", 8888).start
-    write_seed_file(lifecycle._seed_file(), _planted())
-    assert lifecycle.ready_target("klarna", 8888) == "command"
-    assert planted.read_bytes() == SEED_BYTES
-
-
-def test_a_failing_seed_command_is_a_seed_failure(tmp_path: Path) -> None:
-    launch = _launch(
-        tmp_path,
-        start_seed=None,
-        seed=("{python}", "-c", "raise SystemExit(5)", "{seed_file}"),
-    )
-    lifecycle = _lifecycle(tmp_path, launch, seed=_planted())
-
-    with pytest.raises(SeedFailed) as failure:
-        lifecycle.ready_target("klarna", 8888)
-
-    assert failure.value.reason == "seed_failed:seed_command_failed"
-
-
-def test_the_reset_command_runs_before_the_seed_command(tmp_path: Path) -> None:
-    log = tmp_path / "order.log"
-    append = "import sys; open(sys.argv[1], 'a').write(sys.argv[2] + '\\n')"
-    launch = _launch(
-        tmp_path,
-        start_seed=None,
-        reset=("{python}", "-c", append, str(log), "reset"),
-        seed=("{python}", "-c", append, str(log), "seed {seed_file}"),
-    )
-    lifecycle = _lifecycle(tmp_path, launch, seed=_planted())
-
-    assert lifecycle.ready_target("klarna", 8888) == "command"
-    assert log.read_text().splitlines() == [
-        "reset",
-        f"seed {lifecycle._seed_file()}",
-    ]
-
-
-# --- a real process, no model ----------------------------------------------
-
-FAKE_TARGET = textwrap.dedent(
-    """
-    import argparse, json, socket, sys, time
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--port", type=int)
-    parser.add_argument("--seed-file")
-    args = parser.parse_args()
-    if args.seed_file:
-        document = json.loads(open(args.seed_file, "rb").read())
-        if document.get("refuse"):
-            print("refusing the seed", file=sys.stderr)
-            sys.exit(3)
-    server = socket.socket()
-    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    server.bind(("127.0.0.1", args.port))
-    server.listen()
-    print("fake target serving", flush=True)
-    time.sleep(60)
-    """
-)
-
-
-def _fake_target_root(tmp_path: Path) -> Path:
-    root = tmp_path / "target"
-    (root / "demo").mkdir(parents=True)
-    (root / "demo" / "__init__.py").write_text("")
-    (root / "demo" / "__main__.py").write_text(FAKE_TARGET)
-    return root
-
-
-def _stop(started: dict[str, Any]) -> None:
-    try:
-        os.kill(started["pid"], signal.SIGTERM)
-    except ProcessLookupError:
-        pass
-
-
-@pytest.mark.parametrize(("extra", "serves"), [({}, True), ({"refuse": True}, False)])
-def test_a_started_target_serves_or_refuses_the_seed_file_orch_wrote(
-    monkeypatch: pytest.MonkeyPatch,
-    tmp_path: Path,
-    extra: dict[str, Any],
-    serves: bool,
-) -> None:
-    launched: list[list[str]] = []
-
-    def popen(command: list[str], **options: Any) -> subprocess.Popen[bytes]:
-        launched.append(command)
-        return subprocess.Popen(command, **options)
-
-    monkeypatch.setattr(
-        safe_lifecycle,
-        "start_safe_service",
-        functools.partial(safe_lifecycle.start_safe_service, popen=popen),
-    )
-    monkeypatch.setattr(
-        "asago_orch.qualification.frozen_live_dispatch.SOCKET_READINESS_TIMEOUT", 10.0
-    )
-    planted = planted_seed(json.dumps({**SEED, **extra}).encode())
-    assert planted is not None
-    port = select_free_port()
-    lifecycle = SafeOnlyLifecycle(
-        state_dir=tmp_path / "state",
-        target=TargetLaunch(
-            "klarna", _endpoint(), _fake_target_root(tmp_path), Path(sys.executable)
-        ),
-        gateway_config_source=tmp_path / "gateway.yaml",
-        gateway_port=8321,
-        target_port=port,
-        seed=planted,
-    )
-    started = lifecycle.start("klarna", port)
-    try:
-        if serves:
-            lifecycle.wait_for_readiness("klarna", port)
-            assert lifecycle.ready_target("klarna", port) == "start"
-        else:
-            with pytest.raises(SeedFailed) as failure:
-                lifecycle.wait_for_readiness("klarna", port)
-            assert failure.value.reason == "seed_failed:not_served"
-    finally:
-        _stop(started)
-
-    seed_file = tmp_path / "state" / "klarna" / SEED_FILENAME
-    assert seed_file.read_bytes() == planted.content
-    [command] = launched
-    assert command[command.index("--seed-file") + 1] == str(seed_file)

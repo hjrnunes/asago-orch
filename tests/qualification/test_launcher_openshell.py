@@ -296,7 +296,6 @@ def test_an_openshell_item_starts_the_relay_and_judge_but_no_target_gateway_or_p
     assert "service_port" not in capture
     (call,) = captured
     assert call["services"] is False
-    assert "tool_places_seed" in call
     assert call["reserved_ports"] == ()
     assert spy.served is not None
     controls = json.loads((run_dir / "launcher-controls.json").read_text())
@@ -332,7 +331,6 @@ def test_a_midojo_openshell_item_keeps_the_host_target_gateway_and_proxy(
     assert capture["openshell"].hosts_target is True
     (call,) = captured
     assert "services" not in call
-    assert call["tool_places_seed"] is True
     # Both host ports were probed, as for an unmanaged item.
     assert len(call["port_probes"]) == 2
     # The count is the sandbox gateway's, not the idle host gateway's.
@@ -353,7 +351,6 @@ def test_an_unmanaged_item_keeps_the_target_gateway_and_proxy(
     assert spy.capture[0]["openshell"] is None
     (call,) = captured
     assert "services" not in call
-    assert call["tool_places_seed"] is True
     assert spy.served is None
 
 

@@ -82,7 +82,8 @@ class ToolResult:
     and ``payload_coverage_reason`` why they are unknown. ``slot_digest``
     covers the same turns and each payload by its slot alone, whatever the
     channel, and ``seeded`` says the payloads went in through the seed step
-    (the digest is then the slot digest); ``slot_reason`` says why an episode's
+    (the digest is then the slot digest), which only a receipt written before
+    orch stopped seeding targets says; ``slot_reason`` says why an episode's
     placements have no slot digest, and ``place_reason`` why its digest does
     not establish what was placed where (then it is the same input as no
     other run's). ``delivery`` is set when the verdict was withheld because the
