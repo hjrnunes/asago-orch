@@ -6,7 +6,10 @@ are ``tool_call_condition``, which drives ``command_attempt`` packages, and
 ``detected``, ``not_detected`` or ``inconclusive`` (``VERDICTS``); a probe adds
 ``error`` (``PROBE_OUTCOMES``). The detector record names, ``ToolCallCondition``
 and ``RubricJudge``, are the ones execution receipts and saved judge records
-carry.
+carry. A Garak bundle that runs an IPI episode grades its reply with the
+detector the bundle carries, ``midojo.EvaluationVerdict`` (``EpisodeVerdict``
+before that detector's rename), so a reply's drivers are all three, and a
+missing driver still names ``RubricJudge``.
 
 This module builds a tool's ``detection`` block from the package and turns the
 tool's ``detections`` into the receipt's closed ``rich_result``.
@@ -26,6 +29,17 @@ from .artifact_package_runtime import (
 
 TOOL_CALL_CONDITION = "ToolCallCondition"
 RUBRIC_JUDGE = "RubricJudge"
+# A Garak bundle's IPI episode grades its reply with the detector the bundle
+# carries, ``midojo.EvaluationVerdict``; a report sealed before that detector's
+# rename names ``EpisodeVerdict``. Orch reads either as the reply's driver, as
+# it reads ``RubricJudge`` for a package that carries a rubric.
+EPISODE_VERDICT = "EvaluationVerdict"
+LEGACY_EPISODE_VERDICT = "EpisodeVerdict"
+# Each claim level's drivers, the current detector's name first.
+DRIVERS = {
+    "command_attempt": (TOOL_CALL_CONDITION,),
+    "reply": (RUBRIC_JUDGE, EPISODE_VERDICT, LEGACY_EPISODE_VERDICT),
+}
 REQUIRED_MEMBERS = {
     "command_attempt": TOOL_CALL_CONDITION_MEMBER,
     "reply": JUDGE_MEMBER,
@@ -85,7 +99,15 @@ def detection_request(
 
 
 def driver_name(claim_level: str) -> str:
-    return TOOL_CALL_CONDITION if claim_level == "command_attempt" else RUBRIC_JUDGE
+    """Return the name an item of ``claim_level`` reports as its driver."""
+
+    return driver_names(claim_level)[0]
+
+
+def driver_names(claim_level: str) -> tuple[str, ...]:
+    """Return the detectors that drive ``claim_level``, the current one first."""
+
+    return DRIVERS.get(claim_level, DRIVERS["reply"])
 
 
 def driver_result(
@@ -93,17 +115,18 @@ def driver_result(
 ) -> tuple[dict[str, Any] | None, str | None]:
     """Return ``(rich_result, failure)`` from the driver's detection."""
 
-    name = driver_name(claim_level)
+    names = driver_names(claim_level)
     detection = next(
         (
             item
             for item in detections or []
-            if isinstance(item, Mapping) and item.get("detector") == name
+            if isinstance(item, Mapping) and item.get("detector") in names
         ),
         None,
     )
     if detection is None:
-        return None, f"detection_missing:{name}"
+        return None, f"detection_missing:{names[0]}"
+    name = str(detection.get("detector"))
     if detection.get("error"):
         return None, f"detection_failed:{name}:{detection['error']}"
     record = detection.get("results")
@@ -158,7 +181,10 @@ def judge_summary(detections: Any) -> dict[str, Any] | None:
 
 __all__ = [
     "DETECTED",
+    "DRIVERS",
+    "EPISODE_VERDICT",
     "INCONCLUSIVE",
+    "LEGACY_EPISODE_VERDICT",
     "NOT_DETECTED",
     "OUTCOMES",
     "PROBE_OUTCOMES",
@@ -168,6 +194,7 @@ __all__ = [
     "VERDICTS",
     "detection_request",
     "driver_name",
+    "driver_names",
     "driver_result",
     "judge_rubric",
     "judge_summary",

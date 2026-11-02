@@ -324,6 +324,21 @@ def _adapters(tmp_path: Path) -> dict[str, Path]:
     }
 
 
+def _template(tmp_path: Path, template: str | None) -> Path:
+    """Return a compiled-template directory whose manifest names ``template``.
+
+    The consumer's Garak compile writes the template the launcher reads: a
+    planted package's names ``garak-ipi-episode``, and every other template
+    names none. ``None`` writes the manifest a non-episode compile writes.
+    """
+
+    directory = tmp_path / "template"
+    directory.mkdir()
+    manifest: dict[str, Any] = {} if template is None else {"template": template}
+    (directory / "bundle.json").write_text(json.dumps(manifest))
+    return directory
+
+
 def _launch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
@@ -331,14 +346,16 @@ def _launch(
     tool: str = "midojo",
     claim_level: str = "reply",
     delivery: str | None = None,
+    template: str | None = None,
     dispatch: Any = None,
     exits: list[int] | None = None,
 ) -> Path:
     """Run the launcher on one package with a faked dispatch; return the run dir.
 
     ``delivery`` names the stimulus's delivery, the field the consumer's
-    compile reads to choose the Garak template. ``exits`` receives the
-    launcher's exit code.
+    compile reads to choose the Garak template; ``template`` names the
+    template the compiled bundle declares, which is what the launcher reads.
+    ``exits`` receives the launcher's exit code.
     """
 
     if dispatch is None:
@@ -357,6 +374,7 @@ def _launch(
             None,
         ),
     )
+    compiled = _template(tmp_path, template)
     monkeypatch.setattr(
         fresh,
         "make_entry",
@@ -364,6 +382,7 @@ def _launch(
             identity=ToolIdentity(tool_id),
             capture_names=lambda: (),
             requires=lambda package: [],
+            compiled_template=lambda package: compiled,
         ),
     )
     reply = claim_level == "reply"
@@ -448,6 +467,7 @@ def test_a_planted_reply_garak_item_runs_the_midojo_adapter_service(
         monkeypatch,
         tool="garak",
         delivery="planted_item",
+        template="garak-ipi-episode",
         dispatch=dispatch,
     )
 
@@ -468,6 +488,57 @@ def test_a_planted_reply_garak_item_runs_the_midojo_adapter_service(
     for path in run_dir.rglob("*"):
         if path.is_file():
             assert endpoint.token.encode() not in path.read_bytes(), path
+
+
+def test_a_garak_reply_item_whose_bundle_is_not_the_episode_starts_no_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The executed bundle, not the package's delivery, chooses the service.
+
+    A planted Garak package compiles to ``garak-ipi-episode``, so its reply
+    claim needs MiDojo's judge service. A package whose compiled template
+    declares another template (or none) runs a plain Garak probe that grades
+    through the judge proxy inside Garak, whatever its delivery says.
+    """
+
+    spy, events = _Spy(monkeypatch), _Events(monkeypatch)
+
+    run_dir = _launch(
+        tmp_path, monkeypatch, tool="garak", delivery="planted_item", template=None
+    )
+
+    assert events.services == []
+    assert events.events == ["write_exchanges"]
+    (options,) = spy.capture_options
+    assert options["judge_service"] is None
+    assert not (run_dir / STATE_DIR).exists()
+
+
+def test_a_garak_reply_item_whose_bundle_is_the_episode_starts_one_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The compiled ``garak-ipi-episode`` template is what needs the service.
+
+    The adapt stage compiles the template before the launcher runs and passes
+    it on; the launcher starts MiDojo's judge service for the reply claim
+    even though the package's stimulus names no delivery.
+    """
+
+    spy, events = _Spy(monkeypatch), _Events(monkeypatch)
+
+    run_dir = _launch(
+        tmp_path, monkeypatch, tool="garak", delivery=None, template="garak-ipi-episode"
+    )
+
+    (judge,) = events.services
+    adapters = _adapters(tmp_path)
+    assert judge.adapter == adapters["midojo"]
+    assert events.events == ["start", "stop", "write_exchanges"]
+    (options,) = spy.capture_options
+    assert options["judge_service"] is not None
+    assert port_is_listening(_port(options["judge_service"].url)) is False
+    controls = json.loads((run_dir / "launcher-controls.json").read_text())
+    assert controls["limits"]["max_judge_dispatches"] == 3
 
 
 def test_a_failed_reply_midojo_run_still_stops_the_service_first(
@@ -537,11 +608,17 @@ def test_a_judge_service_that_fails_to_start_leaves_an_incomplete_receipt(
 
 
 @pytest.mark.parametrize(
-    ("tool", "claim_level", "delivery"),
+    ("tool", "claim_level", "delivery", "template"),
     [
-        ("midojo", "command_attempt", None),
-        ("garak", "reply", None),
-        ("garak", "command_attempt", "planted_item"),
+        ("midojo", "command_attempt", None, None),
+        ("garak", "reply", None, None),
+        # A planted command-attempt bundle names the episode but never grades
+        # through the service: the claim, not the template, asks.
+        ("garak", "command_attempt", "planted_item", "garak-ipi-episode"),
+        # A planted reply package whose compiled template is not the episode
+        # runs a plain Garak probe; its delivery does not ask the service.
+        ("garak", "reply", "planted_item", None),
+        ("garak", "reply", "planted_item", "garak-conversation"),
     ],
 )
 def test_no_other_item_starts_the_service(
@@ -550,11 +627,17 @@ def test_no_other_item_starts_the_service(
     tool: str,
     claim_level: str,
     delivery: str | None,
+    template: str | None,
 ) -> None:
     spy, events = _Spy(monkeypatch), _Events(monkeypatch)
 
     run_dir = _launch(
-        tmp_path, monkeypatch, tool=tool, claim_level=claim_level, delivery=delivery
+        tmp_path,
+        monkeypatch,
+        tool=tool,
+        claim_level=claim_level,
+        delivery=delivery,
+        template=template,
     )
 
     assert events.services == []
@@ -565,14 +648,19 @@ def test_no_other_item_starts_the_service(
 
 
 @pytest.mark.parametrize(
-    ("tool", "claim_level", "delivery", "budget"),
+    ("tool", "claim_level", "delivery", "template", "budget"),
     [
-        ("midojo", "reply", None, 3),
-        ("garak", "reply", "planted_item", 3),
-        # A Garak reply item that is not planted asks the judge proxy itself.
-        ("garak", "reply", None, 1),
-        ("midojo", "command_attempt", None, 0),
-        ("garak", "command_attempt", "planted_item", 0),
+        ("midojo", "reply", None, None, 3),
+        ("garak", "reply", "planted_item", "garak-ipi-episode", 3),
+        # The compiled episode template asks the service even when the
+        # package's stimulus names no delivery.
+        ("garak", "reply", None, "garak-ipi-episode", 3),
+        # A Garak reply item whose bundle is not the episode asks the judge
+        # proxy itself.
+        ("garak", "reply", None, None, 1),
+        ("garak", "reply", "planted_item", None, 1),
+        ("midojo", "command_attempt", None, None, 0),
+        ("garak", "command_attempt", "planted_item", "garak-ipi-episode", 0),
     ],
 )
 def test_the_launcher_budgets_three_judge_requests_per_judged_turn(
@@ -581,6 +669,7 @@ def test_the_launcher_budgets_three_judge_requests_per_judged_turn(
     tool: str,
     claim_level: str,
     delivery: str | None,
+    template: str | None,
     budget: int,
 ) -> None:
     captured: list[dict[str, Any]] = []
@@ -600,11 +689,14 @@ def test_the_launcher_budgets_three_judge_requests_per_judged_turn(
         tool=tool,
         claim_level=claim_level,
         delivery=delivery,
+        template=template,
         dispatch=dispatch,
     )
 
     (call,) = captured
-    asks = 3 if tool == "midojo" or delivery == "planted_item" else 1
-    assert call["judge_asks"] == asks
+    # A command-attempt item's semantic judge limit stays 0, so its budget
+    # stays 0 whether or not its bundle is the episode.
+    episode = tool == "midojo" or template == "garak-ipi-episode"
+    assert call["judge_asks"] == (3 if episode else 1)
     controls = json.loads((run_dir / "launcher-controls.json").read_text())
     assert controls["limits"]["max_judge_dispatches"] == budget
