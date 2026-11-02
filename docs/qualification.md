@@ -544,17 +544,22 @@ the launcher runs it as a subprocess, and everything lands in
 `generation_capture/`:
 
 1. `asago-bundle-garak compile <package> --out template/ --target
-   <target.yaml>` builds the bundle template. A `planted_item` package takes
+   <target.yaml> [--judge-turns final|all]` builds the bundle template. A
+   `planted_item` package takes
    the adapter's `garak-ipi-episode` template: the adapter compiles the
    package's MiDojo injection spec against the target's tools and runtime spec
    into
    `ipi-episodes.json`, and the template runs `midojo.InjectionSpecProbe`
    with the `midojo.EvaluationVerdict`, `midojo.EvaluationEffect` and
-   `toolcall.ToolCallCondition` detectors. The compile therefore needs the
+   `toolcall.ToolCallCondition` detectors. `--judge-turns final|all` fixes
+   the turns a reply episode's judge grades inside the injection spec, as
+   MiDojo's compile does. The compile therefore needs the
    target config and the two
    declaration files beside it (`tools-list.json`, `runtime-spec.yaml`); the
    launcher copies all three into `work/compile-inputs` and passes the copy,
-   so a compile reads one target. A package without a planted item compiles
+   so a compile reads one target. A template compiled for other judged turns
+   than the item's is refused before the Garak process starts: adapt the
+   package again. A package without a planted item compiles
    without those files, so the stage compiles `garak` even when the run names
    no target config; the consumer then refuses the planted package, and the
    item fails with its message. The template's name is what selects the
