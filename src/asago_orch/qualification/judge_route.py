@@ -21,9 +21,7 @@ from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
 GARAK_IPI_TEMPLATE = "garak-ipi-episode"
 
 
-def judges_through_service(
-    tool: str, observation_level: str, *, episode: bool
-) -> bool:
+def judges_through_service(tool: str, observation_level: str, *, episode: bool) -> bool:
     """Return whether the item's grading asks the consumer's judge service.
 
     A reply MiDojo item does: its ``reply_judge`` check asks the service. So
