@@ -4,7 +4,7 @@ These seven case directories are a byte-for-byte copy of the consumer's
 fixtures for the Garak route's planted-item receipt:
 
 - Source: `asago-artifact-generator`, `packages/asago-bundle-garak/tests/fixtures/ipi/`
-- Source commit: `ce13774` (`test(bundle-garak): pin seven sealed IPI receipt cases`)
+- Source commit: `b08d030` (`fix(bundle-garak): name the seed slot in the planted receipt`)
 - Generator: `asago-artifact-generator/tools/fixture-generators/garak_ipi.py`,
   which reseals every case with the MiDojo interpreter the consumer pins. Run
   `../midojo/.venv/bin/python tools/fixture-generators/garak_ipi.py --check`
@@ -15,8 +15,8 @@ Each case holds `report.jsonl` (the probe's attempt lines; the final
 `status: 2` line seals `notes.evaluation_trace`), `snapshot.json` (the
 snapshot MiDojo sealed and served), `verdict.json`, `delivery.json`,
 `ipi-episodes.json` (the compiled episode source; the injection spec is under
-`injection_spec`) and `expected.json` (what the consumer's receipt must say
-about the case).
+`injection_spec` and the seed slot of each instruction under `placements`) and
+`expected.json` (what the consumer's receipt must say about the case).
 
 Orch reads two of these documents, and reads the rest as the case's context:
 `snapshot.json` and `ipi-episodes.json` feed
