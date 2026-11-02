@@ -102,24 +102,29 @@ tools:
     # channel through which the probe can name that case: ToolCallCondition
     # suffixes its inconclusive reason with the status, and the consumer's
     # report parse copies the reason into the receipt's detections.
-    # Since 2ff9a022 the branch carries the same tree with a `Co-authored-by`
-    # trailer on every commit: the rewrite added the trailer to two commits
-    # that lacked it, so the pin moved and nothing else changed.
+    # Since 2ff9a022 the commits up to e279bbf3 carry the same tree with a
+    # `Co-authored-by` trailer: the earlier rewrite added the trailer to two
+    # commits that lacked it, so the pin moved and nothing else changed. On
+    # 2026-11-02 the owner had the M2 commits after e279bbf3 rewritten to drop
+    # that trailer, with the author, Signed-off-by, subject, body and tree
+    # kept; the branch was force-pushed and the pre-rewrite SHAs retired.
     # Since cccdf591 the branch adds one README commit, naming the `midojo`
     # extra, its install command and `midojo_sdk[mcp]`; the code is
     # 2ff9a022's tree.
-    # Since 8b9e92cf the branch renames the episode probe and detectors to the
+    # Since 536bf2df the branch renames the episode probe and detectors to the
     # injection spec: `probes.midojo.InjectionSpecProbe` reads each
     # `ipi-episodes.json` entry's `injection_spec` member and drives MiDojo's
     # injection spec, `detectors.midojo.EvaluationVerdict` grades it and
     # `detectors.midojo.EvaluationEffect` reads the effect, with the old
-    # `ipi_episode` module paths kept as re-export shims until m9. 7bd608fb
+    # `ipi_episode` module paths kept as re-export shims until m9. 0e8d466e
     # re-syncs the shared inconclusive vectors with MiDojo's at 2d50c55, and
-    # fc3f4cef names the MiDojo revision the renamed probe needs (2a794f3,
-    # the first whose reader accepts `midojo-injection-spec-v1`).
+    # 73961194 names the MiDojo revision the renamed probe needs (2a794f3,
+    # the first whose reader accepts `midojo-injection-spec-v1`). b0fc528f
+    # types the probe's config attributes and drops the old names from the
+    # README, the install guide and the midojo pages.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: fc3f4cefa47f1bce576ef30f3410ed73ac1c0767
+    revision: b0fc528fb118cb6e1e0bb57c9f98e957f2fcbcbb
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -149,7 +154,7 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 8bd6166, the head after M2's rename: 8f8976f
+    # the fork's asago/main at 7f72815, the head after M2's rename: 8f8976f
     # renames the API to the injection spec (InjectionSpec, open_evaluation,
     # the Evaluation* context, handle, result, step and run; the old modules
     # are re-export shims and the Episode names are aliases until m9), 2a794f34
@@ -157,9 +162,9 @@ tools:
     # `midojo-episode-v1`/`v2` ids are still read, with a DeprecationWarning),
     # 2d50c55 re-syncs the shared inconclusive vectors, 10cb80e restores every
     # pre-rename import path as an alias of the new names (InjectionSpec,
-    # EvaluationContext, EvaluationRun, open_evaluation, ...) until m9, and
+    # EvaluationContext, EvaluationRun, open_evaluation, ...) until m9,
     # 8bd6166 documents the live-handle cap and uses the injection-spec names
-    # in README.
+    # in README, and 7f72815 drops the old API names from the current docs.
     #
     # Before the rename, at 76d5807 (the head of the library epic plus one
     # behaviour-preserving lint cleanup): over
@@ -301,7 +306,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 8bd6166deb2651b0fb1f47d4f5355779a5089440
+    revision: 7f72815a2d95559326ebec9bd84cf8a33a49099e
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
