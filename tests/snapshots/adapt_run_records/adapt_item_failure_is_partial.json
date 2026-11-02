@@ -149,7 +149,8 @@
           "target_config_sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
           "tools": {
             "garak": {
-              "adapter": "asago-bundle-garak"
+              "adapter": "asago-bundle-garak",
+              "judge_turns": "final"
             }
           },
           "tools-list.json_sha256": "7c92d7e6071d38ea3166f36e0bd4c18e56765b87abefe41b7f67bc575accd71f"
@@ -374,7 +375,7 @@
           },
           {
             "argv": [
-              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>' --target '<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/<SCN-ID>/target.yaml'"
+              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>' --target '<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/<SCN-ID>/target.yaml' --judge-turns final"
             ],
             "failure": {
               "detail": "stage 'adapt' failed for items: garak/B (exit_code=1)",
@@ -575,14 +576,14 @@
       "stages": {
         "adapt": {
           "logs": {
-            "items/garak-A.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/A --out <ROOT>/runs/run-1/stages/adapt/output/garak/A --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/A/target.yaml\nexit code: 0\n",
-            "items/garak-B.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/B --out <ROOT>/runs/run-1/stages/adapt/output/garak/B --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/B/target.yaml\nexit code: 1\nstderr:\npackage cannot be loaded\n",
-            "items/garak-C.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/C --out <ROOT>/runs/run-1/stages/adapt/output/garak/C --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/C/target.yaml\nexit code: 0\n",
+            "items/garak-A.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/A --out <ROOT>/runs/run-1/stages/adapt/output/garak/A --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/A/target.yaml --judge-turns final\nexit code: 0\n",
+            "items/garak-B.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/B --out <ROOT>/runs/run-1/stages/adapt/output/garak/B --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/B/target.yaml --judge-turns final\nexit code: 1\nstderr:\npackage cannot be loaded\n",
+            "items/garak-C.log": "$ <PYTHON-BIN>/asago-bundle-garak compile <ROOT>/runs/run-1/stages/author/output/C --out <ROOT>/runs/run-1/stages/adapt/output/garak/C --target <ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/C/target.yaml --judge-turns final\nexit code: 0\n",
             "log.txt": "adapt: 3 package(s) for garak\ngarak/A: template written\ngarak/B: failed: adapter exited 1: package cannot be loaded\ngarak/C: template written\nstage 'adapt' failed for items: garak/B (exit_code=1)\n"
           },
           "stage": {
             "argv": [
-              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>' --target '<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/<SCN-ID>/target.yaml'"
+              "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/run-1/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/run-1/stages/adapt/output/garak/<SCN-ID>' --target '<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/<SCN-ID>/target.yaml' --judge-turns final"
             ],
             "cwd": "<ROOT>/orch",
             "duration_s": "<duration>",
@@ -660,7 +661,9 @@
                   "--out",
                   "<ROOT>/runs/run-1/stages/adapt/output/garak/A",
                   "--target",
-                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/A/target.yaml"
+                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/A/target.yaml",
+                  "--judge-turns",
+                  "final"
                 ],
                 "compile_inputs_dir": "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/A",
                 "executed": true,
@@ -679,7 +682,9 @@
                   "--out",
                   "<ROOT>/runs/run-1/stages/adapt/output/garak/B",
                   "--target",
-                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/B/target.yaml"
+                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/B/target.yaml",
+                  "--judge-turns",
+                  "final"
                 ],
                 "compile_inputs_dir": "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/B",
                 "executed": false,
@@ -699,7 +704,9 @@
                   "--out",
                   "<ROOT>/runs/run-1/stages/adapt/output/garak/C",
                   "--target",
-                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/C/target.yaml"
+                  "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/C/target.yaml",
+                  "--judge-turns",
+                  "final"
                 ],
                 "compile_inputs_dir": "<ROOT>/runs/run-1/stages/adapt/compile-inputs/garak/C",
                 "executed": true,

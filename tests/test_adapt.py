@@ -59,6 +59,8 @@ def test_each_package_compiles_into_a_template_under_its_tool(tmp_path: Path) ->
         str(author / "SCN-1"),
         "--out",
         str(output / "garak" / "SCN-1"),
+        "--judge-turns",
+        "final",
     ]
     assert result.items[0]["argv"] == compile_command.commands[0]
 
@@ -280,6 +282,8 @@ def test_the_plan_names_one_command_per_tool(tmp_path: Path) -> None:
         str(author.absolute() / "<SCN-ID>"),
         "--out",
         str(out.absolute() / "garak" / "<SCN-ID>"),
+        "--judge-turns",
+        "final",
     ]
 
 
@@ -287,7 +291,7 @@ def test_the_fingerprint_names_the_tools_and_their_adapters(tmp_path: Path) -> N
     config, _, _, runner = _setup(tmp_path)
 
     assert runner.fingerprint_inputs(config.stage("adapt")) == {
-        "tools": {"garak": {"adapter": "asago-bundle-garak"}}
+        "tools": {"garak": {"adapter": "asago-bundle-garak", "judge_turns": "final"}}
     }
     assert runner.fingerprint_repositories == ("consumer",)
 

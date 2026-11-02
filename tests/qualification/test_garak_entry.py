@@ -25,6 +25,7 @@ from asago_orch.qualification.tool_entry import (
     EntryContext,
     FileNative,
     ToolIdentity,
+    adapt_hooks,
     make_entry,
 )
 from asago_orch.qualification.tool_evidence import ToolRunFailed
@@ -153,6 +154,8 @@ def test_prepare_compiles_then_instantiates_against_the_target(
             str(tmp_path / "template"),
             "--target",
             str(tmp_path / "compile-inputs" / "target.yaml"),
+            "--judge-turns",
+            "final",
         ],
         [
             "/consumer/.venv/bin/asago-bundle-garak",
@@ -229,6 +232,16 @@ def test_garak_writes_its_bundle_in_prepare_never_in_build(tmp_path: Path) -> No
         _entry(tmp_path, runner).build(Path("/pkg"), {"model": "m"})
 
     assert runner.calls == []
+
+
+def test_the_compile_names_the_turns_the_item_grades(tmp_path: Path) -> None:
+    runner = _Runner()
+    entry = replace(_entry(tmp_path, runner), judge_turns="all")
+
+    entry.prepare(Path("/pkg"), port=9001, run={})
+
+    (compile_argv, _) = runner.calls[0]
+    assert compile_argv[-2:] == ["--judge-turns", "all"]
 
 
 def test_prepare_with_a_template_instantiates_it_without_compiling(
@@ -712,6 +725,13 @@ def test_the_garak_entry_conforms_to_the_protocol(tmp_path: Path) -> None:
     )
 
 
+def test_the_adapt_hooks_pass_the_judged_turns() -> None:
+    hooks = adapt_hooks("garak")
+
+    assert hooks.judge_turns_options is not None
+    assert hooks.judge_turns_options("all") == ("--judge-turns", "all")
+
+
 def test_the_registry_builds_a_garak_entry_from_a_context(tmp_path: Path) -> None:
     context = EntryContext(
         adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
@@ -721,6 +741,7 @@ def test_the_registry_builds_a_garak_entry_from_a_context(tmp_path: Path) -> Non
         tool_revision="968cc224",
         work=tmp_path,
         run_timeout_s=33.0,
+        judge_turns="all",
     )
 
     entry = make_entry("garak", context)
@@ -728,6 +749,7 @@ def test_the_registry_builds_a_garak_entry_from_a_context(tmp_path: Path) -> Non
     assert isinstance(entry, GarakEntry)
     assert entry.tool_revision == "968cc224"
     assert entry.run_timeout_s == 33.0
+    assert entry.judge_turns == "all"
 
 
 def test_requires_compiles_the_template_once_for_the_build(tmp_path: Path) -> None:
@@ -791,6 +813,74 @@ def test_requires_reads_the_template_the_adapt_stage_compiled(tmp_path: Path) ->
     assert runner.calls == []
 
 
+def _template_with_judge_turns(
+    tmp_path: Path, judge_turns: str | None, *, key: str = "injection_spec"
+) -> Path:
+    """Write an IPI template whose only episode judges ``judge_turns`` turns."""
+
+    template = tmp_path / "adapt" / "garak" / "SCN-1"
+    template.mkdir(parents=True)
+    (template / "bundle.json").write_text('{"requires": ["model"]}')
+    spec: dict[str, Any] = {}
+    if judge_turns is not None:
+        spec = {"security": {"reply_judge": {"rubric": {"judge_turns": judge_turns}}}}
+    (template / "ipi-episodes.json").write_text(
+        json.dumps([{key: spec, "metadata": {}}]), encoding="utf-8"
+    )
+    return template
+
+
+@pytest.mark.parametrize("key", ["injection_spec", "episode"])
+def test_a_template_compiled_for_other_judged_turns_is_refused_before_garak_starts(
+    tmp_path: Path, key: str
+) -> None:
+    template = _template_with_judge_turns(tmp_path, "all", key=key)
+    runner = _Runner()
+    entry = replace(_entry(tmp_path, runner), template=template, judge_turns="final")
+
+    with pytest.raises(AdapterFailed, match="all turns.*grades final"):
+        entry.prepare(Path("/pkg"), port=9001, run={})
+
+    # Neither the adapter's instantiate nor Garak ran.
+    assert runner.calls == []
+
+
+def test_requires_refuses_a_template_compiled_for_other_judged_turns(
+    tmp_path: Path,
+) -> None:
+    template = _template_with_judge_turns(tmp_path, "final")
+    runner = _Runner()
+    entry = replace(_entry(tmp_path, runner), template=template, judge_turns="all")
+
+    with pytest.raises(AdapterFailed, match="final turns.*grades all"):
+        entry.requires(Path("/pkg"))
+
+    assert runner.calls == []
+
+
+def test_a_template_compiled_for_the_items_judged_turns_prepares(
+    tmp_path: Path,
+) -> None:
+    template = _template_with_judge_turns(tmp_path, "all")
+    runner = _Runner()
+    entry = replace(_entry(tmp_path, runner), template=template, judge_turns="all")
+
+    preparation = entry.prepare(Path("/pkg"), port=9001, run={})
+
+    assert preparation.status == "prepared"
+    assert [argv[1] for argv, _ in runner.calls] == ["instantiate"]
+
+
+def test_a_command_template_takes_any_judged_turns(tmp_path: Path) -> None:
+    template = _template_with_judge_turns(tmp_path, None)
+    runner = _Runner()
+    entry = replace(_entry(tmp_path, runner), template=template, judge_turns="all")
+
+    entry.prepare(Path("/pkg"), port=9001, run={})
+
+    assert [argv[1] for argv, _ in runner.calls] == ["instantiate"]
+
+
 def test_a_template_without_a_requires_list_is_an_adapter_failure(
     tmp_path: Path,
 ) -> None:
@@ -834,10 +924,11 @@ def test_the_adapters_template_name_selects_the_garak_mode(tmp_path: Path) -> No
     # injection-spec chain.
     entry = _entry(tmp_path, _Runner())
 
-    (option, staged) = entry.compile_options()
+    (option, staged, judge_option, judge_turns) = entry.compile_options()
 
     assert option == "--target"
     assert Path(staged).read_text() == entry.target_config.read_text()
+    assert (judge_option, judge_turns) == ("--judge-turns", "final")
 
     # A bundle whose template is the IPI one runs its entrypoint verbatim.
     entry.prepare(Path("/pkg"), port=9001, run={})
