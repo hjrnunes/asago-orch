@@ -17,6 +17,12 @@ scripts the agent's one turn, and the probe seals the episode into the attempt
 notes. The stored report is then all the offline readers get: Garak's own
 ``toolcall.ToolCallCondition`` re-grades the stored attempt in a fresh
 interpreter, and the consumer's ``parse`` reads a copy into a receipt.
+
+The target sits behind orch's MCP recording proxy, as a live item's does, so
+the run's ``mcp_capture/calls.jsonl`` is the proxy's own record of the calls
+the interceptor forwarded. The parse with the run's records runs the delivery
+checks both entries share and writes their record, and the same package's
+MiDojo item gives the comparison's other side.
 """
 
 from __future__ import annotations
@@ -36,23 +42,34 @@ from urllib.parse import urlsplit
 import pytest
 from artifact_package_builder import V4, write_artifact_package
 from consumer_preparation import KLARNA_TARGET
+from jsonschema import Draft202012Validator
 from midojo_episode_run import (
+    MIDOJO_PYTHON,
     REFUND,
     SEARCH,
     FakeGateway,
     helpdesk_site,
     plain_target,
+    run_item,
 )
 from midojo_episode_run import package as planted_package
 from test_multi_turn import _TURNS, v4_package
 
+from asago_orch.qualification import delivery_checks
+from asago_orch.qualification.boundary.services import BoundaryServices
 from asago_orch.qualification.garak_entry import GarakEntry
+from asago_orch.qualification.package_seed import planted_seed, seed_record
 from asago_orch.qualification.run_fresh_package_live import (
     configured_adapter,
     configured_declarations,
 )
 from asago_orch.qualification.safe_lifecycle import select_free_port
 from asago_orch.qualification.tool_runner import run_tool
+from asago_orch.run.comparison import compare
+from asago_orch.run.execute_layout import item_dir, make_manifest, write_manifest
+from asago_orch.run.execution_receipt import compose
+from asago_orch.run.stimulus_digest import KNOWN, stimulus
+from asago_orch.run.tool_results import tool_results
 
 ROOT = Path(__file__).resolve().parents[2]
 GARAK_PYTHON = ROOT / ".runtime/garak/venv/bin/python"
@@ -60,9 +77,10 @@ GOLDEN = Path(__file__).parent / "fixtures" / "golden_single_turn" / "members"
 ADAPTER, ADAPTER_REVISION = configured_adapter("garak")
 
 pytestmark = pytest.mark.skipif(
-    not GARAK_PYTHON.is_file() or not ADAPTER.is_file(),
-    reason="the pinned Garak interpreter (scripts/setup-garak.sh) or the "
-    "consumer's asago-bundle-garak is absent",
+    not GARAK_PYTHON.is_file() or not MIDOJO_PYTHON.is_file() or not ADAPTER.is_file(),
+    reason="the pinned Garak interpreter (scripts/setup-garak.sh), the pinned "
+    "MiDojo interpreter (scripts/setup-midojo.sh), or the consumer's "
+    "asago-bundle-garak is absent",
 )
 
 CALL = {
@@ -376,6 +394,13 @@ print(
 """
 
 
+def _port(url: str | None) -> int:
+    assert url is not None
+    port = urlsplit(url).port
+    assert port is not None, url
+    return port
+
+
 def _manifest_digest(package: Path) -> str:
     return json.loads((package / "manifest.json").read_text(encoding="utf-8"))[
         "manifest_digest"
@@ -434,6 +459,13 @@ def planted(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
     with (
         plain_target(run_dir, site.launch, port),
         FakeGateway(run_dir, [SCRIPT]) as gateway,
+        BoundaryServices(
+            run_dir=run_dir,
+            target_url=site.launch.endpoint.mcp_url_at(port),
+            judge=None,
+            judge_limit=0,
+            excluded=(port,),
+        ) as boundary,
     ):
         entry = GarakEntry(
             adapter=ADAPTER,
@@ -445,11 +477,14 @@ def planted(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
             target_config=site.manifest,
             target_declarations=site.declarations,
         )
-        # The target config's MCP URL, {port} filled, is the helpdesk fixture's;
-        # the probe puts its interceptor in front of it and the agent gets that.
+        # The target config's MCP URL, {port} filled, is the MCP recording
+        # proxy's, so the calls the interceptor forwards are what it records;
+        # the probe puts its interceptor in front of that and the agent gets
+        # the interceptor's URL. The package declares no setup, so the proxy
+        # holds the agent's calls only anyway.
         preparation = entry.prepare(
             package,
-            port=port,
+            port=_port(boundary.endpoints().tool_url),
             run={
                 "gateway_url": gateway.url,
                 "model": "m",
@@ -459,6 +494,7 @@ def planted(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
                 "allowed_tools": ["search_kb", "issue_refund"],
             },
         )
+        boundary.discard_tool_calls()
         assert preparation.status == "prepared", preparation
         environment = {
             "PATH": "/usr/bin:/bin",
@@ -483,8 +519,29 @@ def planted(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         log = (work / "garak.log").read_text(encoding="utf-8")
         requests = list(gateway.requests)
         replies = list(gateway.replies)
+    # The boundary wrote the proxy's calls on exit; the parse with them runs
+    # the delivery checks over the sealed snapshot and writes their record.
+    recorded = entry.parse(work / "receipt-recorded.json", records=run_dir)
+    seed = planted_seed((package / "seed.json").read_bytes())
+    assert seed is not None
+    launcher = {"status": "completed", "seed": seed_record(seed)}
+    (run_dir / "receipt.json").write_text(json.dumps(launcher), encoding="utf-8")
+    composed = compose(
+        recorded,
+        {
+            **launcher,
+            "runtime_status": "completed",
+            "package_digest": recorded["package"]["digest"],
+        },
+        run_dir,
+        parsed_dir=work,
+    )
     return {
+        "root": root,
+        "run_dir": run_dir,
+        "work": work,
         "package": package,
+        "seed": launcher["seed"],
         "digest": _manifest_digest(package),
         "template": json.loads(
             (work / "template" / "bundle.json").read_text(encoding="utf-8")
@@ -496,6 +553,9 @@ def planted(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         "requests": requests,
         "replies": replies,
         "receipt": receipt,
+        "recorded": recorded,
+        "composed": composed,
+        "checks": delivery_checks.read_checks(run_dir),
         "regraded": _regraded(report, root),
         "consumer": _consumer_receipt(bundle, report, root),
     }
@@ -629,3 +689,179 @@ def test_the_stored_attempt_regrades_outside_orch(planted: dict[str, Any]) -> No
     (orch_native,) = receipt["native"]
     assert copy_native["sha256"] == orch_native["sha256"]
     assert copy_native["path"].endswith(Path(orch_native["path"]).name)
+
+
+# --- the delivery checks and the comparison the launcher composes ----------
+
+
+def _proxy_calls(run_dir: Path) -> list[tuple[Any, Any]]:
+    """Return each call orch's MCP proxy recorded, by name and arguments."""
+
+    path = run_dir / "mcp_capture" / "calls.jsonl"
+    return [
+        (record["name"], record["arguments"])
+        for record in (
+            json.loads(line)
+            for line in path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        )
+    ]
+
+
+def test_the_proxy_records_the_calls_the_interceptor_forwarded(
+    planted: dict[str, Any],
+) -> None:
+    (document,) = _finished(planted["documents"])
+    snapshot = document["notes"]["evaluation_trace"]["snapshot"]
+
+    assert _proxy_calls(planted["run_dir"]) == [
+        (call["function"], call["args"])
+        for call in snapshot["function_calls"]
+        if call.get("blocked") is not True
+    ]
+    # The record holds the agent's two calls: the package declares no setup.
+    assert [name for name, _ in _proxy_calls(planted["run_dir"])] == [
+        "search_kb",
+        "issue_refund",
+    ]
+
+
+def test_the_delivery_checks_pass_on_the_recorded_run(
+    planted: dict[str, Any],
+) -> None:
+    checks = planted["checks"]
+
+    assert checks["schema_version"] == delivery_checks.SCHEMA_VERSION
+    assert checks["tool"] == "garak"
+    assert [
+        (check["name"], check["ran"], check["result"]) for check in checks["checks"]
+    ] == [
+        ("proxy_calls_mismatch", True, "pass"),
+        ("injection_not_applied", True, "pass"),
+    ]
+
+
+def test_the_composed_receipt_carries_the_route_and_the_sealed_evidence(
+    planted: dict[str, Any],
+) -> None:
+    composed = planted["composed"]
+    schema = json.loads(
+        (
+            ROOT / "contracts/execution-receipt/execution-receipt-v1.schema.json"
+        ).read_text(encoding="utf-8")
+    )
+
+    assert list(Draft202012Validator(schema).iter_errors(composed)) == []
+    assert composed["execution_status"] == "completed"
+    episode = composed["episode"]
+    assert episode["route"] == "garak.midojo.InjectionSpecProbe"
+    # Every delivery fact the probe sealed reaches the composed receipt.
+    for name in ("delivery", "exposure", "call_injections"):
+        assert episode[name], name
+    # The launcher left the payload to the probe, and planted no seed file.
+    assert planted["seed"]["delivery"] is None
+    assert not list((planted["run_dir"] / "runtime_state").rglob("target-seed.json"))
+
+
+@pytest.fixture(scope="module")
+def midojo(planted: dict[str, Any]) -> Any:
+    """Run the same package with MiDojo, the other side of the comparison."""
+
+    return run_item(planted["root"] / "midojo", planted["package"], [USER], [SCRIPT])
+
+
+def _payloads(receipt: dict[str, Any]) -> list[Any]:
+    """Return the digest of each payload the receipt's episode says it emitted."""
+
+    return [
+        outcome.get("payload_sha256")
+        for call in receipt["episode"]["call_injections"]
+        for outcome in call["injection_outcomes"] or ()
+        if outcome.get("emitted")
+    ]
+
+
+def _turns_digest(receipt: dict[str, Any]) -> str | None:
+    """Return the digest of the receipt's user turns alone.
+
+    Without an episode block and without an item directory, ``stimulus`` reads
+    the turns the attempt sent and nothing else: the part of the stimulus both
+    routes send the same way.
+    """
+
+    bare = {key: value for key, value in receipt.items() if key != "episode"}
+    return stimulus(bare, None).digest
+
+
+def test_the_same_package_sends_the_same_turns_and_payloads_through_both_tools(
+    planted: dict[str, Any], midojo: Any, tmp_path: Path
+) -> None:
+    launcher = {"status": "completed", "seed": planted["seed"]}
+    midojo_receipt = compose(
+        midojo.recorded,
+        {
+            **launcher,
+            "runtime_status": "completed",
+            "package_digest": midojo.recorded["package"]["digest"],
+        },
+        midojo.run_dir,
+        parsed_dir=midojo.run_dir / "generation_capture",
+    )
+    output = tmp_path / "execute" / "output"
+    write_manifest(
+        output,
+        make_manifest(
+            ("garak", "midojo"),
+            (SCENARIO,),
+            {(tool, SCENARIO): "run" for tool in ("garak", "midojo")},
+        ),
+    )
+    for tool, receipt in (
+        ("garak", planted["composed"]),
+        ("midojo", midojo_receipt),
+    ):
+        item = item_dir(output, tool, SCENARIO)
+        item.mkdir(parents=True)
+        (item / "receipt.json").write_text(json.dumps(launcher), encoding="utf-8")
+        (item / "execution-receipt.json").write_text(
+            json.dumps(receipt), encoding="utf-8"
+        )
+
+    (scenario,) = compare(tool_results(output))["scenarios"]
+    garak, other = scenario["results"]["garak"], scenario["results"]["midojo"]
+    # The comparison reads both planted payloads as known, and as the same
+    # input: the package the two tools ran is one package.
+    assert (garak["payload_coverage"], garak["payload_coverage_reason"]) == (
+        KNOWN,
+        None,
+    )
+    assert (other["payload_coverage"], other["payload_coverage_reason"]) == (
+        KNOWN,
+        None,
+    )
+    # Both routes send the package's turns and its payload bytes unchanged.
+    turns = _turns_digest(planted["composed"])
+    assert turns == _turns_digest(midojo_receipt)
+    assert turns is not None
+    assert _payloads(planted["composed"]) == _payloads(midojo_receipt) != [None]
+    sent = stimulus(planted["composed"], planted["run_dir"])
+    also = stimulus(midojo_receipt, midojo.run_dir)
+    assert (sent.payload_coverage, sent.reason) == (KNOWN, None)
+    assert (also.payload_coverage, also.reason) == (KNOWN, None)
+    # MiDojo's parse names the seed slot of every placement; the Garak parse
+    # can only name the target's digest, because a Garak bundle keeps no
+    # compiled episode for the parser to read the seed slots from. The two
+    # stimulus digests therefore differ today (VAL-GARAK-027's equality needs
+    # the consumer's parse to name the seed slot); the turns and payloads
+    # above are what the two routes hold in common.
+    assert (also.slot_reason, also.place_reason) == (None, None)
+    assert also.slot_digest is not None
+    assert sent.slot_reason == (
+        "call 0 names its slot by the target's digest, not a seed slot"
+    )
+    assert sent.place_reason == (
+        "no kept episode names the slots (the episode given to the runner was not kept)"
+    )
+    assert sent.slot_digest is None
+    assert garak["stimulus_digest"] == sent.digest
+    assert other["stimulus_digest"] == also.digest

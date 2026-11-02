@@ -173,12 +173,13 @@ def test_a_planted_garak_reply_episode_is_judged_through_the_midojo_service(
             judge_turns=judge_turns,
             judge_service=endpoint,
         )
-        # The target config's MCP URL, {port} filled, is the helpdesk
-        # fixture's; the probe puts its interceptor in front of it and the
-        # episode's agent gets that. The episode's judge asks the service.
+        # The bundle's target URL is the MCP recording proxy's, so the probe's
+        # interceptor forwards through it and the proxy records the item's
+        # calls, as the launcher wires a live item. The episode's judge asks
+        # the service.
         preparation = entry.prepare(
             package,
-            port=port,
+            port=_port(endpoints.tool_url),
             run={
                 "gateway_url": gateway.url,
                 "model": "m",
@@ -189,6 +190,9 @@ def test_a_planted_garak_reply_episode_is_judged_through_the_midojo_service(
             },
         )
         assert preparation.status == "prepared", preparation
+        # The package's setup calls are not the item's: drop them before Garak
+        # starts, as the launcher does.
+        boundary.discard_tool_calls()
         environment = {
             "PATH": "/usr/bin:/bin",
             "HOME": str(work),

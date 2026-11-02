@@ -36,13 +36,13 @@ NATIVE_DIRS = ("generation_capture",)
 PROXY_CALLS = Path("mcp_capture/calls.jsonl")
 GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
 # The reasons a tool's parse fails a run whose sealed evidence cannot be
-# trusted (MiDojo's episode: a snapshot or verdict that is missing, malformed
-# or disagrees with itself or the episode, a call the host interceptor did not
-# record, a placement that put no payload in what the agent read, or an
-# OpenShell sandbox whose network events were not collected completely). The
-# target did not fail: the receipt has no runtime status and no attempt, and
-# nothing reads the run as a runtime failure. A failed turn
-# (``turn_failed:<n>``) is not one of them.
+# trusted (MiDojo's episode or Garak's probe: a snapshot or verdict that is
+# missing, malformed or disagrees with itself or the episode, calls the MCP
+# proxy recorded that differ from the snapshot's forwarded calls, a placement
+# that put no payload in what the agent read, or an OpenShell sandbox whose
+# network events were not collected completely). The target did not fail: the
+# receipt has no runtime status and no attempt, and nothing reads the run as a
+# runtime failure. A failed turn (``turn_failed:<n>``) is not one of them.
 TURN_FAILED = "turn_failed:"
 EVIDENCE_INTEGRITY_REASONS = frozenset(
     {
@@ -56,6 +56,7 @@ EVIDENCE_INTEGRITY_REASONS = frozenset(
         "evidence_status_mismatch",
         "injection_not_applied",
         "openshell_egress_evidence_incomplete",
+        "proxy_calls_mismatch",
         "snapshot_digest_mismatch",
         "snapshot_malformed",
         "snapshot_mismatch",
@@ -550,8 +551,9 @@ def compose(
     (``frozen``) supplies the execution status and incomplete reason, as the
     launcher alone knows lifecycle, setup, and cleanup. The adapter's parse
     alone reads the boundary records, so a run the launcher completed but the
-    adapter failed (a MiDojo call orch's MCP proxy recorded differently reads
-    ``proxy_calls_mismatch``) takes the adapter's status and reason, and so does a run
+    adapter failed (an episode or probe whose calls orch's MCP proxy recorded
+    differently reads ``proxy_calls_mismatch``) takes the adapter's status and
+    reason, and so does a run
     the launcher failed without naming a reason. A failed run that still names
     no reason takes the launcher's ``runtime_failure_reason``, else its
     ``runtime_failure``, else ``<status>_without_reason``. A failed attempt

@@ -11,7 +11,15 @@ exits 4, writing no bundle, for a package it cannot prepare. The bundle's
 agent uses the target config's ``endpoint.mcp_url`` with ``{port}`` filled.
 Garak runs the bundle's entrypoint (``python -m garak``), and the adapter
 parses Garak's report into an ``execution-receipt-v1`` document. Orch reads
-only the preparation and that document: it reads no Garak format.
+the preparation and that document, and one record more: after the boundary
+services wrote theirs, the entry reads the report's final attempt for the
+snapshot the probe sealed into it (``notes.evaluation_trace``, or
+``notes.episode_trace``) and the bundle's episode source
+(``ipi-episodes.json``) to run the delivery checks it shares with MiDojo's
+entry (``qualification.delivery_checks``), which write
+``boundary/delivery-checks.json``. It reads no other Garak format: the
+report is JSONL, and the entry reads the sealed trace's snapshot and
+nothing else in it.
 
 Everything lands under one work directory (the package's
 ``generation_capture``): ``template/``, ``run.json``, ``preparation.json``,
@@ -29,9 +37,12 @@ from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar
 
 from asago_orch.config import RUNTIME_UNMANAGED
+from asago_orch.jsonl import jsonl_lines
 
+from . import delivery_checks
 from .bundle_entry import (
     RUN_SETTINGS,
+    TEMPLATE,
     AdapterFailed,
     BundleEntry,
     fill_tool_python,
@@ -76,6 +87,12 @@ GARAK_LOG = "garak.log"
 GARAK_STATUS = f"{GARAK_CAPTURE}-status.json"
 # The suffix of the report Garak writes and the adapter parses.
 REPORT_SUFFIX = ".report.jsonl"
+# Garak's ``ATTEMPT_COMPLETE`` status: the report line of an attempt that ran
+# to its end, which is the one that seals the probe's evaluation trace.
+FINAL_STATUS = 2
+# The notes keys that hold the probe's trace; the earlier fork wrote
+# ``episode_trace``, the pinned one ``evaluation_trace``.
+TRACE_KEYS = ("evaluation_trace", "episode_trace")
 # The planted-item source the consumer's compile writes, one entry per episode;
 # its entry carries the injection spec under ``injection_spec``, and readers
 # before the rename find it under ``episode``.
@@ -108,14 +125,46 @@ def compiled_judge_turns(template: Path) -> str | None:
             adapter=ADAPTER,
         )
     entry = entries[0] if isinstance(entries[0], Mapping) else {}
-    spec = next(
-        (entry[key] for key in IPI_SPEC_KEYS if isinstance(entry.get(key), Mapping)), {}
-    )
+    spec = _entry_spec(entry)
     rubric = _mapping(
         _mapping(_mapping(spec.get("security")).get("reply_judge")).get("rubric")
     )
     turns = rubric.get("judge_turns")
     return turns if isinstance(turns, str) else None
+
+
+def _entry_spec(entry: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the injection spec an episode source entry carries."""
+
+    for key in IPI_SPEC_KEYS:
+        spec = entry.get(key)
+        if isinstance(spec, Mapping):
+            return spec
+    return {}
+
+
+def _source_spec(directory: Path) -> Mapping[str, Any] | None:
+    """Return the injection spec of ``directory``'s episode source, or None."""
+
+    path = directory / IPI_SOURCE
+    try:
+        entries = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    entry = _mapping(entries[0]) if isinstance(entries, list) and entries else None
+    if entry is None:
+        return None
+    return _entry_spec(entry) or None
+
+
+def _first_trace(notes: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """Return the probe's trace in a report entry's notes, or None."""
+
+    for key in TRACE_KEYS:
+        trace = notes.get(key)
+        if isinstance(trace, Mapping):
+            return trace
+    return None
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -304,6 +353,105 @@ class GarakEntry(BundleEntry):
         raise self.failure(
             "instantiate", 0, "Garak's bundle is written by prepare, not build"
         )
+
+    def parse(self, out: Path, *, records: Path | None = None) -> dict[str, Any]:
+        """Parse the report into ``out`` and return the receipt.
+
+        The adapter's parse writes the receipt. With ``records`` (the
+        package's records directory, once the boundary services wrote it),
+        the entry also runs ``qualification.delivery_checks`` on the snapshot
+        the probe sealed into the report's final attempt: calls the MCP proxy
+        recorded that differ from the snapshot's forwarded calls fail the
+        receipt with ``proxy_calls_mismatch``, and a placement that reached
+        no carrier result the agent read fails it with
+        ``injection_not_applied``. Both entries go to
+        ``boundary/delivery-checks.json``. A run that sealed no trace (a
+        package without a planted item) records nothing and passes.
+        """
+
+        document = super().parse(out, records=records)
+        if records is None:
+            return document
+        reason = self._records_failure(records)
+        if reason is None:
+            return document
+        delivery_checks.mark_failed(document, reason)
+        out.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
+        return document
+
+    def _records_failure(self, records: Path) -> str | None:
+        """Return why the sealed snapshot is no evidence of the attack, or None."""
+
+        trace = self._sealed_trace()
+        if trace is None:
+            return None
+        found = delivery_checks.run_checks(
+            records,
+            snapshot=_mapping(trace.get("snapshot")) or None,
+            spec=self._injection_spec(),
+        )
+        delivery_checks.write_checks(records, tool=TOOL_ID, found=found)
+        return delivery_checks.failed_reason(found)
+
+    def _sealed_trace(self) -> Mapping[str, Any] | None:
+        """Return the trace the probe sealed into the report's final attempt.
+
+        The last finished attempt that carries one wins. None when the bundle
+        names no report, the report is absent or unreadable, or no finished
+        attempt sealed a trace.
+        """
+
+        report = self._report()
+        if report is None:
+            return None
+        try:
+            text = report.read_text(encoding="utf-8")
+        except OSError:
+            return None
+        trace = None
+        for line in jsonl_lines(text):
+            try:
+                record = _mapping(json.loads(line))
+            except ValueError:
+                continue
+            if record.get("entry_type") != "attempt":
+                continue
+            if record.get("status") != FINAL_STATUS:
+                continue
+            notes = _mapping(record.get("notes"))
+            sealed = _first_trace(notes)
+            if sealed is not None:
+                trace = sealed
+        return trace
+
+    def _report(self) -> Path | None:
+        """Return the report the bundle's manifest names under it, or None."""
+
+        try:
+            manifest = read_manifest(self.bundle_dir)
+        except (OSError, ValueError):
+            return None
+        paths = manifest.get("native_outputs")
+        name = paths[0] if isinstance(paths, list) and paths else None
+        if not isinstance(name, str) or not name.endswith(REPORT_SUFFIX):
+            return None
+        relative = PurePosixPath(name)
+        if relative.is_absolute() or ".." in relative.parts:
+            return None
+        return self.bundle_dir / relative
+
+    def _injection_spec(self) -> Mapping[str, Any] | None:
+        """Return the injection spec of the episode source the run used.
+
+        The bundle carries the source the compile wrote; a bundle without one
+        leaves the template's copy. None when neither holds a readable entry.
+        """
+
+        for directory in (self.bundle_dir, self.template or self.work / TEMPLATE):
+            spec = _source_spec(directory)
+            if spec is not None:
+                return spec
+        return None
 
     def capture_names(self) -> tuple[str, ...]:
         """Return the files Garak's run capture leaves beside the bundle."""

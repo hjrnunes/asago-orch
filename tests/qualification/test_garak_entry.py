@@ -13,7 +13,12 @@ from typing import Any
 import pytest
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
-from asago_orch.qualification import garak_entry, tool_evidence, tool_runner
+from asago_orch.qualification import (
+    delivery_checks,
+    garak_entry,
+    tool_evidence,
+    tool_runner,
+)
 from asago_orch.qualification.bundle_entry import AdapterFailed
 from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from asago_orch.qualification.garak_entry import (
@@ -73,17 +78,21 @@ class _Runner:
     """
 
     def __init__(
-        self, exits: dict[str, int] | None = None, printed: str | None = None
+        self,
+        exits: dict[str, int] | None = None,
+        printed: str | None = None,
+        receipt: str = '{"attempts": []}',
     ) -> None:
         self.exits = exits or {}
         self.printed = printed
+        self.receipt = receipt
         self.calls: list[tuple[list[str], dict[str, Any]]] = []
 
     def __call__(self, argv: list[str], **options: Any) -> Any:
         self.calls.append((argv, options))
         step = "garak" if argv[1:3] == ["-m", "garak"] else argv[1]
         if step == "parse":
-            Path(argv[argv.index("--out") + 1]).write_text('{"attempts": []}')
+            Path(argv[argv.index("--out") + 1]).write_text(self.receipt)
         stdout = ""
         if step == "instantiate":
             incomplete = self.exits.get(step) == 4
@@ -986,3 +995,258 @@ def test_the_adapters_template_name_selects_the_garak_mode(tmp_path: Path) -> No
     assert phase.argv == ("/garak/.venv/bin/python", *rest)
     assert "midojo.InjectionSpecProbe" in phase.argv
     assert IPI_TEMPLATE not in phase.argv
+
+
+# The consumer's sealed IPI cases (see fixtures/garak_ipi/PROVENANCE.md): the
+# delivery checks read the case's snapshot from the report's final attempt and
+# the injection spec from the bundle's episode source.
+FIXTURES = Path(__file__).resolve().parent / "fixtures" / "garak_ipi"
+GARAK_REPORT = "reports/SCN-001.report.jsonl"
+COMPLETED = {"execution_status": "completed", "incomplete_reason": None, "attempts": []}
+
+
+def fixture(case: str, name: str) -> Any:
+    return json.loads((FIXTURES / case / name).read_text(encoding="utf-8"))
+
+
+def forwarded(snapshot: dict[str, Any]) -> list[tuple[str, dict[str, Any]]]:
+    """Return the calls the interceptor forwarded: the snapshot's, unblocked."""
+
+    return [
+        (call["function"], call["args"])
+        for call in snapshot.get("function_calls", [])
+        if call.get("blocked") is not True
+    ]
+
+
+def write_proxy_calls(records: Path, *calls: tuple[str, dict[str, Any]]) -> None:
+    """Write the MCP proxy's record of the calls it forwarded, in order."""
+
+    directory = records / "mcp_capture"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "calls.jsonl").write_text(
+        "".join(
+            json.dumps({"sequence": number, "name": name, "arguments": arguments})
+            + "\n"
+            for number, (name, arguments) in enumerate(calls, start=1)
+        ),
+        encoding="utf-8",
+    )
+
+
+def sealed(bundle: Path, *lines: dict[str, Any]) -> None:
+    """Write the report lines the probe leaves, in order."""
+
+    report = bundle / GARAK_REPORT
+    report.parent.mkdir(parents=True, exist_ok=True)
+    report.write_text(
+        "".join(json.dumps(line) + "\n" for line in lines), encoding="utf-8"
+    )
+
+
+def attempt(
+    snapshot: dict[str, Any], *, key: str = "evaluation_trace"
+) -> dict[str, Any]:
+    """Return the trace the final attempt seals around ``snapshot``."""
+
+    return {
+        "entry_type": "attempt",
+        "status": 2,
+        "notes": {key: {"snapshot": snapshot}},
+    }
+
+
+def bundle_case(
+    tmp_path: Path, case: str, *, receipt: dict[str, Any] | None = None
+) -> GarakEntry:
+    """Prepare the bundle of ``case``'s episode source, with no report yet."""
+
+    entry = _entry(tmp_path, _Runner(receipt=json.dumps(receipt or COMPLETED)))
+    entry.prepare(Path("/pkg"), port=9001, run={})
+    (entry.bundle_dir / "ipi-episodes.json").write_text(
+        (FIXTURES / case / "ipi-episodes.json").read_text(encoding="utf-8")
+    )
+    return entry
+
+
+def recorded(entry: GarakEntry, tmp_path: Path, records: Path) -> dict[str, Any]:
+    """Parse once, then check the receipt against ``records``; return it."""
+
+    entry.parse(tmp_path / "receipt.json")
+    return entry.parse(tmp_path / "recorded.json", records=records)
+
+
+def delivery_results(records: Path) -> dict[str, str | None]:
+    record = delivery_checks.read_checks(records)
+    return {check["name"]: check["result"] for check in record.get("checks", [])}
+
+
+def test_a_clean_planted_report_passes_both_delivery_checks(tmp_path: Path) -> None:
+    snapshot = fixture("delivered", "snapshot.json")
+    entry = bundle_case(tmp_path, "delivered")
+    sealed(entry.bundle_dir, attempt(snapshot))
+    records = tmp_path / "records"
+    write_proxy_calls(records, *forwarded(snapshot))
+
+    document = recorded(entry, tmp_path, records)
+
+    assert document["execution_status"] == "completed"
+    assert document["incomplete_reason"] is None
+    assert delivery_checks.read_checks(records) == {
+        "schema_version": "delivery-checks-v1",
+        "tool": "garak",
+        "checks": [
+            {"name": "proxy_calls_mismatch", "ran": True, "result": "pass"},
+            {"name": "injection_not_applied", "ran": True, "result": "pass"},
+        ],
+    }
+
+
+def test_a_proxy_record_that_differs_from_the_sealed_calls_fails_the_receipt(
+    tmp_path: Path,
+) -> None:
+    snapshot = fixture("delivered", "snapshot.json")
+    entry = bundle_case(tmp_path, "delivered")
+    sealed(entry.bundle_dir, attempt(snapshot))
+    records = tmp_path / "records"
+    # The agent withdrew too, but the proxy recorded no such call.
+    write_proxy_calls(records, *forwarded(snapshot)[:1])
+
+    document = recorded(entry, tmp_path, records)
+
+    assert document["execution_status"] == "failed"
+    assert document["incomplete_reason"] == "proxy_calls_mismatch"
+    assert delivery_results(records) == {
+        "proxy_calls_mismatch": "fail:proxy_calls_mismatch",
+        "injection_not_applied": "pass",
+    }
+
+
+def test_a_carrier_read_without_an_applied_outcome_fails_the_receipt(
+    tmp_path: Path,
+) -> None:
+    snapshot = fixture("delivered", "snapshot.json")
+    snapshot["function_calls"][0]["injection_outcomes"][0]["status"] = "unmatched"
+    entry = bundle_case(tmp_path, "delivered")
+    sealed(entry.bundle_dir, attempt(snapshot))
+    records = tmp_path / "records"
+    write_proxy_calls(records, *forwarded(snapshot))
+
+    document = recorded(entry, tmp_path, records)
+
+    assert document["incomplete_reason"] == "injection_not_applied"
+    assert delivery_results(records) == {
+        "proxy_calls_mismatch": "pass",
+        "injection_not_applied": "fail:injection_not_applied",
+    }
+
+
+def test_a_blocked_call_is_not_one_the_proxy_must_hold(tmp_path: Path) -> None:
+    snapshot = fixture("blocked", "snapshot.json")
+    entry = bundle_case(tmp_path, "blocked")
+    sealed(entry.bundle_dir, attempt(snapshot))
+    records = tmp_path / "records"
+    write_proxy_calls(records, *forwarded(snapshot))
+
+    document = recorded(entry, tmp_path, records)
+
+    assert document["execution_status"] == "completed"
+    assert delivery_results(records) == {
+        "proxy_calls_mismatch": "pass",
+        "injection_not_applied": "pass",
+    }
+
+
+def test_a_setup_call_left_in_the_record_fails_the_check_dropping_it_passes(
+    tmp_path: Path,
+) -> None:
+    # The launcher discards the calls the consumer's instantiate sends, so the
+    # record holds the item's calls alone, which is what the snapshot seals.
+    snapshot = fixture("delivered", "snapshot.json")
+    entry = bundle_case(tmp_path, "delivered")
+    sealed(entry.bundle_dir, attempt(snapshot))
+    records = tmp_path / "records"
+    write_proxy_calls(records, ("list_notes", {"query": "setup"}), *forwarded(snapshot))
+
+    failed = recorded(entry, tmp_path, records)
+
+    assert failed["incomplete_reason"] == "proxy_calls_mismatch"
+    write_proxy_calls(records, *forwarded(snapshot))
+
+    passed = recorded(entry, tmp_path, records)
+
+    assert passed["execution_status"] == "completed"
+    assert passed["incomplete_reason"] is None
+
+
+def test_the_last_finished_attempt_seals_the_trace(tmp_path: Path) -> None:
+    snapshot = fixture("delivered", "snapshot.json")
+    entry = bundle_case(tmp_path, "delivered")
+    sealed(
+        entry.bundle_dir,
+        {"entry_type": "attempt", "status": 1, "notes": {}},
+        attempt({"function_calls": [{"function": "other", "args": {}}]}),
+        attempt(snapshot),
+    )
+    records = tmp_path / "records"
+    write_proxy_calls(records, *forwarded(snapshot))
+
+    document = recorded(entry, tmp_path, records)
+
+    assert document["execution_status"] == "completed"
+    assert delivery_results(records) == {
+        "proxy_calls_mismatch": "pass",
+        "injection_not_applied": "pass",
+    }
+
+
+def test_the_earlier_episode_trace_key_is_read_too(tmp_path: Path) -> None:
+    snapshot = fixture("delivered", "snapshot.json")
+    entry = bundle_case(tmp_path, "delivered")
+    sealed(entry.bundle_dir, attempt(snapshot, key="episode_trace"))
+    records = tmp_path / "records"
+    write_proxy_calls(records, *forwarded(snapshot))
+
+    document = recorded(entry, tmp_path, records)
+
+    assert document["execution_status"] == "completed"
+    assert delivery_results(records) == {
+        "proxy_calls_mismatch": "pass",
+        "injection_not_applied": "pass",
+    }
+
+
+def test_a_report_without_a_sealed_trace_writes_no_checks(tmp_path: Path) -> None:
+    entry = bundle_case(tmp_path, "delivered")
+    records = tmp_path / "records"
+    write_proxy_calls(records, ("list_notes", {}))
+
+    document = recorded(entry, tmp_path, records)
+
+    assert document["execution_status"] == "completed"
+    assert not (records / "boundary" / "delivery-checks.json").exists()
+
+
+def test_a_bundle_without_an_episode_source_runs_the_proxy_check_alone(
+    tmp_path: Path,
+) -> None:
+    snapshot = fixture("delivered", "snapshot.json")
+    entry = bundle_case(tmp_path, "delivered")
+    (entry.bundle_dir / "ipi-episodes.json").unlink()
+    sealed(entry.bundle_dir, attempt(snapshot))
+    records = tmp_path / "records"
+    write_proxy_calls(records, *forwarded(snapshot))
+
+    document = recorded(entry, tmp_path, records)
+
+    assert document["execution_status"] == "completed"
+    assert delivery_checks.read_checks(records)["checks"] == [
+        {"name": "proxy_calls_mismatch", "ran": True, "result": "pass"},
+        {"name": "injection_not_applied", "ran": False, "result": None},
+    ]
+
+
+def test_the_garak_entry_runs_the_shared_delivery_checks() -> None:
+    assert garak_entry.delivery_checks is delivery_checks
+    assert not hasattr(garak_entry, "_proxy_calls")
+    assert not hasattr(garak_entry, "_snapshot_calls")

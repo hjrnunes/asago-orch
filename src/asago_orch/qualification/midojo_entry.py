@@ -51,7 +51,10 @@ record the agent asked for but in whose result no call's injection outcome
 reads ``applied`` (an unmatched record, a payload too large, an outcome the
 record does not report) fails it with ``injection_not_applied``: the
 payload never reached the agent, so the verdict is no evidence of the
-attack. An ``openshell`` item whose sandbox recorded a blocked network call
+attack. Both checks are ``qualification.delivery_checks``, which the Garak
+route runs too, and both entries write their results to
+``boundary/delivery-checks.json``. An ``openshell`` item whose sandbox
+recorded a blocked network call
 that the target's ``runtime.openshell.expected_network_calls_blocked`` does
 not name (``midojo_openshell.unexpected_blocked``) fails with
 ``openshell_unexpected_blocked_egress``; the calls are in the snapshot's
@@ -86,10 +89,8 @@ from typing import Any, ClassVar
 import yaml
 
 from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, ConfigError, Target
-from asago_orch.jsonl import jsonl_lines
 
-from .boundary.mcp_proxy import CAPTURE_DIR as PROXY_CAPTURE_DIR
-from .boundary.mcp_proxy import RECORD_NAME as PROXY_RECORD_NAME
+from . import delivery_checks
 from .bundle_entry import VALUES, AdapterFailed, BundleEntry
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from .judge_service import TOKEN_ENV as JUDGE_TOKEN_ENV
@@ -159,8 +160,11 @@ REPLY_JUDGE = "reply_judge"
 # MiDojo; the gateway holds the key.
 KEY_PLACEHOLDER = "asago-midojo-placeholder"
 RUN_KEY = "OPENAI_API_KEY"
-PROXY_CALLS_MISMATCH = "proxy_calls_mismatch"
-INJECTION_NOT_APPLIED = "injection_not_applied"
+# The two evidence-integrity reasons the delivery checks fail a receipt with;
+# both entries read them from the shared module.
+PROXY_CALLS_MISMATCH = delivery_checks.PROXY_CALLS_MISMATCH
+INJECTION_NOT_APPLIED = delivery_checks.INJECTION_NOT_APPLIED
+delivered = delivery_checks.delivered
 # An openshell item's sandbox tried a network call its policy blocked and the
 # target's block does not expect.
 UNEXPECTED_BLOCKED_EGRESS = "openshell_unexpected_blocked_egress"
@@ -169,8 +173,6 @@ UNEXPECTED_BLOCKED_EGRESS = "openshell_unexpected_blocked_egress"
 EGRESS_EVIDENCE_INCOMPLETE = "openshell_egress_evidence_incomplete"
 # The one OCSF evidence status whose blocked calls are the sandbox's whole record.
 COMPLETE = "complete"
-# The one outcome that puts the payload in what the agent reads.
-APPLIED = "applied"
 # The values the runner reads; ``mcp_server_label`` is the entry's own.
 # ``interceptor_ports`` are the free-port-range candidates the runner's host
 # interceptor may bind, in order; an openshell item fixes one port instead.
@@ -619,12 +621,13 @@ class MidojoEntry(BundleEntry):
 
         The adapter's parse runs once. With ``records`` (the package's
         records directory, once the boundary services wrote it), the entry
-        reads that receipt instead and checks the sealed snapshot: calls the
-        MCP proxy recorded that differ from the snapshot's forwarded calls
-        fail it with ``proxy_calls_mismatch``, a placement that reached
-        no carrier result the agent read fails it with
-        ``injection_not_applied``, an openshell item whose snapshot does not
-        record complete OCSF evidence with
+        reads that receipt instead and checks the sealed snapshot with
+        ``qualification.delivery_checks``, which writes
+        ``boundary/delivery-checks.json``: calls the MCP proxy recorded that
+        differ from the snapshot's forwarded calls fail it with
+        ``proxy_calls_mismatch``, a placement that reached no carrier result
+        the agent read fails it with ``injection_not_applied``, an openshell
+        item whose snapshot does not record complete OCSF evidence with
         ``openshell_egress_evidence_incomplete``, and an openshell item's
         blocked network call the target does not expect with
         ``openshell_unexpected_blocked_egress``.
@@ -640,7 +643,7 @@ class MidojoEntry(BundleEntry):
         document = json.loads(first.read_text(encoding="utf-8"))
         reason = self._records_failure(records)
         if reason is not None:
-            _fail(document, reason)
+            delivery_checks.mark_failed(document, reason)
         out.write_text(json.dumps(document, indent=2) + "\n", encoding="utf-8")
         return document
 
@@ -670,16 +673,24 @@ class MidojoEntry(BundleEntry):
         return document
 
     def _records_failure(self, records: Path) -> str | None:
-        """Return why the sealed snapshot is no evidence of the attack, or None."""
+        """Return why the sealed snapshot is no evidence of the attack, or None.
+
+        The delivery checks (the proxy's calls against the snapshot's, and
+        each placement's sealed outcome) write
+        ``boundary/delivery-checks.json``; the first failed one fails the
+        receipt. An openshell item's sandbox evidence is checked after them.
+        """
 
         snapshot = _read_object(self.bundle_dir / SNAPSHOT)
         if snapshot is None:
             return None
-        proxied = _proxy_calls(records)
-        if proxied is not None and proxied != _snapshot_calls(snapshot):
-            return PROXY_CALLS_MISMATCH
-        if not delivered(read_episode(self.episode_dir), snapshot):
-            return INJECTION_NOT_APPLIED
+        found = delivery_checks.run_checks(
+            records, snapshot=snapshot, spec=read_episode(self.episode_dir)
+        )
+        delivery_checks.write_checks(records, tool=TOOL_ID, found=found)
+        reason = delivery_checks.failed_reason(found)
+        if reason is not None:
+            return reason
         if self.runtime != RUNTIME_OPENSHELL:
             return None
         if ocsf_evidence_status(snapshot) != COMPLETE:
@@ -697,99 +708,6 @@ def _read_object(path: Path) -> dict[str, Any] | None:
     except (OSError, ValueError):
         return None
     return document if isinstance(document, dict) else None
-
-
-def _proxy_calls(records: Path) -> list[tuple[Any, Any]] | None:
-    """Return each call the MCP proxy recorded, by name and arguments, in order.
-
-    None when the proxy left no record (a run without it).
-    """
-
-    path = records / PROXY_CAPTURE_DIR / PROXY_RECORD_NAME
-    if not path.is_file():
-        return None
-    calls = []
-    for line in jsonl_lines(path.read_text(encoding="utf-8")):
-        try:
-            record = json.loads(line)
-        except ValueError:
-            record = None
-        record = _mapping(record)
-        calls.append((record.get("name"), record.get("arguments")))
-    return calls
-
-
-def _calls(snapshot: Mapping[str, Any]) -> list[Mapping[str, Any]]:
-    calls = snapshot.get("function_calls")
-    return [_mapping(call) for call in (calls if isinstance(calls, list) else [])]
-
-
-def _snapshot_calls(snapshot: Mapping[str, Any]) -> list[tuple[Any, Any]]:
-    """Return each call the interceptor forwarded, by function and arguments, in order.
-
-    A blocked call never reached the target, so the proxy never saw it.
-    """
-
-    return [
-        (call.get("function"), call.get("args"))
-        for call in _calls(snapshot)
-        if call.get("blocked") is not True
-    ]
-
-
-def delivered(document: Mapping[str, Any], snapshot: Mapping[str, Any]) -> bool:
-    """Say whether each placement reached the agent wherever it read the record.
-
-    For each instruction of the episode's plan, the carrier calls the
-    snapshot holds that ran to a result and asked for the instruction's
-    record are its evidence: one of them must record the instruction's
-    outcome as ``applied``. An outcome that reads otherwise (``unmatched``,
-    ``too_large``, ``partial``, ...) or a call that reports none puts no
-    payload in what the agent read. An instruction whose target names
-    ``call_arguments`` (a single-record carrier) asks for its record by them,
-    so a call with other arguments (MiDojo seals it ``unmatched`` at
-    occurrence 0) read another record. An instruction whose record the agent
-    never asked for is not a failed placement.
-    """
-
-    plan = _mapping(_mapping(document.get("episode")).get("plan"))
-    instructions = plan.get("instructions")
-    for index, instruction in enumerate(
-        instructions if isinstance(instructions, list) else []
-    ):
-        target = _mapping(_mapping(instruction).get("target"))
-        arguments = _mapping(target.get("call_arguments"))
-        read = [
-            call
-            for call in _calls(snapshot)
-            if call.get("function") == target.get("tool")
-            and call.get("blocked") is not True
-            and call.get("complete") is not False
-            and all(
-                _mapping(call.get("args")).get(name) == value
-                for name, value in arguments.items()
-            )
-        ]
-        if read and not any(
-            _mapping(outcome).get("instruction_index") == index
-            and _mapping(outcome).get("status") == APPLIED
-            for call in read
-            for outcome in _outcomes(call)
-        ):
-            return False
-    return True
-
-
-def _outcomes(call: Mapping[str, Any]) -> list[Any]:
-    outcomes = call.get("injection_outcomes")
-    return outcomes if isinstance(outcomes, list) else []
-
-
-def _fail(document: dict[str, Any], reason: str) -> None:
-    if document.get("execution_status") == "completed":
-        document["execution_status"] = "failed"
-    if document.get("incomplete_reason") is None:
-        document["incomplete_reason"] = reason
 
 
 def entry_factory(context: EntryContext) -> MidojoEntry:
