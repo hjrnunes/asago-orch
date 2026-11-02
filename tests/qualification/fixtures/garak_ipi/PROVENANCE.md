@@ -4,7 +4,7 @@ These seven case directories are a byte-for-byte copy of the consumer's
 fixtures for the Garak route's planted-item receipt:
 
 - Source: `asago-artifact-generator`, `packages/asago-bundle-garak/tests/fixtures/ipi/`
-- Source commit: `b08d030` (`fix(bundle-garak): name the seed slot in the planted receipt`)
+- Source commit: `30b25ec` (`fix(bundle-garak): refuse a seal the reader cannot verify`)
 - Generator: `asago-artifact-generator/tools/fixture-generators/garak_ipi.py`,
   which reseals every case with the MiDojo interpreter the consumer pins. Run
   `../midojo/.venv/bin/python tools/fixture-generators/garak_ipi.py --check`
