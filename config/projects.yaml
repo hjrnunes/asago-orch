@@ -154,7 +154,7 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 7f72815, the head after M2's rename: 8f8976f
+    # the fork's asago/main at 7b2ca52, the head after M2's rename: 8f8976f
     # renames the API to the injection spec (InjectionSpec, open_evaluation,
     # the Evaluation* context, handle, result, step and run; the old modules
     # are re-export shims and the Episode names are aliases until m9), 2a794f34
@@ -164,7 +164,9 @@ tools:
     # pre-rename import path as an alias of the new names (InjectionSpec,
     # EvaluationContext, EvaluationRun, open_evaluation, ...) until m9,
     # 8bd6166 documents the live-handle cap and uses the injection-spec names
-    # in README, and 7f72815 drops the old API names from the current docs.
+    # in README, 7f72815 drops the old API names from the current docs, and
+    # 7b2ca52 names the capture-reporting test helper for the evaluation it
+    # opens.
     #
     # Before the rename, at 76d5807 (the head of the library epic plus one
     # behaviour-preserving lint cleanup): over
@@ -306,7 +308,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 7f72815a2d95559326ebec9bd84cf8a33a49099e
+    revision: 7b2ca523638424275a97298fb00215fd563db686
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
