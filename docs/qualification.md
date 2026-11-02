@@ -595,8 +595,12 @@ the launcher runs it as a subprocess, and everything lands in
    reads it: the adapter parses only the `.report.jsonl` its bundle names in
    `native_outputs`, and neither `bundle_digest` nor `native` lists the page.
 4. `asago-bundle-garak parse bundle/ --out adapter-receipt.json` turns the
-   report into one `execution-receipt-v1` attempt. Orch reads only that
-   document; it reads no Garak format. The consumer refuses a report outside
+   report into one `execution-receipt-v1` attempt. Orch reads that document
+   for the item's evidence and detections, and reads the report's last
+   finished attempt for its own delivery records check: that attempt's
+   `notes.evaluation_trace` (or `episode_trace`) snapshot, beside the
+   bundle's `ipi-episodes.json` (see "The delivery checks"). Orch reads no
+   other Garak format. The consumer refuses a report outside
    the receipt's directory, so both files live in the item's
    `generation_capture/`: the receipt beside `bundle/reports/<SCN>.report.jsonl`.
 
@@ -677,6 +681,11 @@ a MiDojo openshell item counts from the sandbox gateway's log in its sealed
 snapshot instead);
 `adapter-receipt-recorded.json` is what `execution-receipt.json` and
 `scripts/receipt_replay.py` compose from.
+The parse runs orch's delivery checks against the seal as well: the report's
+last finished attempt gives the snapshot, and the bundle's `ipi-episodes.json`
+gives the injection spec. A mismatch fails the item the way a MiDojo item
+fails (see "The delivery checks"), and either tool's item keeps the result in
+`boundary/delivery-checks.json`.
 The launcher writes `execution-receipt.json` from it: the adapter supplies
 `tool`, `bundle_digest`, `target`, `attempts`, and `native`; the launcher's
 `receipt.json` supplies the execution status and incomplete reason. A run the
@@ -878,6 +887,9 @@ directory, even when the run fails:
 | `boundary/judge-exchanges.jsonl` | One line per judge request sent: `sequence`, `key`, `model`, `messages`, `source` (`upstream`, `replay`, `miss`, or `refused`, past the item's judge cap: see Judge cap), `status`, `reply`, `error`, `attempt` (2 for the proxy's retry) |
 | `boundary/gateway-accounting.json` | `POST /v1/responses` lines counted from the scrubbed `runtime_state/gateway/service.log`, by status, beside `expected_request_count` (one per planned turn when Garak's run completed, else null) and `matches_expected` |
 
+The entry adds one record after the parse, `boundary/delivery-checks.json`,
+with the result of its delivery checks (see "The delivery checks").
+
 The gateway count is the gate on generation requests: a run that completed
 fails when the gateway served any other number of Responses requests, or
 when the log is missing, with `runtime_failure:
@@ -886,6 +898,37 @@ complete records its count without enforcing it.
 
 The launcher scrubs the profile's endpoint, its host, and its key from the
 judge record before writing it. Each record file has mode 0600.
+
+### The delivery checks
+
+Once the records parse has run, both entries check the tool's sealed evidence
+against the proxy's record, through one module
+(`asago_orch.qualification.delivery_checks`):
+
+| Check | Inputs | Fails when |
+| --- | --- | --- |
+| `proxy_calls_mismatch` | the proxy's `mcp_capture/calls.jsonl` and the snapshot's `function_calls` | the calls differ by function and arguments, in order. A blocked call never reached the proxy, so it counts on neither side |
+| `injection_not_applied` | the injection spec's `plan` and the snapshot's `injection_outcomes` | a carrier call the agent made read the record an instruction targets, and none of the calls' outcomes for that instruction reads `applied` (`unmatched`, `too_large`, `partial`, a completed call with no outcome, ...): the payload never reached what the agent read |
+
+An instruction's carrier is its plan `target`'s `tool`; a target that names
+`call_arguments` asks for its record by them, so a call with other arguments
+read another record. An instruction whose record the agent never asked for is
+no failed placement: without a carrier read there is no evidence to judge.
+
+The consumer's setup calls are not the item's. The launcher discards the calls
+an adapter makes while it prepares a package before the run starts
+(`discard_tool_calls`), and MiDojo's preparation runs straight to the target's
+URL, so neither reaches the proxy's record.
+
+The entry writes what it ran to the item's `boundary/delivery-checks.json`,
+beside the proxy's records: `schema_version` (`delivery-checks-v1`), `tool`,
+and one `checks` entry per check with `name`, `ran` and `result` (`pass`, or
+`fail:<reason>`). A check without its input did not run (`ran: false`,
+`result: null`), and an item where no check ran writes no file. A failed check
+fails the receipt with its reason as `incomplete_reason`, through
+`EVIDENCE_INTEGRITY_REASONS`: the evidence failed, not the target, so the
+receipt keeps no runtime status and no attempt. The receipt's own shape is
+unchanged.
 
 ### Model requests
 
@@ -1297,16 +1340,12 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   calls.
 - **Records.** Once the boundary services wrote their records,
   `MidojoEntry.parse` (called with the records directory) reads the one
-  parsed receipt again rather than running the adapter twice, and checks
-  the sealed snapshot, unless the adapter already failed the receipt: calls
-  the MCP proxy recorded that differ, by name and arguments in order, from
-  the snapshot's forwarded `function_calls` (a blocked call never reached
-  the proxy) fail it with `proxy_calls_mismatch`; a seed item whose carrier
-  the agent called, but in none of whose sealed results the instruction's
-  outcome is `applied` (`unmatched`, `too_large`, `partial`, or no outcome
-  recorded), fails it with `injection_not_applied`: the payload never
-  reached what the agent read, so the verdict is no evidence of the attack.
-  A carrier the agent never called is no failed placement.
+  parsed receipt again rather than running the adapter twice and runs the
+  delivery checks over the sealed snapshot (see "The delivery checks"),
+  unless the adapter already failed the receipt. A mismatch fails the item
+  with `proxy_calls_mismatch`; a carrier read without an `applied` outcome
+  fails it with `injection_not_applied`: the payload never reached what the
+  agent read, so the verdict is no evidence of the attack.
 - **Failure reasons.** Besides `turn_failed:<n>` (a turn without a reply:
   `runtime_status: failed`, and the receipt keeps the attempt with the turns
   MiDojo sent and MiDojo's verdict unchanged), the adapter names evidence it

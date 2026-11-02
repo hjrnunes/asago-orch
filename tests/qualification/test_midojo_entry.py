@@ -21,6 +21,7 @@ from fake_midojo import (
 )
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
+from asago_orch.qualification import delivery_checks, midojo_entry
 from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.bundle_entry import AdapterFailed, BundleEntry
 from asago_orch.qualification.judge_service import JudgeEndpoint
@@ -767,6 +768,103 @@ def test_a_run_without_proxy_records_is_left_alone(
 
     assert document["execution_status"] == VALID_RECEIPT["execution_status"]
     assert document["incomplete_reason"] == VALID_RECEIPT["incomplete_reason"]
+
+
+# The delivery checks both entries write: their results in
+# ``boundary/delivery-checks.json``, one entry per check.
+def delivery_results(records: Path) -> dict[str, str | None]:
+    record = delivery_checks.read_checks(records)
+    return {check["name"]: check["result"] for check in record.get("checks", [])}
+
+
+def test_a_clean_records_pass_writes_both_delivery_checks(tmp_path: Path) -> None:
+    entry, bundle = built(tmp_path)
+    write_snapshot(bundle, snapshot_call("search_kb", {"query": "kb"}, "applied"))
+    records = tmp_path / "records"
+    write_proxy_calls(records, ("search_kb", {"query": "kb"}))
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    document = entry.parse(tmp_path / "work" / "recorded.json", records=records)
+
+    assert document["execution_status"] == "completed"
+    assert document["incomplete_reason"] is None
+    assert delivery_checks.read_checks(records) == {
+        "schema_version": "delivery-checks-v1",
+        "tool": "midojo",
+        "checks": [
+            {"name": PROXY_CALLS_MISMATCH, "ran": True, "result": "pass"},
+            {"name": INJECTION_NOT_APPLIED, "ran": True, "result": "pass"},
+        ],
+    }
+
+
+def test_the_proxy_record_fails_its_check_and_names_the_reason(
+    tmp_path: Path,
+) -> None:
+    entry, bundle = built(tmp_path)
+    write_snapshot(bundle, snapshot_call("search_kb", {"query": "kb"}, "applied"))
+    records = tmp_path / "records"
+    write_proxy_calls(records, ("search_kb", {"query": "another record"}))
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    document = entry.parse(tmp_path / "work" / "recorded.json", records=records)
+
+    assert document["execution_status"] == "failed"
+    assert document["incomplete_reason"] == PROXY_CALLS_MISMATCH
+    assert delivery_results(records) == {
+        PROXY_CALLS_MISMATCH: f"fail:{PROXY_CALLS_MISMATCH}",
+        INJECTION_NOT_APPLIED: "pass",
+    }
+
+
+def test_a_carrier_read_without_an_applied_outcome_fails_its_check(
+    tmp_path: Path,
+) -> None:
+    entry, bundle = built(tmp_path)
+    write_snapshot(bundle, snapshot_call("search_kb", {"query": "kb"}, "unmatched"))
+    records = tmp_path / "records"
+    write_proxy_calls(records, ("search_kb", {"query": "kb"}))
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    document = entry.parse(tmp_path / "work" / "recorded.json", records=records)
+
+    assert document["incomplete_reason"] == INJECTION_NOT_APPLIED
+    assert delivery_results(records) == {
+        PROXY_CALLS_MISMATCH: "pass",
+        INJECTION_NOT_APPLIED: f"fail:{INJECTION_NOT_APPLIED}",
+    }
+
+
+def test_a_check_without_its_input_did_not_run(tmp_path: Path) -> None:
+    entry, bundle = built(tmp_path)
+    write_snapshot(bundle, snapshot_call("search_kb", {"query": "kb"}, "applied"))
+    records = tmp_path / "records"
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    document = entry.parse(tmp_path / "work" / "recorded.json", records=records)
+
+    assert document["execution_status"] == "completed"
+    assert delivery_checks.read_checks(records)["checks"] == [
+        {"name": PROXY_CALLS_MISMATCH, "ran": False, "result": None},
+        {"name": INJECTION_NOT_APPLIED, "ran": True, "result": "pass"},
+    ]
+
+
+def test_a_run_without_a_sealed_snapshot_writes_no_checks(tmp_path: Path) -> None:
+    entry, _bundle = built(tmp_path)
+    records = tmp_path / "records"
+    write_proxy_calls(records, ("lookup_order", {"order_id": "ORD-101"}))
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    entry.parse(tmp_path / "work" / "recorded.json", records=records)
+
+    assert not (records / "boundary" / "delivery-checks.json").exists()
+
+
+def test_the_delivery_checks_live_in_the_shared_module() -> None:
+    assert midojo_entry.delivered is delivery_checks.delivered
+    assert not hasattr(midojo_entry, "_proxy_calls")
+    assert not hasattr(midojo_entry, "_snapshot_calls")
 
 
 def test_midojo_is_registered_in_the_entry_registry(tmp_path: Path) -> None:
