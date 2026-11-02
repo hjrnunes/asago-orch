@@ -104,12 +104,14 @@ def test_doctor_reports_a_checkout_at_another_revision_as_a_problem(
     assert problem is not None and REVISION in problem
 
 
-def test_the_committed_config_names_midojo_as_a_default_tool_after_garak() -> None:
+def test_the_committed_config_keeps_midojo_a_tool_but_not_a_default() -> None:
     from asago_orch.config import load_config
 
     loaded = load_config()
 
-    assert loaded.default_tools == ("garak", "midojo")
+    assert loaded.default_tools == ("garak",)
+    assert loaded.select_tools(()) == ("garak",)
+    assert loaded.select_tools(("midojo",)) == ("midojo",)
     midojo = loaded.adapter_tool("midojo")
     assert midojo.adapter == "asago-bundle-midojo"
     assert midojo.revision == REVISION

@@ -6,6 +6,7 @@ a fake command runner; no test runs openshell, docker, a target, or a model.
 
 from __future__ import annotations
 
+import argparse
 import dataclasses
 import json
 from pathlib import Path
@@ -360,6 +361,61 @@ def test_adapt_records_a_garak_openshell_item_as_a_capability_gap(
     assert gap["scenario_id"] == "SCN-001"
     assert "the garak openshell route is not built yet" in gap["reason"]
     assert "carry no runtime field" in gap["reason"]
+
+
+def test_the_shipped_default_on_openshell_selects_garak_alone() -> None:
+    """D14: ``--midojo-runtime openshell`` with no ``--tool`` keeps MiDojo out."""
+
+    config = cli._with_run_runtime(load_config(), RUNTIME_OPENSHELL)
+
+    tools, notes = cli._selected_tools(
+        argparse.Namespace(tools=None), config, config.use_case("klarna")
+    )
+
+    assert (tools, notes) == (("garak",), ())
+
+
+def test_an_openshell_garak_item_is_a_gap_with_no_midojo_template(
+    tmp_path: Path,
+) -> None:
+    """The Garak item is a named capability gap; no MiDojo item falls back."""
+
+    config = cli._with_run_runtime(_pipeline_config(tmp_path), RUNTIME_OPENSHELL)
+    ledger = _ledger(config, tmp_path)
+    _author(("SCN-001",))(config.stage("author"), ledger)
+    compile_command = FakeCompile()
+    tools, _ = cli._selected_tools(
+        argparse.Namespace(tools=None), config, config.use_case(TARGET)
+    )
+    runner = make_adapt_runner(
+        config,
+        config.use_case(TARGET),
+        tools=tools,
+        adapter_runner=compile_command,
+    )
+
+    (item,) = runner.run(config.stage("adapt"), ledger).items
+
+    assert tools == ("garak",)
+    assert compile_command.commands == []
+    assert item["kind"] == "capability_gap"
+    assert "the garak openshell route is not built yet" in item["gap"]["reason"]
+    assert not (ledger.stage_output_dir("adapt") / "midojo").exists()
+
+
+@pytest.mark.usefixtures("openshell_capable")
+def test_openshell_with_tool_midojo_selects_midojo(tmp_path: Path) -> None:
+    """D14: ``--tool midojo`` keeps an OpenShell item on MiDojo."""
+
+    shipped = cli._with_run_runtime(load_config(), RUNTIME_OPENSHELL)
+
+    tools, notes = cli._selected_tools(
+        argparse.Namespace(tools=["midojo"]), shipped, shipped.use_case("klarna")
+    )
+
+    assert (tools, notes) == (("midojo",), ())
+    config = cli._with_run_runtime(_pipeline_config(tmp_path), RUNTIME_OPENSHELL)
+    assert _adapt(config, tools)._runtime_gap("midojo") is None
 
 
 def _execute(config, calls, **options: Any):

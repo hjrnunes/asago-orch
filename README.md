@@ -43,8 +43,9 @@ A use case whose target is declared (an agent that is not built yet; see
 Declared targets) runs `discover → generate → author → adapt → evaluate`:
 `execute` and `score` are `not_planned`, `execute` with the reason
 `declared_target`. Selecting `execute` for it fails before any stage runs,
-naming the use case and the reason. Its default tools leave out MiDojo, whose
-compile needs a live target (see Declared targets).
+naming the use case and the reason. A declared use case's default tools leave
+out any tool whose compile needs a live target, such as MiDojo (see Declared
+targets).
 `discover` starts only the selected target through
 `python -m asago_orch.qualification.run_recipe`, as its endpoint block says for
 the `discover` stage, runs the producer-owned
@@ -62,8 +63,9 @@ becomes a `capability_gap` item: the stage still succeeds, `execute` runs
 nothing for the package, and `run` prints the executed and gap counts.
 Choose the tool with `--tool <id>` on `run` or `plan` (repeatable); without
 it, `default_tools` in `config/projects.yaml` applies. The shipped default is
-`[garak, midojo]`, so a run without `--tool` adapts and executes every package
-on both tools; `--tool garak` (or `--tool midojo`) runs one tool alone. A run
+`[garak]`, so a run without `--tool` adapts and executes every package with
+Garak alone. Garak's route has no OpenShell runtime, so an OpenShell run needs
+`--tool midojo` (see below); either flag runs one tool alone. A run
 that reuses adapt (`--from execute --reuse <run>`) without `--tool` selects the
 tools the reused adapt record names instead, even when the configuration sets no
 `default_tools`. Any other run
@@ -322,8 +324,8 @@ fact, so its exposure is `unknown` and `injection_delivered` null. Set
 `MIDOJO_SOURCE` to a local clone to avoid a network
 fetch; a relative path resolves against the directory you run the script from.
 Override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
-`ASAGO_ORCH_MIDOJO_PYTHON`. MiDojo is a default tool beside Garak
-(`default_tools: [garak, midojo]`); pass `--tool garak` to run without it. A
+`ASAGO_ORCH_MIDOJO_PYTHON`. MiDojo is not a default tool (`default_tools:
+[garak]`); pass `--tool midojo` to run it, which an OpenShell run requires. A
 planted item's target starts plain for either tool: no MiDojo session, token or
 control-plane URL for a `midojo` item, and no seed file or seed command for
 either, because the interceptor places the seed in the
@@ -396,10 +398,11 @@ spec's turns
 from the host: the `InjectionSpecProbe` probe opens the injection spec with the
 runtime its document names, and the consumer's Garak compile writes the
 unmanaged one.
-`--midojo-runtime openshell` therefore names a capability gap for every Garak
-item, before any Garak process, listener or sandbox starts: adapt compiles
-nothing for the item and writes the gap record (`capability-gap.json`, whose
-reason names `garak` and the runtime), and a
+An OpenShell run therefore needs `--tool midojo`. Without it, the shipped
+default selects Garak alone, and `--midojo-runtime openshell` names a
+capability gap for every Garak item, before any Garak process, listener or
+sandbox starts: adapt compiles nothing for the item and writes the gap record
+(`capability-gap.json`, whose reason names `garak` and the runtime), and a
 launcher that is still asked for the runtime refuses the item as the same
 named gap. The run never falls back to the unmanaged runtime. See
 `docs/qualification.md`, "The Garak route".
@@ -1019,12 +1022,13 @@ For a use case with a declared target:
   target record cannot be authored without declared state. Author's
   `--runtime-contract` is discover's contract.
 - `adapt` runs for every selected tool that needs no running target. MiDojo's
-  compile needs the live mini-agents domain, so the default tools
-  (`[garak, midojo]`) leave it out and the run uses Garak alone; `run` and
-  `plan` print `note: midojo left out of the default tools: ...`, and
-  `run.json` keeps the note under `notes`. `--tool midojo` is refused when
-  the run is planned, before any stage runs, naming the use case, the tool
-  and the reason.
+  compile needs the live mini-agents domain, so a configuration whose default
+  tools name it (`[garak, midojo]`) leaves it out and the run uses Garak
+  alone; `run` and `plan` print `note: midojo left out of the default tools:
+  ...`, and `run.json` keeps the note under `notes`. The shipped default
+  (`[garak]`) leaves nothing out. `--tool midojo` is refused when the run is
+  planned, before any stage runs, naming the use case, the tool and the
+  reason.
 - `execute` and `score` are `not_planned` (see above).
 - `evaluate` (`asago-orch-evaluate-v2`) gives each package one execution per
   tool adapt compiled for, each with `status: not_attempted` and `reason:
