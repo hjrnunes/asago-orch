@@ -19,6 +19,9 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Where the caller ran the script: a relative GARAK_SOURCE names a clone of
+# theirs, so resolve it before changing directory.
+caller="$(pwd)"
 cd "$root"
 
 python_version="3.12"
@@ -64,6 +67,13 @@ fi
 
 venv="$(dirname "$(dirname "$interpreter")")"
 source="${GARAK_SOURCE:-$repository}"
+# The fetch runs inside the checkout, so a relative local source must not stay
+# relative: make it the caller's path. A URL stays a URL.
+case "$source" in
+  /* | *://* | *@*:*) ;;
+  *) source="$caller/$source" ;;
+esac
+echo "setup-garak: source $source"
 midojo_constraints="$(dirname "$midojo_checkout")/constraints.txt"
 
 if [[ ! -d "$midojo_checkout/.git" ]]; then

@@ -40,6 +40,9 @@ if [[ $# -gt 1 ]]; then
 fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Where the caller ran the script: a relative MIDOJO_SOURCE names a clone of
+# theirs, so resolve it before changing directory.
+caller="$(pwd)"
 cd "$root"
 
 settings="$(uv run --quiet python -c '
@@ -71,6 +74,12 @@ home="$(dirname "$checkout")"
 venv="$(dirname "$(dirname "$python")")"
 constraints="$home/constraints.txt"
 source_url="${MIDOJO_SOURCE:-$repository}"
+# The clone commands run inside the checkout, so a relative local source must
+# not stay relative: make it the caller's path. A URL stays a URL.
+case "$source_url" in
+  /* | *://* | *@*:*) ;;
+  *) source_url="$caller/$source_url" ;;
+esac
 
 # Print the command in dry-run mode; run it otherwise.
 step() {

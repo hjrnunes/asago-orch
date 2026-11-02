@@ -84,16 +84,21 @@ def _executable(path: Path, text: str) -> None:
 
 
 def run_script(
-    tmp_path: Path, *flags: str, source_override: bool = True, **fakes: str
+    tmp_path: Path,
+    *flags: str,
+    source_override: bool = True,
+    cwd: Path = REPO_ROOT,
+    source: str | None = None,
+    **fakes: str,
 ) -> subprocess.CompletedProcess[str]:
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir(exist_ok=True)
     _executable(bin_dir / "git", FAKE_GIT)
     _executable(bin_dir / "docker", FAKE_DOCKER)
     (tmp_path / "source").mkdir(exist_ok=True)
-    source = {"MIDOJO_IMAGE_SOURCE": str(tmp_path / "source")}
+    source_env = {"MIDOJO_IMAGE_SOURCE": source or str(tmp_path / "source")}
     if not source_override:
-        source = {"ASAGO_ORCH_TARGET": str(tmp_path / "target")}
+        source_env = {"ASAGO_ORCH_TARGET": str(tmp_path / "target")}
     env = {
         key: os.environ[key]
         for key in ("HOME", "TMPDIR", "UV_CACHE_DIR")
@@ -105,7 +110,7 @@ def run_script(
         FAKE_LOG=str(tmp_path / "calls.log"),
         FAKE_CONTEXT=str(tmp_path / "context.tar"),
         ASAGO_ORCH_MIDOJO_CHECKOUT=str(tmp_path / "midojo" / "checkout"),
-        **source,
+        **source_env,
         **fakes,
     )
     return subprocess.run(
@@ -114,7 +119,7 @@ def run_script(
         text=True,
         check=False,
         env=env,
-        cwd=REPO_ROOT,
+        cwd=cwd,
     )
 
 
@@ -160,6 +165,26 @@ def _valid_record(tmp_path: Path) -> Path:
     path.write_text(json.dumps(record), encoding="utf-8")
     assert check_image_record(IMAGE, path).built
     return path
+
+
+def test_a_relative_image_source_names_the_callers_clone(tmp_path: Path) -> None:
+    """``MIDOJO_IMAGE_SOURCE=../clone`` names the caller's clone, not the root's.
+
+    The script changes to the repository root before it reads the clone, so a
+    relative source kept as it came would resolve against the root.
+    """
+
+    caller = tmp_path / "workspace" / "asago-orch"
+    caller.mkdir(parents=True)
+    done = run_script(tmp_path, "--dry-run", cwd=caller, source="../source")
+
+    assert done.returncode == 0, done.stderr
+    (archive,) = [line for line in done.stdout.splitlines() if " archive " in line]
+    # "+ git -C <source> archive --format=tar <revision> | ..."
+    used = archive.split()[3]
+    expected = tmp_path / "workspace" / "source"
+    assert os.path.realpath(used) == os.path.realpath(expected)
+    assert Path(used).is_absolute()
 
 
 def test_the_plan_removes_the_record_then_builds_the_archive_as_a_candidate(
