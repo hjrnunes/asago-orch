@@ -428,15 +428,17 @@ left out the seed slot an injection outcome names, which version 3 reads.
   has one digest with or without its kept episode, it is comparable without
   one, and two texts appended to one slot in the other order are different
   input.
-- A seeded package that a tool runs through the seed step (Garak: orch plants
-  `seed.json` in the target before the run) has no `episode` block; its
-  planted payloads come from what was actually seeded. The launcher's
-  `receipt.json` beside the execution receipt holds the `seed` record
-  (`digest`, the SHA-256 of the seed bytes orch wrote; `slots`; `delivery`,
-  `start` or `command` when the target planted it), and the payload text is
-  the seed file orch wrote for the target, kept in the item's runtime state
-  (`runtime_state/<service>/target-seed.json`), used only when its SHA-256 is
-  the record's `digest` and its items name the record's `slots` in order.
+- A seeded package that a tool runs through the seed step (orch plants
+  `seed.json` in the target before the run; a Garak planted item no longer
+  takes this route, since its probe plants through the interceptor) has no
+  `episode` block; its planted payloads come from what was actually seeded.
+  The launcher's `receipt.json` beside the execution receipt holds the `seed`
+  record (`digest`, the SHA-256 of the seed bytes orch wrote; `slots`;
+  `delivery`, `start` or `command` when the target planted it), and the
+  payload text is the seed file orch wrote for the target, kept in the item's
+  runtime state (`runtime_state/<service>/target-seed.json`), used only when
+  its SHA-256 is the record's `digest` and its items name the record's `slots`
+  in order.
   Each seed item is one payload by slot: `slot`, `record` (the item's
   `record_ref`), `mode`, `transformation` (`identity`: the target plants
   the text as it is) and `payload_sha256` (the SHA-256 of its `content` as
@@ -2059,8 +2061,9 @@ Garak's detectors run after the last turn:
 A v4 package whose `seed.json` has at least one item plants text in the safe
 target before the first turn. A package with no `seed.json`, or with
 `items: []`, plants nothing, starts the target as before, and writes a receipt
-with no `seed` key. A `midojo` item's seed is placed by MiDojo's host
-interceptor in the carrier's result instead, and steps 2 to 4 below do not
+with no `seed` key. A planted item's seed is placed by MiDojo's host
+interceptor in the carrier's result instead (MiDojo's own, or the one a Garak
+item's probe runs), so its target starts plain and steps 2 to 4 below do not
 apply; see
 [The MiDojo tool and its host interceptor](#the-midojo-tool-and-its-host-interceptor).
 
@@ -2077,7 +2080,7 @@ Execute seeds a target in this order:
    the target plants the seed before it serves; with `seed`, the command runs
    once the target serves, after any `reset`. A package that plants a seed
    against a target that names neither is a `capability_gap:seed_unsupported`
-   at preflight (a MiDojo or openshell item excepted). The mini-agents take
+   at preflight (a planted or openshell item excepted). The mini-agents take
    `artifact-seed-v1` in `--seed-file` and refuse a seed they cannot plant by
    exiting before they serve.
 3. The run continues only when the target serves after a `start_seed` start,

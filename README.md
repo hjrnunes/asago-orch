@@ -324,13 +324,12 @@ fetch; a relative path resolves against the directory you run the script from.
 Override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
 `ASAGO_ORCH_MIDOJO_PYTHON`. MiDojo is a default tool beside Garak
 (`default_tools: [garak, midojo]`); pass `--tool garak` to run without it. A
-`midojo` item's target starts plain: it gets no MiDojo session, token or
-control-plane URL and plants no seed, because the interceptor places the seed
-in the carrier's result as it forwards the call (`tool_places_seed`). A Garak
-item differs: the launcher writes the package's seed file and the target
-plants it before it serves, so `comparison.json` records that item's payload
-coverage as unknown, with the reason `the target was seeded beside the
-episode`.
+planted item's target starts plain for either tool: no MiDojo session, token or
+control-plane URL for a `midojo` item, and no seed file or seed command for
+either (`tool_places_seed`), because the interceptor places the seed in the
+carrier's result as it forwards the call. A `garak` item runs that same
+interceptor inside its `midojo.InjectionSpecProbe` probe, so it too plants
+nothing before the first turn.
 Of the mini-agents slots, the policy documents (`documents[].body`, keyed by
 `doc_id`) are plantable as a list record, and the order item and listing
 title (`lookup_order`/`order_id`, `get_listing`/`listing_id`) by the call's

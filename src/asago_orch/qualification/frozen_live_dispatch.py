@@ -535,11 +535,11 @@ class SafeOnlyLifecycle:
     The gateway starts from the configured gateway config, which names the
     run's target as its only connector; the target starts as its config's
     endpoint block says for ``stage`` (``execute``). With
-    ``tool_places_seed`` (a MiDojo item, whose host interceptor places the
-    seed in the carrier's result), the target starts plain and plants no
-    seed: no seed file is written and no seed command runs. Its reset still
-    runs before the item, so every package starts from the target's own
-    state.
+    ``tool_places_seed`` (a planted item, whose tool's MiDojo interceptor
+    places the seed in the carrier's result), the target starts plain and
+    plants no seed: no seed file is written and no seed command runs. Its
+    reset still runs before the item, so every package starts from the
+    target's own state.
     """
 
     def __init__(
@@ -1388,10 +1388,10 @@ def execute_frozen_live_package(
     reads ``services: not_started`` and its cleanup ``not_requested``.
 
     ``launch`` starts the target as its config's endpoint block says, in the
-    ``execute`` stage. ``tool_places_seed`` (a MiDojo item, whose host
-    interceptor places the seed) writes no seed file and has the target plant
-    no seed itself, while the receipt keeps its ``seed`` record; the target
-    starts plain, as for any other tool.
+    ``execute`` stage. ``tool_places_seed`` (a planted item, whose tool's
+    MiDojo interceptor places the seed) writes no seed file and has the target
+    plant no seed itself, while the receipt keeps its ``seed`` record; the
+    target starts plain.
 
     A service that exits because another process holds its port starts again
     on a fresh port, at most ``MAX_SERVICE_STARTS`` starts in all.
