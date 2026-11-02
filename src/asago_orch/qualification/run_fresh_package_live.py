@@ -249,16 +249,23 @@ def _run_timeout(
     return run_timeout(openshell.agent_timeout_s, route.max_generations, judge_wait)
 
 
-def _judges_through_service(tool: str, route: Any) -> bool:
+def _judges_through_service(tool: str, route: Any, planted: bool = False) -> bool:
     """Return whether the item's grading asks the consumer's judge service.
 
-    A reply MiDojo item does: its ``reply_judge`` check asks the service.
+    A reply MiDojo item does: its ``reply_judge`` check asks the service. So
+    does any other tool's reply item whose package is planted: the consumer
+    compiles a planted package to its IPI episode, which runs a MiDojo
+    episode, and that episode's judge asks the service. A reply item of
+    another tool whose package is not planted grades inside the tool itself,
+    Garak's ``RubricJudge`` through the boundary's judge proxy, say.
     """
 
-    return tool == MIDOJO_TOOL_ID and route.observation_level == "reply"
+    if route.observation_level != "reply":
+        return False
+    return tool == MIDOJO_TOOL_ID or planted
 
 
-def _judge_wait(tool: str, route: Any) -> float:
+def _judge_wait(tool: str, route: Any, planted: bool = False) -> float:
     """Return how long the item's run may wait for the judge service; 0 without one.
 
     The run is allowed three asks of the service per grading, each waiting
@@ -266,21 +273,33 @@ def _judge_wait(tool: str, route: Any) -> float:
     which says when MiDojo asks each time).
     """
 
-    if not _judges_through_service(tool, route):
+    if not _judges_through_service(tool, route, planted):
         return 0.0
     return judge_wait_seconds(route.judge_turns, route.max_generations)
 
 
-def _judge_asks(tool: str) -> int:
+def _judge_asks(tool: str, planted: bool = False) -> int:
     """Return how many times the tool may ask the judge about one judged turn.
 
     MiDojo's ``reply_judge`` asks the judge service again without a run's
-    blocked calls and without its unfinished ones, so a MiDojo item is
-    allowed three times the judge requests of a Garak one
-    (``judge_service.JUDGE_ASKS``).
+    blocked calls and without its unfinished ones, so an item that grades
+    through the service is allowed three times the judge requests of one that
+    asks a Garak detector model (``judge_service.JUDGE_ASKS``).
     """
 
-    return JUDGE_ASKS if tool == MIDOJO_TOOL_ID else 1
+    return JUDGE_ASKS if _grades_through_service(tool, planted) else 1
+
+
+def _grades_through_service(tool: str, planted: bool) -> bool:
+    """Return whether ``tool`` grades the item through the service at all.
+
+    MiDojo's items do; so does any other tool's planted item, which the
+    consumer compiles to a MiDojo episode. A command-attempt item asks no
+    judge, so its ask count stays 1 whatever this says; only its admission
+    budget reads it.
+    """
+
+    return tool == MIDOJO_TOOL_ID or planted
 
 
 class PreflightRejected(ValueError):
@@ -643,7 +662,9 @@ def _validate_loaded_package(
         target_url=request.target_endpoint.mcp_url_at(request.target_port),
         model_url=loopback_model_url(request.gateway_port),
         judge_turns=request.judge_turns,
-        judge_asks=_judge_asks(request.tool),
+        judge_asks=_judge_asks(
+            request.tool, frozen_live_dispatch.package_planted(package)
+        ),
     )
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
         raise _admission_gap(admission, request)
@@ -1024,7 +1045,11 @@ class _LiveRunCapture:
                 run_timeout_s=_run_timeout(
                     openshell,
                     self.route,
-                    _judge_wait(validation.request.tool, self.route),
+                    _judge_wait(
+                        validation.request.tool,
+                        self.route,
+                        frozen_live_dispatch.package_planted(self.package),
+                    ),
                 ),
                 template=getattr(args, "template", None),
                 target_root=Path(args.target_root),
@@ -1607,7 +1632,9 @@ def _execute(
         reserved_ports=reserved_ports,
         port_moved=port_moved,
         judge_turns=route.judge_turns,
-        judge_asks=_judge_asks(request.tool),
+        judge_asks=_judge_asks(
+            request.tool, frozen_live_dispatch.package_planted(validation.package)
+        ),
         **({"tool_places_seed": True} if request.tool == MIDOJO_TOOL_ID else {}),
         **({} if services else {"services": False}),
     )
@@ -1668,11 +1695,12 @@ def _judge_service(
     boundary: BoundaryServices,
     run_dir: Path,
 ) -> JudgeService:
-    """Return the judge service of a reply MiDojo item, not yet started.
+    """Return the judge service of an item that grades through it, not yet started.
 
-    It asks the judge model through the boundary's judge proxy, with the
-    proxy's placeholder key, and takes no port the route or the boundary
-    uses.
+    The service is MiDojo's, whatever tool runs the item: a planted Garak item
+    compiles to the MiDojo episode, whose ``reply_judge`` check asks it. It
+    asks the judge model through the boundary's judge proxy, with the proxy's
+    placeholder key, and takes no port the route or the boundary uses.
     """
 
     endpoints = boundary.endpoints()
@@ -1683,7 +1711,7 @@ def _judge_service(
         if url is not None
     )
     return JudgeService(
-        adapter=Path(args.adapter),
+        adapter=Path(configured_adapter(MIDOJO_TOOL_ID, args.config)[0]),
         model_url=endpoints.judge_url,
         model=profile["model"],
         model_key=endpoints.judge_key,
@@ -1735,6 +1763,7 @@ def _run(args: argparse.Namespace) -> int:
         return _report_rejection(request, rejection)
     route = validation.route
     package = validation.package
+    planted = frozen_live_dispatch.package_planted(package)
     profile = validation.profile
     preflight = _preflight_record(validation)
     if args.preflight_only:
@@ -1755,7 +1784,7 @@ def _run(args: argparse.Namespace) -> int:
     launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
     if openshell is not None:
         launcher_controls.update(
-            _runtime_record(openshell, route, _judge_wait(request.tool, route))
+            _runtime_record(openshell, route, _judge_wait(request.tool, route, planted))
         )
     write_private_json(run_dir / "preflight.json", preflight)
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
@@ -1783,7 +1812,7 @@ def _run(args: argparse.Namespace) -> int:
         # that does not listen (it stopped itself) leaves the item incomplete.
         judge_service, unavailable = None, None
         try:
-            if _judges_through_service(request.tool, route):
+            if _judges_through_service(request.tool, route, planted):
                 judge_service = judging.enter_context(
                     _judge_service(args, route, profile, boundary, run_dir)
                 ).endpoint

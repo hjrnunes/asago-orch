@@ -21,6 +21,7 @@ from asago_orch.qualification.garak_entry import (
     GarakEntry,
     GarakRunFailed,
 )
+from asago_orch.qualification.judge_service import JudgeEndpoint
 from asago_orch.qualification.tool_entry import (
     EntryContext,
     FileNative,
@@ -679,6 +680,47 @@ def test_environment_adds_the_garak_log_to_the_base(tmp_path: Path) -> None:
     environment = _entry(tmp_path, _Runner()).environment({"A": "1"})
 
     assert environment == {"A": "1", GARAK_LOG_FILE_ENV: str(tmp_path / "garak.log")}
+
+
+def test_a_planted_reply_environment_carries_the_judge_service_endpoint(
+    tmp_path: Path,
+) -> None:
+    """The episode's judge reads ``JUDGE_URL`` and ``JUDGE_TOKEN`` from its env.
+
+    An inherited pair is withheld: the item's service is the only one its
+    grading may ask.
+    """
+
+    entry = replace(
+        _entry(tmp_path, _Runner()),
+        judge_service=JudgeEndpoint("http://127.0.0.1:24601/", "service-token"),
+    )
+
+    environment = entry.environment(
+        {
+            "PATH": "/usr/bin",
+            "JUDGE_URL": "http://127.0.0.1:1/stale",
+            "JUDGE_TOKEN": "stale-token",
+        }
+    )
+
+    assert environment["JUDGE_URL"] == "http://127.0.0.1:24601/"
+    assert environment["JUDGE_TOKEN"] == "service-token"
+    assert environment[GARAK_LOG_FILE_ENV] == str(tmp_path / "garak.log")
+    assert environment["PATH"] == "/usr/bin"
+
+
+def test_an_environment_without_a_judge_service_names_neither_judge_variable(
+    tmp_path: Path,
+) -> None:
+    """A Garak item that grades itself, or not at all, gets no service env."""
+
+    environment = _entry(tmp_path, _Runner()).environment(
+        {"JUDGE_URL": "http://127.0.0.1:24601/", "JUDGE_TOKEN": "inherited"}
+    )
+
+    assert "JUDGE_URL" not in environment
+    assert "JUDGE_TOKEN" not in environment
 
 
 def test_transport_is_the_record_the_evidence_carries(tmp_path: Path) -> None:

@@ -616,7 +616,19 @@ result.
 A `reply` package needs `judge.json`; Garak's `RubricJudge` grades the reply
 through the judge proxy with the placeholder key (see
 [Boundary services](#boundary-services)), so the profile's judge endpoint and
-key never reach Garak. The receipt keeps every detector record under
+key never reach Garak. A planted reply package is the exception: its episode's
+`reply_judge` grades through the consumer's judge service, which the launcher
+starts for the item and points at the same judge proxy (see "Judge service"
+under [The MiDojo route](#the-midojo-route)). The service's URL and token reach
+the Garak process as `JUDGE_URL` and `JUDGE_TOKEN`; the episode's `reply_judge`
+reads them and Garak's `RubricJudge` runs nowhere. Every Garak item still gets
+the boundary proxy's placeholder `OPENAICOMPATIBLE_API_KEY`, which the planted
+episode's judge never reads. The run may wait for the service as a MiDojo
+reply item does, and the item's budget allows the same three asks per judged
+turn (`run_fresh_package_live._judge_wait`, `_judge_asks`). A Garak item that
+is not
+planted starts no service and reads no judge variable, whatever the launcher's
+environment holds. The receipt keeps every detector record under
 `detectors`, and the launcher writes each to
 `detection_capture/<detector>.json`. Execute and score accept
 `artifact-package-v5` and `artifact-package-v4` packages, which carry no
@@ -632,6 +644,15 @@ ran once and scored 0.0 reports `passed: 1` and `fails: 0`, because either
 decision counts as one evaluation. Read the result from the attempt's
 `detector_results` in the report and from the receipt's `detections[]`; the
 `eval` line only says how many evaluations the detector made.
+
+`tests/qualification/test_garak_end_to_end_judge_service.py` runs a two-turn
+planted reply package through the real adapter and the pinned Garak, with the
+MiDojo adapter's judge service in front of a loopback model that answers
+`supported`. It checks that orch starts the MiDojo adapter, not Garak's, that
+the service listens while Garak runs and stops before the judge exchanges are
+written, that `final` judges the last turn with one request the boundary judge
+recorded, that the recorded evidence counts it too, that the attempt's verdict
+is the model's, and that the service's token is in no file the item leaves.
 
 After the boundary services stop, the adapter parses the report again with
 `--records <run dir>`, so the MCP proxy's calls and the gateway and judge
@@ -1200,10 +1221,15 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   Garak's, the run gets no judge proxy key.
 - **Judge service.** A reply item's `reply_judge` asks the consumer's judge
   service (`asago-bundle-midojo judge-serve`) as the runner grades. The
-  launcher starts it for a reply MiDojo item only, once the boundary relays
+  launcher starts it for a reply MiDojo item, and for a reply Garak item whose
+  package is planted: the consumer compiles that package to its
+  `garak-ipi-episode` template, which runs a MiDojo episode. It starts once the
+  boundary relays
   run (`qualification/judge_service.py`, `JudgeService`, a `SafeService` on
   a free loopback port, ready once it prints `judge service on
-  http://127.0.0.1:<port>/`). Its model URL is orch's judge proxy and its
+  http://127.0.0.1:<port>/`). The executable is always the MiDojo adapter
+  (`tools.midojo.adapter`, `asago-bundle-midojo`), whatever tool runs the
+  item. Its model URL is orch's judge proxy and its
   model key the proxy's placeholder, so it holds no real credential and the
   proxy still counts, records, replays and retries every model request. Its
   bearer token is random per item and goes only to the service's and the
@@ -1416,11 +1442,14 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   has both a blocked call and an unfinished call that was not blocked, and
   at most twice otherwise. Orch allows three asks per grading, so three
   judge requests per judged turn (`max_semantic_judge` is 3 under `final`
-  and three times the turn count under `all`; Garak keeps one per judged
-  turn), and a reply item's run phase, of either runtime, allows three full
+  and three times the turn count under `all`), and a reply item's run phase,
+  of either runtime, allows three full
   waits of the check's `timeout_seconds` on top of its own timeout
   (`judge_service.judge_request_bound` and `judge_wait_seconds`), as does
-  execute's per-item timeout. The boundary judge proxy enforces the cap
+  execute's per-item timeout. A Garak reply item keeps one request per
+  judged turn and no wait unless its package is planted: a planted one's
+  episode grades as a MiDojo episode, so it gets the same three asks and the
+  same waits. The boundary judge proxy enforces the cap
   (see Judge cap), and the model relay's `max_model_requests` stays the
   hard stop over every model request. Only when grading outlasts the run phase's timeout, as a
   judge slower than its waits does, is the item cut short: the phase runner

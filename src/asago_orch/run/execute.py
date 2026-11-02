@@ -70,6 +70,7 @@ from asago_orch.qualification.bundle_entry import (
 from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from asago_orch.qualification.frozen_live_dispatch import (
     package_observation_level,
+    package_planted,
     package_turn_plan,
 )
 from asago_orch.qualification.judge_service import judge_wait_seconds
@@ -838,17 +839,21 @@ def _launcher_timeout(settings: ExecuteSettings, tool: str, package: Path) -> fl
 
 
 def _judge_wait(tool: str, judge_turns: str, package: Path) -> float:
-    """Return how long a reply MiDojo item's run may wait for the judge service.
+    """Return how long an item's run may wait for the judge service.
 
     0 for any other item, and for a package that cannot be read (its
-    launcher's preflight refuses it).
+    launcher's preflight refuses it). A reply MiDojo item grades through the
+    service; so does any other tool's reply item whose package is planted,
+    which the consumer compiles to a MiDojo episode. A reply item of another
+    tool whose package is not planted grades inside the tool, Garak's
+    ``RubricJudge`` say, and waits for nothing.
     """
 
-    if tool != MIDOJO_TOOL_ID:
-        return 0.0
     try:
         loaded = load_artifact_package(package)
         if package_observation_level(loaded) != "reply":
+            return 0.0
+        if tool != MIDOJO_TOOL_ID and not package_planted(loaded):
             return 0.0
         turns = package_turn_plan(loaded)[1]
     except Exception:  # noqa: BLE001 - any unreadable package

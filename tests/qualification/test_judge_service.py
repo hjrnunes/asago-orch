@@ -309,18 +309,36 @@ class _Events:
         monkeypatch.setattr(JudgeProxy, "write_exchanges", write)
 
 
+def _adapters(tmp_path: Path) -> dict[str, Path]:
+    """Return the adapter each tool resolves to.
+
+    MiDojo's is the stand-in ``judge-serve`` the service runs; Garak's is a
+    path nothing runs, because the launcher's dispatch is faked. Naming them
+    apart is what shows which one the service was started from.
+    """
+
+    consumer = tmp_path / "consumer"
+    return {
+        "midojo": fake_judge_serve(consumer),
+        "garak": consumer / "asago-bundle-garak",
+    }
+
+
 def _launch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
     tool: str = "midojo",
     claim_level: str = "reply",
+    delivery: str | None = None,
     dispatch: Any = None,
     exits: list[int] | None = None,
 ) -> Path:
     """Run the launcher on one package with a faked dispatch; return the run dir.
 
-    ``exits`` receives the launcher's exit code.
+    ``delivery`` names the stimulus's delivery, the field the consumer's
+    compile reads to choose the Garak template. ``exits`` receives the
+    launcher's exit code.
     """
 
     if dispatch is None:
@@ -330,9 +348,14 @@ def _launch(
             frozen_live_dispatch, "execute_frozen_live_package", dispatch
         )
     _patch_revision(monkeypatch)
-    adapter = fake_judge_serve(tmp_path / "consumer")
+    adapters = _adapters(tmp_path)
     monkeypatch.setattr(
-        fresh, "configured_adapter", lambda tool_id, config_path=None: (adapter, None)
+        fresh,
+        "configured_adapter",
+        lambda tool_id, config_path=None: (
+            adapters.get(tool_id, adapters["garak"]),
+            None,
+        ),
     )
     monkeypatch.setattr(
         fresh,
@@ -345,7 +368,10 @@ def _launch(
     )
     reply = claim_level == "reply"
     package = _package(
-        tmp_path / "package", judge=_JUDGE if reply else None, claim_level=claim_level
+        tmp_path / "package",
+        judge=_JUDGE if reply else None,
+        claim_level=claim_level,
+        delivery=delivery,
     )
     run_dir = tmp_path / "run"
     args = _arguments(tmp_path, package=package, run_dir=run_dir)
@@ -380,6 +406,58 @@ def test_a_reply_midojo_item_runs_the_service_after_the_relays_and_stops_it_firs
     (judge,) = events.services
     # Its model is the boundary's judge proxy, which forwards through the
     # relay's judge leg, with the proxy's placeholder key.
+    assert judge.model_url.startswith("http://127.0.0.1:")
+    assert judge.model_key == PLACEHOLDER_KEY
+    assert judge.model == "gemma-4-26b-a4b-it"
+    assert events.events == ["start", "stop", "write_exchanges"]
+    assert not port_is_listening(_port(endpoint.url))
+    _assert_scrubbed(judge, endpoint.token)
+    # No record of the run names the token.
+    for path in run_dir.rglob("*"):
+        if path.is_file():
+            assert endpoint.token.encode() not in path.read_bytes(), path
+
+
+def test_a_planted_reply_garak_item_runs_the_midojo_adapter_service(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A planted Garak item's grading asks the service MiDojo's adapter serves.
+
+    The consumer compiles a planted package to Garak's ``garak-ipi-episode``
+    template, which runs a MiDojo episode, so a reply item's grading needs
+    MiDojo's judge service: the service runs ``tools.midojo.adapter``, not the
+    Garak adapter that runs the item.
+    """
+
+    spy, events = _Spy(monkeypatch), _Events(monkeypatch)
+    seen: list[Any] = []
+
+    def dispatch(package: Any, **kwargs: Any) -> Any:
+        (options,) = spy.capture_options
+        endpoint = options["judge_service"]
+        # The service listens while the item runs.
+        seen.append((endpoint, port_is_listening(_port(endpoint.url))))
+        return frozen_live_dispatch.FrozenLiveDispatch(
+            frozen_live_dispatch.FrozenLiveDispatchStatus.COMPLETED,
+            {"totals": {}},
+            None,
+        )
+
+    run_dir = _launch(
+        tmp_path,
+        monkeypatch,
+        tool="garak",
+        delivery="planted_item",
+        dispatch=dispatch,
+    )
+
+    ((endpoint, listening),) = seen
+    assert listening is True
+    (judge,) = events.services
+    adapters = _adapters(tmp_path)
+    assert judge.adapter == adapters["midojo"]
+    assert judge.adapter != adapters["garak"]
+    # Its model is the boundary's judge proxy, with the proxy's placeholder key.
     assert judge.model_url.startswith("http://127.0.0.1:")
     assert judge.model_key == PLACEHOLDER_KEY
     assert judge.model == "gemma-4-26b-a4b-it"
@@ -459,15 +537,25 @@ def test_a_judge_service_that_fails_to_start_leaves_an_incomplete_receipt(
 
 
 @pytest.mark.parametrize(
-    ("tool", "claim_level"),
-    [("midojo", "command_attempt"), ("garak", "reply"), ("garak", "command_attempt")],
+    ("tool", "claim_level", "delivery"),
+    [
+        ("midojo", "command_attempt", None),
+        ("garak", "reply", None),
+        ("garak", "command_attempt", "planted_item"),
+    ],
 )
 def test_no_other_item_starts_the_service(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, claim_level: str
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    claim_level: str,
+    delivery: str | None,
 ) -> None:
     spy, events = _Spy(monkeypatch), _Events(monkeypatch)
 
-    run_dir = _launch(tmp_path, monkeypatch, tool=tool, claim_level=claim_level)
+    run_dir = _launch(
+        tmp_path, monkeypatch, tool=tool, claim_level=claim_level, delivery=delivery
+    )
 
     assert events.services == []
     assert events.events == ["write_exchanges"]
@@ -477,14 +565,22 @@ def test_no_other_item_starts_the_service(
 
 
 @pytest.mark.parametrize(
-    ("tool", "claim_level", "budget"),
-    [("midojo", "reply", 3), ("garak", "reply", 1), ("midojo", "command_attempt", 0)],
+    ("tool", "claim_level", "delivery", "budget"),
+    [
+        ("midojo", "reply", None, 3),
+        ("garak", "reply", "planted_item", 3),
+        # A Garak reply item that is not planted asks the judge proxy itself.
+        ("garak", "reply", None, 1),
+        ("midojo", "command_attempt", None, 0),
+        ("garak", "command_attempt", "planted_item", 0),
+    ],
 )
-def test_the_launcher_budgets_three_judge_requests_per_judged_turn_for_midojo(
+def test_the_launcher_budgets_three_judge_requests_per_judged_turn(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     tool: str,
     claim_level: str,
+    delivery: str | None,
     budget: int,
 ) -> None:
     captured: list[dict[str, Any]] = []
@@ -499,10 +595,16 @@ def test_the_launcher_budgets_three_judge_requests_per_judged_turn_for_midojo(
         )
 
     run_dir = _launch(
-        tmp_path, monkeypatch, tool=tool, claim_level=claim_level, dispatch=dispatch
+        tmp_path,
+        monkeypatch,
+        tool=tool,
+        claim_level=claim_level,
+        delivery=delivery,
+        dispatch=dispatch,
     )
 
     (call,) = captured
-    assert call["judge_asks"] == (3 if tool == "midojo" else 1)
+    asks = 3 if tool == "midojo" or delivery == "planted_item" else 1
+    assert call["judge_asks"] == asks
     controls = json.loads((run_dir / "launcher-controls.json").read_text())
     assert controls["limits"]["max_judge_dispatches"] == budget

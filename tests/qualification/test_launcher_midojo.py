@@ -326,6 +326,12 @@ def test_the_judge_service_keeps_clear_of_every_boundary_listener(
         return next(chosen)
 
     monkeypatch.setattr(loopback, "select_free_port", choose)
+    # The service always runs the MiDojo adapter, whatever tool runs the item.
+    monkeypatch.setattr(
+        fresh,
+        "configured_adapter",
+        lambda tool_id, config_path=None: (tmp_path / "adapter", None),
+    )
     with BoundaryServices(
         run_dir=tmp_path,
         target_url="http://127.0.0.1:8892/sse",
@@ -333,7 +339,7 @@ def test_the_judge_service_keeps_clear_of_every_boundary_listener(
         model=("https://gateway.example.test/v1", "gateway-credential-0000", None),
     ) as boundary:
         service = fresh._judge_service(
-            SimpleNamespace(adapter=tmp_path / "adapter"),
+            SimpleNamespace(adapter=tmp_path / "adapter", config=None),
             SimpleNamespace(gateway_port=1, target_port=2),
             {"model": "m"},
             boundary,

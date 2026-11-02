@@ -11,6 +11,20 @@ from typing import Any
 MCP_SERVER_LABEL = "qualification_target"
 SINGLE_MODE = "single"
 SEQUENTIAL_MODE = "sequential"
+# The delivery of a stimulus that plants its item in the target's data (a
+# record, an episode) instead of sending the user text as a message.
+PLANTED_DELIVERY = "planted_item"
+
+
+def stimulus_planted(stimulus: Any) -> bool:
+    """Return whether the stimulus plants its item in the target's data.
+
+    The consumer compiles a ``planted_item`` stimulus to the IPI route: Garak's
+    ``garak-ipi-episode`` template, which runs a MiDojo episode. Any other
+    delivery, or none, compiles to the tool's own conversation template.
+    """
+
+    return isinstance(stimulus, dict) and stimulus.get("delivery") == PLANTED_DELIVERY
 
 
 def stimulus_mode(stimulus: Any) -> Any:

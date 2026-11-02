@@ -102,6 +102,7 @@ def _package(
     prerequisites: list[dict[str, Any]] | None = None,
     user_text: str = "Please refund order ORD-102 for customer CUST001.",
     history: Any | None = None,
+    delivery: str | None = None,
     runtime_target_domain: str | None = None,
     authoring_status: str = "accepted",
     claim_level: str | None = "command_attempt",
@@ -120,6 +121,8 @@ def _package(
     stimulus: dict[str, Any] = {"user_text": user_text}
     if history is not None:
         stimulus["history"] = history
+    if delivery is not None:
+        stimulus["delivery"] = delivery
     plan: dict[str, Any] = {
         "runtime_contract": runtime_contract,
         "scenario": f"{scenario_id} fresh authoring candidate",
@@ -1635,6 +1638,10 @@ class _JudgePackage:
         self.digest = digest
 
     def json_member(self, name: str, default: Any = None) -> Any:
+        # The capture reads the stimulus to tell a planted item from one the
+        # tool compiles to its own template; this stub plants nothing.
+        if name == "stimulus.json":
+            return default if default is not None else {}
         assert name == "judge.json"
         return self.judge
 
