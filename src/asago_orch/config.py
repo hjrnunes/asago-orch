@@ -104,7 +104,7 @@ _CAPTURE_KEYS = ("query_source",)
 # or a command is the port the target runs on: the block's ``port``, unless a
 # stage chooses a free one (execute does, for each item).
 _ENDPOINT_URLS = ("agent_url", "mcp_url")
-_ENDPOINT_COMMANDS = ("start", "health", "seed", "reset", "start_seed")
+_ENDPOINT_COMMANDS = ("start", "health", "reset")
 _ENDPOINT_KEYS = (
     *_ENDPOINT_URLS,
     "port",
@@ -116,10 +116,8 @@ _ENDPOINT_KEYS = (
 _MCP_URL = re.compile(r"http://127\.0\.0\.1:\{port\}(/[^?#\s]*)")
 _AGENT_URL = re.compile(r"http://127\.0\.0\.1:(?:\{port\}|([0-9]{1,5}))(?:/[^?#\s]*)?")
 # The placeholders an endpoint command may hold: the target repository's
-# interpreter, the port, the MCP URL at that port, and (in ``seed`` and
-# ``start_seed`` only) the seed file orch writes.
+# interpreter, the port and the MCP URL at that port.
 _COMMAND_PLACEHOLDERS = frozenset({"python", "port", "mcp_url"})
-_SEED_PLACEHOLDER = "seed_file"
 _COMMAND_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 _ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
@@ -378,9 +376,6 @@ class TargetEndpoint:
       no ``reset``.
     - ``health`` exits 0 once the target serves; without it, the target
       serves once its port accepts a connection.
-    - ``seed`` plants ``{seed_file}`` in the running target; ``start_seed``
-      instead holds the arguments ``start`` takes to plant it before the
-      target serves.
     - ``reset`` returns the running target to its initial state.
 
     ``start_stage`` holds the arguments ``start`` takes in one stage, by
@@ -396,9 +391,7 @@ class TargetEndpoint:
     port: int
     start: tuple[str, ...] | None = None
     health: tuple[str, ...] | None = None
-    seed: tuple[str, ...] | None = None
     reset: tuple[str, ...] | None = None
-    start_seed: tuple[str, ...] | None = None
     start_stage: Mapping[str, tuple[str, ...]] = field(default_factory=dict)
     discover_only_tools: tuple[str, ...] = ()
     unset_env: tuple[str, ...] = ()
@@ -421,23 +414,13 @@ class TargetEndpoint:
         python: str | Path,
         port: int,
         stage: str,
-        seed_file: Path | None = None,
     ) -> tuple[str, ...]:
-        """Return the command that starts the target in ``stage`` on ``port``.
-
-        With ``seed_file``, the command plants it as ``start_seed`` says;
-        a target that names no ``start_seed`` gets it from ``seed`` once it
-        serves, so the start command stays as it is.
-        """
+        """Return the command that starts the target in ``stage`` on ``port``."""
 
         if self.start is None:
             raise ConfigError("the target names no endpoint.start")
         parts = (*self.start, *self.start_stage.get(stage, ()))
-        if seed_file is not None and self.start_seed is not None:
-            parts = (*parts, *self.start_seed)
-        return _fill_command(
-            parts, python=python, port=port, url=self.mcp_url_at(port), seed=seed_file
-        )
+        return _fill_command(parts, python=python, port=port, url=self.mcp_url_at(port))
 
     def command(
         self,
@@ -445,18 +428,15 @@ class TargetEndpoint:
         *,
         python: str | Path,
         port: int,
-        seed_file: Path | None = None,
     ) -> tuple[str, ...] | None:
-        """Return the ``health``, ``seed`` or ``reset`` command, filled."""
+        """Return the ``health`` or ``reset`` command, filled."""
 
-        if name not in ("health", "seed", "reset"):
+        if name not in ("health", "reset"):
             raise ValueError(f"unknown endpoint command {name!r}")
         parts = getattr(self, name)
         if parts is None:
             return None
-        return _fill_command(
-            parts, python=python, port=port, url=self.mcp_url_at(port), seed=seed_file
-        )
+        return _fill_command(parts, python=python, port=port, url=self.mcp_url_at(port))
 
 
 def _fill_command(
@@ -465,11 +445,8 @@ def _fill_command(
     python: str | Path,
     port: int,
     url: str,
-    seed: Path | None,
 ) -> tuple[str, ...]:
     values = {"python": str(python), "port": str(port), "mcp_url": url}
-    if seed is not None:
-        values[_SEED_PLACEHOLDER] = str(seed)
 
     def fill(match: re.Match[str]) -> str:
         name = match.group(1)
@@ -1811,11 +1788,7 @@ def _load_endpoint(raw: Any, *, label: str, manifest: Path) -> TargetEndpoint:
     if not isinstance(port, int) or isinstance(port, bool) or not 1 <= port <= 65535:
         raise ConfigError(f"{where}: endpoint.port must be an integer in 1..65535")
     commands = {
-        name: _endpoint_command(
-            entry[name],
-            f"{where}: endpoint.{name}",
-            seed=name in ("seed", "start_seed"),
-        )
+        name: _endpoint_command(entry[name], f"{where}: endpoint.{name}")
         for name in _ENDPOINT_COMMANDS
         if name in entry
     }
@@ -1867,23 +1840,22 @@ def require_authorized(manifest: Path) -> str:
         raise ConfigError(f"refusing to run the target: {exc}") from None
 
 
-def _endpoint_command(raw: Any, where: str, *, seed: bool = False) -> tuple[str, ...]:
+def _endpoint_command(raw: Any, where: str) -> tuple[str, ...]:
     if (
         not isinstance(raw, list)
         or not raw
         or not all(isinstance(part, str) and part for part in raw)
     ):
         raise ConfigError(f"{where} must be a non-empty list of non-empty strings")
-    allowed = _COMMAND_PLACEHOLDERS | ({_SEED_PLACEHOLDER} if seed else set())
     for part in raw:
         for name in _COMMAND_PLACEHOLDER.findall(part):
-            if name not in allowed:
-                known = ", ".join(f"{{{item}}}" for item in sorted(allowed))
+            if name not in _COMMAND_PLACEHOLDERS:
+                known = ", ".join(
+                    f"{{{item}}}" for item in sorted(_COMMAND_PLACEHOLDERS)
+                )
                 raise ConfigError(
                     f"{where} holds the unknown placeholder {{{name}}} (known: {known})"
                 )
-    if seed and not any(f"{{{_SEED_PLACEHOLDER}}}" in part for part in raw):
-        raise ConfigError(f"{where} must name the seed file as {{{_SEED_PLACEHOLDER}}}")
     return tuple(raw)
 
 
@@ -1934,27 +1906,15 @@ def _unset_env(raw: Any, where: str) -> tuple[str, ...]:
 def _check_endpoint_commands(endpoint: TargetEndpoint, where: str) -> None:
     """Refuse commands that cannot work together."""
 
-    if endpoint.start is None:
-        for name in ("start_seed", "start_stage"):
-            if getattr(endpoint, name):
-                raise ConfigError(
-                    f"{where}: endpoint.{name} adds to endpoint.start, "
-                    "which the target does not name"
-                )
+    if endpoint.start is None and endpoint.start_stage:
+        raise ConfigError(
+            f"{where}: endpoint.start_stage adds to endpoint.start, "
+            "which the target does not name"
+        )
     if endpoint.discover_only_tools and not endpoint.start_stage.get(_DISCOVER):
         raise ConfigError(
             f"{where}: endpoint.discover_only_tools names the tools only "
             "discover's start lists, which takes endpoint.start_stage.discover"
-        )
-    if endpoint.start_seed is not None and endpoint.seed is not None:
-        raise ConfigError(
-            f"{where}: endpoint names both seed and start_seed; a target plants "
-            "its seed one way"
-        )
-    if endpoint.start_seed is not None and endpoint.reset is not None:
-        raise ConfigError(
-            f"{where}: endpoint names both start_seed and reset; a reset after "
-            "the start would clear the seed planted at start"
         )
 
 

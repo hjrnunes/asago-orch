@@ -2,8 +2,8 @@
 """Run one accepted artifact package against one live target.
 
 The caller chooses the target by its id in the projects configuration; its
-config's endpoint block says how the target starts, serves and takes a seed,
-and the launcher runs it on a free loopback port beside the safe gateway. The
+config's endpoint block says how the target starts and serves, and the
+launcher runs it on a free loopback port beside the safe gateway. The
 package supplies everything scenario-specific: the scenario ID, the
 observation level, the judge allowance, and any permitted state-creating
 setup. See ``frozen_live_dispatch.derive_route_policy``.
@@ -300,18 +300,6 @@ def _grades_through_service(tool: str, planted: bool) -> bool:
     """
 
     return tool == MIDOJO_TOOL_ID or planted
-
-
-def _tool_places_seed(request: PreServiceRequest, planted: bool) -> bool:
-    """Return whether the tool places the item's seed itself.
-
-    MiDojo's host interceptor places it as it forwards the call, and a Garak
-    item's MiDojo probe runs that same interceptor, so a planted item's target
-    starts plain whatever the tool. MiDojo places every item's seed itself, so
-    its target never plants one.
-    """
-
-    return request.tool == MIDOJO_TOOL_ID or planted
 
 
 class PreflightRejected(ValueError):
@@ -691,9 +679,7 @@ def _validate_loaded_package(
         raise CapabilityGap(admission.reason)
     package, route, setup = admission.package, admission.route, admission.setup
     _validate_declarations(package)
-    _check_seed_step(
-        request, route, tool_places_seed=_tool_places_seed(request, planted)
-    )
+    _check_seed_step(request, route, planted=planted)
     allowed_tools = _generation_allowed_tools(route)
     file_availability = _check_files(request)
     profile = _approved_profile(request)
@@ -710,25 +696,18 @@ def _validate_loaded_package(
 
 
 def _check_seed_step(
-    request: PreServiceRequest, route: LiveRoutePolicy, *, tool_places_seed: bool
+    request: PreServiceRequest, route: LiveRoutePolicy, *, planted: bool
 ) -> None:
-    """Refuse a route seed the target has no way to take.
+    """Refuse a seed that nothing places.
 
-    The target plants a seed when it starts (``start_seed``) or with its
-    ``seed`` command. A tool that places the seed itself (``tool_places_seed``:
-    a MiDojo item, or a planted item whose tool runs MiDojo's interceptor)
-    needs neither, and an openshell item's target runs in the sandbox, so it
-    needs no seed step either.
+    Orch seeds no target: a target's endpoint block names no seed step, so the
+    target starts plain. A planted item's tool places its seed through
+    MiDojo's host interceptor (Garak runs that interceptor in its probe), as
+    does a MiDojo item's, so those need no seed step; a package carrying a
+    seed that no tool places has no way in.
     """
 
-    endpoint = request.target_endpoint
-    if (
-        route.seed is None
-        or tool_places_seed
-        or request.tool_runtime != RUNTIME_UNMANAGED
-        or endpoint.start_seed is not None
-        or endpoint.seed is not None
-    ):
+    if route.seed is None or request.tool == MIDOJO_TOOL_ID or planted:
         return
     raise CapabilityGap("seed_unsupported")
 
@@ -1612,12 +1591,11 @@ def _execute(
 ) -> frozen_live_dispatch.FrozenLiveDispatch:
     """Run the admitted package through the safe lifecycle and dispatchers.
 
-    A planted item's target starts plain: its payload goes in through the
-    tool's MiDojo interceptor (MiDojo's own, or the one Garak's probe runs),
-    which places the seed, so the target plants none (``tool_places_seed``).
-    A MiDojo item's target starts plain for any package, for the same reason.
-    ``services`` False (an openshell item whose tool runs the target in the
-    sandbox) starts neither the gateway nor the target.
+    The target starts plain whatever the tool: a planted item's payload goes in
+    through the tool's MiDojo interceptor (MiDojo's own, or the one Garak's
+    probe runs), as does a MiDojo item's. ``services`` False (an openshell item
+    whose tool runs the target in the sandbox) starts neither the gateway nor
+    the target.
     """
 
     request = validation.request
@@ -1652,7 +1630,6 @@ def _execute(
         port_moved=port_moved,
         judge_turns=route.judge_turns,
         judge_asks=_judge_asks(request.tool, planted),
-        **({"tool_places_seed": True} if _tool_places_seed(request, planted) else {}),
         **({} if services else {"services": False}),
     )
 

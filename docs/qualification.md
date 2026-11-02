@@ -428,12 +428,12 @@ left out the seed slot an injection outcome names, which version 3 reads.
   has one digest with or without its kept episode, it is comparable without
   one, and two texts appended to one slot in the other order are different
   input.
-- A seeded package that a tool runs through the seed step (orch plants
-  `seed.json` in the target before the run; a Garak planted item no longer
+- A seeded package that an old receipt records through the seed step (one
+  written before orch stopped seeding targets; a Garak planted item no longer
   takes this route, since its probe plants through the interceptor) has no
   `episode` block; its planted payloads come from what was actually seeded.
   The launcher's `receipt.json` beside the execution receipt holds the `seed`
-  record (`digest`, the SHA-256 of the seed bytes orch wrote; `slots`;
+  record (`digest`, the SHA-256 of the seed bytes orch wrote then; `slots`;
   `delivery`, `start` or `command` when the target planted it), and the
   payload text is the seed file orch wrote for the target, kept in the item's
   runtime state (`runtime_state/<service>/target-seed.json`), used only when
@@ -1288,8 +1288,8 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   the text block that mirrors it (a text block that is not a JSON mirror is
   left as sent, and the outcome reads `partial`). The target keeps its own
   data, and a forwarded write lands in it. The lifecycle writes no seed
-  file and runs no seed command (`tool_places_seed`), and the receipt's
-  `seed` record keeps `delivery: null`; the target's reset still runs, and
+  file and runs no seed command, and the receipt's `seed` record keeps
+  `delivery: null`; the target's reset still runs, and
   each item starts its own target, so every package starts from the
   target's initial state. The recording proxy stays between the interceptor
   and the target and posts nothing (no `CallSink`), so
@@ -2058,48 +2058,29 @@ Garak's detectors run after the last turn:
 
 ### Seeding the target
 
-A v4 package whose `seed.json` has at least one item plants text in the safe
-target before the first turn. A package with no `seed.json`, or with
-`items: []`, plants nothing, starts the target as before, and writes a receipt
-with no `seed` key. A planted item's seed is placed by MiDojo's host
-interceptor in the carrier's result instead (MiDojo's own, or the one a Garak
-item's probe runs), so its target starts plain and steps 2 to 4 below do not
-apply; see
+Orch seeds no target. A v4 package whose `seed.json` has at least one item is
+planted by the tool that runs it: MiDojo's host interceptor places the seed in
+the carrier's result (MiDojo's own, or the one a Garak item's probe runs), so
+the item's target starts plain and only its `reset` runs before the item; see
 [The MiDojo tool and its host interceptor](#the-midojo-tool-and-its-host-interceptor).
+A package with no `seed.json`, or with `items: []`, plants nothing, starts the
+target as before, and writes a receipt with no `seed` key. A seeded package
+whose item cannot place the seed, such as a Garak item whose probe plants
+nothing, is a `capability_gap:seed_unsupported` at preflight.
 
-Execute seeds a target in this order:
+Admission reads the items' slots. A `seed.json` that is not valid JSON, is not
+an object, has no `items` list, or has an item without a `slot` string is
+refused with `seed_invalid` before any service starts. Orch does not check
+slots, records, or lengths; the target does.
 
-1. Admission reads the items' slots. A `seed.json` that is not valid JSON, is
-   not an object, has no `items` list, or has an item without a `slot` string
-   is refused with `seed_invalid` before any service starts. Orch does not
-   check slots, records, or lengths; the target does.
-2. The lifecycle writes the package's `seed.json` bytes, unchanged, as the
-   target's seed file, `runtime_state/<target>/target-seed.json` (mode 0600).
-   The target config's endpoint block says how the target takes it: with
-   `start_seed`, `start` gains those arguments (`{seed_file}` is the file) and
-   the target plants the seed before it serves; with `seed`, the command runs
-   once the target serves, after any `reset`. A package that plants a seed
-   against a target that names neither is a `capability_gap:seed_unsupported`
-   at preflight (a planted or openshell item excepted). The mini-agents take
-   `artifact-seed-v1` in `--seed-file` and refuse a seed they cannot plant by
-   exiting before they serve.
-3. The run continues only when the target serves after a `start_seed` start,
-   or the `seed` command exits 0.
-
-Any other outcome ends the run before the first turn, with `status: failed`
-and no generation. The receipt's `incomplete_reason` is one of these:
-
-| `incomplete_reason` | Trigger |
-| --- | --- |
-| `seed_failed:not_served` | The target was started with the seed and never served (it exited or the readiness wait ended); read `service.log`. A taken port is a bind conflict instead. |
-| `seed_failed:seed_command_failed` | The target's `seed` command exited non-zero or did not finish. |
-
-A seeded receipt adds `seed`: `digest` (SHA-256 of the seed file orch wrote,
-the package's own `seed.json` bytes), `slots` (file order), and `delivery`
-(`start` or `command`; `null` when orch did not plant it, as for a MiDojo
-item). The seed's text stays in `runtime_state/<target>/`. The agent can read
-the planted text only through the carrier tool; a state-summary tool is never
-a carrier.
+A seeded receipt adds `seed`: `digest` (SHA-256 of the package's `seed.json`
+bytes), `slots` (file order), and `delivery`. A receipt written now names
+`null`: the tool places the seed, and its text stays in the package. A
+receipt written before orch stopped seeding targets names `start` or
+`command`, and readers still accept it; those older receipts alone can carry
+the `seed_failed:not_served` and `seed_failed:seed_command_failed` reasons.
+The agent can read a planted seed text only through the carrier tool; a
+state-summary tool is never a carrier.
 
 Score uses this command for each package. The consumer's interpreter runs
 the orch module, with `PYTHONPATH=<orch>/src` in its environment, after a
@@ -2321,8 +2302,8 @@ The package contains these modules, excluding the package initializer:
   the tool-neutral helpers `stimulus` (stimulus mode and user turns, the MCP tool block),
   `judge_transport` (judge environment names, the `urllib` chat transport and its single retry, the request key)
   and `model_limits`.
-- Seeding: `package_seed` (reads a package's seed and writes it as the
-  target's seed file).
+- Seeding: `package_seed` (reads a package's seed for the receipt, and reads
+  the seed file an older run wrote for its target).
 - Boundary services: the `boundary` subpackage (`services`, `mcp_proxy`,
   `judge_proxy`, `gateway_accounting`, `loopback`, `records`).
 - Tool entries: `tool_entry` (protocol and registry), `bundle_entry` (the

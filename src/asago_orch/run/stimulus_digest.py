@@ -65,12 +65,14 @@ every emitted one does, the kept episode is not needed: without it, every
 call counts as one an instruction targets.
 
 A receipt without an episode block whose launcher record (``receipt.json``'s
-``seed``) says the target planted a seed went through the seed step: its
-digest covers the turns and each seed item by slot, ``{"turns": <the
-turns>, "slots": <each distinct {slot, record, mode, payload_sha256}>}``,
-read from the seed file orch wrote for the target (kept in the item's
-runtime state) when its digest is the record's. A seed record that does not
-let it say so is unknown. An episode receipt's ``slot_digest`` is the same
+``seed``) says the target planted a seed was written before orch stopped
+seeding targets: its digest covers the turns and each seed item by slot,
+``{"turns": <the turns>, "slots": <each distinct {slot, record, mode,
+payload_sha256}>}``, read from the seed file that run wrote for the target
+(kept in the item's runtime state) when its digest is the record's. A seed
+record that does not let it say so is unknown. A receipt written now names a
+null ``delivery`` (the tool's interceptor places the seed), so it reads
+through its episode. An episode receipt's ``slot_digest`` is the same
 form over the payloads it emitted in their seed slots, so the comparison can
 tell identical text in the same slot as the same input whichever channel
 delivered it. An outcome that names its seed slot (``slot``: its ``id``,
@@ -130,9 +132,9 @@ _CAPTURES = (("turns", "turn"), ("function_calls", "function call"))
 _COMPLETE = "complete"
 _UNFINISHED = "unfinished"
 # Where execute keeps an item's service state: each service's directory holds
-# the seed file orch wrote for it (``<service>/target-seed.json``).
+# the seed file an older run wrote for it (``<service>/target-seed.json``).
 RUNTIME_STATE = "runtime_state"
-# How the launcher's seed record says the target received the seed.
+# How an older launcher's seed record says the target received the seed.
 _TARGET_DELIVERIES = (DELIVERED_AT_START, DELIVERED_BY_COMMAND)
 _HEX = frozenset("0123456789abcdef")
 # The target plants a seed item's text as it is.
@@ -162,8 +164,9 @@ class Stimulus:
     ``slot_digest`` is the digest of the user turns and the payloads by slot
     alone, whatever their channel: the digest itself for a receipt that
     planted nothing or whose payloads went in through the seed step
-    (``seeded``), None when the slots of an episode's placements are not
-    known (``slot_reason`` says why). ``place_reason`` says why the digest
+    (``seeded``, a receipt written before orch stopped seeding targets), None
+    when the slots of an episode's placements are not known (``slot_reason``
+    says why). ``place_reason`` says why the digest
     does not establish what was placed where (an episode read from its
     receipt alone, with no kept plan, or a placement that does not say how it
     transformed its text): its payloads are known, but it is the same input
@@ -328,9 +331,10 @@ def _episode_seed_gap(seed: Any) -> str | None:
 def _seeded(seed: Any, directory: Path | None) -> list[dict[str, Any]] | str:
     """Return each payload the target was seeded with, by slot, or why unknown.
 
-    The launcher's record says the target planted the seed and names its
-    digest; the text is the seed file orch wrote for the target, kept in the
-    item's runtime state, used only when its digest is the record's.
+    Reads a launcher record an older orch wrote: it says the target planted the
+    seed and names its digest; the text is the seed file that run wrote for the
+    target, kept in the item's runtime state, used only when its digest is the
+    record's.
     """
 
     if seed is _UNREADABLE:
@@ -377,7 +381,7 @@ def _seeded(seed: Any, directory: Path | None) -> list[dict[str, Any]] | str:
 
 
 def _kept_seed(directory: Path | None, digest: str) -> bytes | None:
-    """Return the seed file kept in the item's runtime state whose digest is given."""
+    """Return the seed file an older run kept whose digest is ``digest``."""
 
     root = None if directory is None else directory / RUNTIME_STATE
     if root is None or not root.is_dir():

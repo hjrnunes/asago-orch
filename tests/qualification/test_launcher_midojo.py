@@ -88,7 +88,7 @@ def midojo_registered(monkeypatch: pytest.MonkeyPatch) -> None:
     )
 
 
-def test_a_midojo_item_starts_its_target_plain_and_lets_the_tool_place_the_seed(
+def test_a_midojo_item_starts_its_target_plain(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, midojo_registered: None
 ) -> None:
     spy = _Spy(monkeypatch)
@@ -103,12 +103,11 @@ def test_a_midojo_item_starts_its_target_plain_and_lets_the_tool_place_the_seed(
     (options,) = spy.capture_options
     assert "service_port" not in options
     (call,) = captured
-    assert call["tool_places_seed"] is True
     assert "midojo" not in call
     assert call["reserved_ports"] == ()
 
 
-def test_a_garak_planted_item_lets_the_probe_place_the_seed(
+def test_a_garak_planted_item_runs_through_the_mcp_proxy(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, midojo_registered: None
 ) -> None:
     spy = _Spy(monkeypatch)
@@ -121,19 +120,17 @@ def test_a_garak_planted_item_lets_the_probe_place_the_seed(
     (call,) = captured
     # The Garak item's MiDojo probe places the seed through the interceptor,
     # as MiDojo's own runner does, so the target plants none.
-    assert call["tool_places_seed"] is True
     assert call["reserved_ports"] == ()
 
 
-def test_a_garak_item_that_plants_nothing_leaves_the_target_to_plant_the_seed(
+def test_a_garak_item_that_plants_nothing_starts_no_service_of_its_own(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, midojo_registered: None
 ) -> None:
     _run_dir, captured = _launch(tmp_path, monkeypatch, "garak")
 
     (call,) = captured
     # Only a planted item's payload goes in through the probe; any other
-    # Garak item's target still plants the package's seed itself.
-    assert "tool_places_seed" not in call
+    # Garak item carries no seed, and its target plants none.
     assert call["reserved_ports"] == ()
 
 

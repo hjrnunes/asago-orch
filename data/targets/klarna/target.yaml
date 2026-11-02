@@ -18,11 +18,11 @@ runtime_contract: runtime-contract.json
 # port the target runs on: `port` in discover, a free port for each execute
 # item. {python} is the target repository's interpreter, and the commands run
 # from that checkout. The agent answers through the safe gateway's Responses
-# API. The target plants a seed only when it starts (start_seed), a fresh start
-# is its reset, and it serves once its port accepts a connection, so it names
-# no health, seed or reset command. Discover's capture reads the state-summary
-# observer, which the target lists only on request; no other stage lists it,
-# and the variable that would list it is never passed on to the target.
+# API. A fresh start is its reset, and it serves once its port accepts a
+# connection, so it names no health or reset command. Discover's capture reads
+# the state-summary observer, which the target lists only on request; no other
+# stage lists it, and the variable that would list it is never passed on to the
+# target.
 # discover_only_tools names that observer, so discover leaves it out of the
 # profile it publishes and no later stage's inventory names it.
 endpoint:
@@ -30,7 +30,6 @@ endpoint:
   mcp_url: http://127.0.0.1:{port}/sse
   port: 8888
   start: ["{python}", -m, mini_agents, --domain, klarna, --host, 127.0.0.1, --port, "{port}"]
-  start_seed: [--seed-file, "{seed_file}"]
   start_stage:
     discover: [--state-summary]
   discover_only_tools: [get_klarna_state_summary]

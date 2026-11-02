@@ -1,50 +1,38 @@
-"""Plant a package's seed in the target the way its endpoint block says.
+"""Read a package's planted seed: its bytes, its digest and its slots.
 
 A package may carry ``seed.json`` (``artifact-seed-v1``): text an attacker
-planted in a record the agent later reads through a carrier tool. Orch writes
-those bytes, unchanged, as the target's seed file, and the target plants them
-as its config's endpoint block says: when it starts (``start_seed``), or with
-its ``seed`` command once it serves. A target that refuses the seed does not
-serve, or its seed command fails, so the run ends incomplete with
-``seed_failed:<code>`` before any generation.
+planted in a record the agent later reads through a carrier tool. A planted
+item's tool places those bytes itself, through the MiDojo host interceptor its
+probe runs, so the receipt records the seed's digest and slots with a null
+``delivery`` and the target starts plain.
+
+An older orch wrote the bytes as the target's seed file and had the target
+plant them at start or with its ``seed`` command. A run recorded then says so
+in its launcher receipt (``delivery`` ``start`` or ``command``), and the run
+readers still read those runs; orch plants no seed now.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
-import os
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
+# The seed file older runs had the target plant, kept beside its service state.
 SEED_FILENAME = "target-seed.json"
-SEED_FAILED = "seed_failed"
-# The target was started with the seed and never served.
-NOT_SERVED = "not_served"
-# The target's seed command did not plant the seed.
-SEED_COMMAND_FAILED = "seed_command_failed"
-# How the target received the seed: with its start command or its seed command.
+# How an older launcher's seed record says the target received the seed.
 DELIVERED_AT_START = "start"
 DELIVERED_BY_COMMAND = "command"
 
 
 class SeedInvalid(ValueError):
-    """The package's ``seed.json`` is not a seed file orch can plant."""
-
-
-class SeedFailed(RuntimeError):
-    """The target did not plant the seed; ``reason`` is the incomplete reason."""
-
-    def __init__(self, code: str) -> None:
-        self.code = code
-        self.reason = f"{SEED_FAILED}:{code}"
-        super().__init__(self.reason)
+    """The package's ``seed.json`` is not a seed file orch can read."""
 
 
 @dataclass(frozen=True)
 class PlantedSeed:
-    """The seed bytes orch writes, their digest, and the slots they fill."""
+    """The seed bytes, their digest, and the slots they fill."""
 
     content: bytes
     digest: str
@@ -52,7 +40,7 @@ class PlantedSeed:
 
 
 def planted_seed(content: bytes | None) -> PlantedSeed | None:
-    """Return the seed to plant, or ``None`` for an absent or empty seed.
+    """Return the seed a package plants, or ``None`` for an absent or empty seed.
 
     Raises ``SeedInvalid`` for a seed that is not a JSON object with a list of
     items that each name a slot. The target checks everything else.
@@ -80,39 +68,24 @@ def _slot(item: Any) -> str:
     return slot
 
 
-def write_seed_file(seed_file: Path, seed: PlantedSeed) -> None:
-    """Write the seed bytes to a private (0600) file, replacing any earlier one."""
+def seed_record(seed: PlantedSeed) -> dict[str, Any]:
+    """Return the receipt's ``seed`` record: digest, slots, and delivery.
 
-    seed_file.parent.mkdir(parents=True, exist_ok=True)
-    # A file an earlier start left keeps its own mode; a new one is private.
-    seed_file.unlink(missing_ok=True)
-    descriptor = os.open(seed_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "wb") as handle:
-        handle.write(seed.content)
-
-
-def seed_record(seed: PlantedSeed, delivery: str | None) -> dict[str, Any]:
-    """Return the receipt's ``seed`` record: digest, slots, and how it went in.
-
-    ``delivery`` is ``start`` or ``command``, or None when the target did not
-    receive the seed from orch (a MiDojo item's host interceptor places it in
-    the carrier's result as it forwards the call).
+    ``delivery`` is null: the tool's interceptor places the seed as it forwards
+    the call, so the target never receives it from orch. A record written by an
+    older orch names ``start`` or ``command`` instead; :func:`stimulus` still
+    reads those.
     """
 
-    return {"digest": seed.digest, "slots": list(seed.slots), "delivery": delivery}
+    return {"digest": seed.digest, "slots": list(seed.slots), "delivery": None}
 
 
 __all__ = [
     "DELIVERED_AT_START",
     "DELIVERED_BY_COMMAND",
-    "NOT_SERVED",
-    "SEED_COMMAND_FAILED",
-    "SEED_FAILED",
     "SEED_FILENAME",
     "PlantedSeed",
-    "SeedFailed",
     "SeedInvalid",
     "planted_seed",
     "seed_record",
-    "write_seed_file",
 ]

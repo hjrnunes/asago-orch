@@ -11,15 +11,15 @@ check); its ``agreement_reason`` says which. Otherwise equal verdicts
 ``agree`` and unequal ones ``disagree``. No reader picks a winner.
 
 Two tools sent the same input when their digests are equal, or when one
-planted its payloads through the seed step and its digest is the other's slot
-digest: identical payload text in the same slot is the same input whichever
-channel delivered it. A tool whose digest does not establish what was placed
-where (an episode read from its receipt alone, unless the receipt names the
-seed slot of every placement, or a placement that does not say how it
-transformed its text) is the same input as no other, even one with an equal
-digest, and a
-seeded tool beside one whose placements have no slot digest is not
-comparable; the reason says the places or slots are not known.
+planted its payloads through the seed step (a receipt written before orch
+stopped seeding targets) and its digest is the other's slot digest: identical
+payload text in the same slot is the same input whichever channel delivered
+it. A tool whose digest does not establish what was placed where (an episode
+read from its receipt alone, unless the receipt names the seed slot of every
+placement, or a placement that does not say how it transformed its text) is
+the same input as no other, even one with an equal digest, and a seeded tool
+beside one whose placements have no slot digest is not comparable; the reason
+says the places or slots are not known.
 
 ``comparison_cause`` names which check made a scenario ``not_comparable``:
 ``digest_versions``, ``payloads_unknown`` (a tool's payload coverage is

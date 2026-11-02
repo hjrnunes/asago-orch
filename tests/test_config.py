@@ -537,7 +537,6 @@ def test_the_endpoint_names_its_port_urls_and_commands(tmp_path: Path) -> None:
         "port": 18888,
         "start": ["{python}", "-m", "demo", "--port", "{port}"],
         "health": ["{python}", "-m", "demo", "health", "{mcp_url}"],
-        "seed": ["{python}", "-m", "demo", "seed", "{seed_file}"],
         "reset": ["{python}", "-m", "demo", "reset"],
         "start_stage": {"discover": ["--observer"]},
         "discover_only_tools": ["get_observer"],
@@ -553,7 +552,7 @@ def test_the_endpoint_names_its_port_urls_and_commands(tmp_path: Path) -> None:
     assert bundle.endpoint.agent_url_at(20001) == "http://127.0.0.1:20001/agent"
     # Commands keep their placeholders for whoever runs them.
     assert bundle.endpoint.start == ("{python}", "-m", "demo", "--port", "{port}")
-    assert bundle.endpoint.seed[-1] == "{seed_file}"
+    assert bundle.endpoint.health[-1] == "{mcp_url}"
     assert bundle.endpoint.reset == ("{python}", "-m", "demo", "reset")
     assert bundle.endpoint.start_stage == {"discover": ("--observer",)}
     assert bundle.endpoint.discover_only_tools == ("get_observer",)
@@ -568,30 +567,18 @@ def test_the_endpoint_fills_its_commands_for_a_stage_and_a_port(
     endpoint = {
         **_bundle_document()["endpoint"],
         "start": ["{python}", "-m", "demo", "--port", "{port}"],
-        "start_seed": ["--seed-file", "{seed_file}"],
         "start_stage": {"discover": ["--observer"]},
         "health": ["{python}", "-m", "demo", "ping", "{mcp_url}"],
     }
     loaded = _load_bundle(tmp_path, _bundle_document(endpoint=endpoint)).endpoint
     assert loaded is not None
-    seed = tmp_path / "seed.json"
 
     discover = loaded.start_command(python="py", port=8888, stage="discover")
-    execute = loaded.start_command(
-        python="py", port=20001, stage="execute", seed_file=seed
-    )
+    execute = loaded.start_command(python="py", port=20001, stage="execute")
     health = loaded.command("health", python="py", port=20001)
 
     assert discover == ("py", "-m", "demo", "--port", "8888", "--observer")
-    assert execute == (
-        "py",
-        "-m",
-        "demo",
-        "--port",
-        "20001",
-        "--seed-file",
-        str(seed),
-    )
+    assert execute == ("py", "-m", "demo", "--port", "20001")
     assert health == ("py", "-m", "demo", "ping", "http://127.0.0.1:20001/sse")
     assert loaded.command("reset", python="py", port=20001) is None
 
@@ -604,21 +591,12 @@ def test_the_endpoint_fills_its_commands_for_a_stage_and_a_port(
         ({"port": "8888"}, "endpoint.port must be an integer in 1..65535"),
         ({"start": ["{shell}"]}, r"unknown placeholder \{shell\}"),
         ({"start": ["{python}", "{seed_file}"]}, r"unknown placeholder \{seed_file\}"),
-        ({"seed": ["{python}", "seed"]}, r"must name the seed file as \{seed_file\}"),
-        ({"start_seed": ["--seed-file", "{seed_file}"]}, "which the target does not"),
+        ({"start": ["run"], "seed": ["{seed_file}"]}, "unknown key 'seed' in endpoint"),
+        (
+            {"start": ["run"], "start_seed": ["--seed-file", "{seed_file}"]},
+            "unknown key 'start_seed' in endpoint",
+        ),
         ({"start_stage": {"discover": ["--x"]}}, "which the target does not name"),
-        (
-            {
-                "start": ["run"],
-                "start_seed": ["{seed_file}"],
-                "seed": ["{seed_file}"],
-            },
-            "names both seed and start_seed",
-        ),
-        (
-            {"start": ["run"], "start_seed": ["{seed_file}"], "reset": ["reset"]},
-            "would clear the seed planted at start",
-        ),
         ({"start": ["run"], "start_stage": ["discover"]}, "start_stage must be a"),
         ({"start": ["run"], "start_stage": {"discover": []}}, "start_stage.discover"),
         (
@@ -836,7 +814,6 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
             "mcp_url",
             "port",
             "start",
-            "start_seed",
             "start_stage",
             "discover_only_tools",
             "unset_env",

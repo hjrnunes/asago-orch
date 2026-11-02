@@ -61,7 +61,7 @@ class FakeLifecycle:
     def wait_for_readiness(self, name: str, port: int) -> None:
         return None
 
-    def ready_target(self, name: str, port: int) -> str | None:
+    def ready_target(self, name: str, port: int) -> None:
         return None
 
     def cleanup(self, identities: list[dict[str, Any]]) -> dict[str, Any]:
