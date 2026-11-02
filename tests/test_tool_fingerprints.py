@@ -24,6 +24,20 @@ def _with_midojo(config):
     return dataclasses.replace(config, tools={**config.tools, "midojo": MIDOJO})
 
 
+def _with_judge_turns(config, judge_turns: str):
+    """Return the configuration with execute grading ``judge_turns`` turns."""
+
+    stages = tuple(
+        dataclasses.replace(
+            stage, settings={**stage.settings, "judge_turns": judge_turns}
+        )
+        if stage.id == "execute"
+        else stage
+        for stage in config.stages
+    )
+    return dataclasses.replace(config, stages=stages)
+
+
 def _code_fingerprint(config, tmp_path: Path, run_id: str, stage_id: str, tools=()):
     runner = _pipeline(config, _ledger(config, tmp_path, run_id), (), [], tools=tools)
     if stage_id == "discover":
@@ -97,3 +111,17 @@ def test_a_new_midojo_revision_changes_only_a_midojo_selection(tmp_path: Path) -
 
     assert garak[0] == garak[1]
     assert midojo[0] != midojo[1]
+
+
+def test_two_judged_turns_give_two_garak_adapt_fingerprints(tmp_path: Path) -> None:
+    config = _adapt_config(tmp_path)
+
+    fingerprints = []
+    for run_id, judge_turns in (("final", "final"), ("all", "all")):
+        variant = _with_judge_turns(config, judge_turns)
+        runner = _pipeline(variant, _ledger(variant, tmp_path, run_id), (), [])
+        inputs = runner.in_process["adapt"].fingerprint_inputs(variant.stage("adapt"))
+        assert inputs["tools"]["garak"]["judge_turns"] == judge_turns
+        fingerprints.append(runner._stage_fingerprint(variant.stage("adapt"), []))
+
+    assert fingerprints[0] != fingerprints[1]

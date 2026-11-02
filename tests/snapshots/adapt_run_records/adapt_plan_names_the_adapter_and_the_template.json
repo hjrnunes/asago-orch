@@ -42,7 +42,7 @@
     },
     {
       "argv": [
-        "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/planned/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/planned/stages/adapt/output/garak/<SCN-ID>' --target '<ROOT>/runs/planned/stages/adapt/compile-inputs/garak/<SCN-ID>/target.yaml'"
+        "<PYTHON-BIN>/asago-bundle-garak compile '<ROOT>/runs/planned/stages/author/output/<SCN-ID>' --out '<ROOT>/runs/planned/stages/adapt/output/garak/<SCN-ID>' --target '<ROOT>/runs/planned/stages/adapt/compile-inputs/garak/<SCN-ID>/target.yaml' --judge-turns final"
       ],
       "failure": null,
       "log_path": null,

@@ -122,6 +122,37 @@ def test_each_launcher_command_names_the_template_adapt_wrote(tmp_path: Path) ->
     assert first["argv"] == list(calls[0])
 
 
+def _with_judge_turns(config, judge_turns: str):
+    """Return the configuration with execute grading ``judge_turns`` turns."""
+
+    stages = tuple(
+        dataclasses.replace(
+            stage, settings={**stage.settings, "judge_turns": judge_turns}
+        )
+        if stage.id == "execute"
+        else stage
+        for stage in config.stages
+    )
+    return dataclasses.replace(config, stages=stages)
+
+
+@pytest.mark.parametrize("judge_turns", ["final", "all"])
+def test_the_adapt_stage_passes_the_judge_turns_to_the_garak_compile(
+    tmp_path: Path, judge_turns: str
+) -> None:
+    config = _with_judge_turns(_adapt_config(tmp_path), judge_turns)
+    ledger = _ledger(config, tmp_path)
+    FunctionStage(_author(("SCN-1",))).run(config.stage("author"), ledger)
+    compile_double = FakeCompile()
+
+    make_adapt_runner(
+        config, config.use_case(TARGET), adapter_runner=compile_double
+    ).run(config.stage("adapt"), ledger)
+
+    (argv,) = compile_double.commands
+    assert argv[-2:] == ["--judge-turns", judge_turns]
+
+
 def test_a_capability_gap_is_passed_through_without_a_launcher_call(
     tmp_path: Path,
 ) -> None:
