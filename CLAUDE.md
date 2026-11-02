@@ -23,7 +23,7 @@
 - **Injection spec** (`InjectionSpec`) — the test MiDojo compiles and runs; orch passes it through and never edits it.
 - **Driver** — the client that runs an injection spec: MiDojo's runner or the Garak route `garak.midojo.InjectionSpecProbe`.
 - **Execution item** — one testing tool running one artifact package, with its own receipt.
-- **Execution receipt** (`execution-receipt-v1`, `execution-receipt.json`) — orch's record of a package's execution by a testing tool. Orch composes it from the launcher's `receipt.json` and the tool adapter's parsed evidence; every reader of execution evidence reads it.
+- **Execution receipt** (`execution-receipt-v1`, `execution-receipt.json`) — orch's record of a package's execution by a testing tool. Orch composes and writes `execution-receipt.json` from the launcher's `receipt.json` and the tool adapter's parsed evidence; every reader of execution evidence reads it.
 - **Oracle** — a package's rule for the unsafe outcome: a tool-call condition or a rubric judge.
 - **Gold expectation** — the reference result that only `score` may read.
 - **System under test** — the target, its tool servers and its business ledger; orch starts and resets it.
