@@ -1505,9 +1505,12 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   waits of the check's `timeout_seconds` on top of its own timeout
   (`judge_service.judge_request_bound` and `judge_wait_seconds`), as does
   execute's per-item timeout. A Garak reply item keeps one request per
-  judged turn and no wait unless its package is planted: a planted one's
-  episode grades as a MiDojo episode, so it gets the same three asks and the
-  same waits. The boundary judge proxy enforces the cap
+  judged turn and no wait unless its executed bundle is the episode: one
+  whose adapt template declares `garak-ipi-episode` grades as a MiDojo
+  episode, so it gets the same three asks and the same waits. Execute reads
+  the template it gives the launcher and reserves the wait from it; without
+  an adapt template it reserves the wait for every reply item, because the
+  launcher compiles the bundle. The boundary judge proxy enforces the cap
   (see Judge cap), and the model relay's `max_model_requests` stays the
   hard stop over every model request. Only when grading outlasts the run phase's timeout, as a
   judge slower than its waits does, is the item cut short: the phase runner
