@@ -36,6 +36,9 @@ if [[ $# -gt 1 ]]; then
 fi
 
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Where the caller ran the script: a relative MIDOJO_IMAGE_SOURCE names a
+# clone of theirs, so resolve it before changing directory.
+caller="$(pwd)"
 cd "$root"
 
 settings="$(uv run --quiet python -c '
@@ -68,6 +71,9 @@ if [[ ! $revision =~ ^[0-9a-f]{40}$ ]]; then
 fi
 
 source_dir="${MIDOJO_IMAGE_SOURCE:-$target}"
+# The archive runs from this directory, so a relative local source must not
+# stay relative: make it the caller's path.
+[[ $source_dir == /* ]] || source_dir="$caller/$source_dir"
 home="$(dirname "$record")"
 versions="$home/versions.txt"
 

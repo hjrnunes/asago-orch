@@ -215,7 +215,8 @@ branch carries the revision), and `.runtime/garak/venv` (Python
 `config/garak-constraints.txt`. Execute runs `python -m garak` in that
 interpreter; score does not use it. The script is
 idempotent. Set `GARAK_SOURCE` to a local clone that contains the revision to
-avoid a network fetch. Override the paths with
+avoid a network fetch; a relative path resolves against the directory you run
+the script from. Override the paths with
 `ASAGO_ORCH_GARAK_CHECKOUT` and `ASAGO_ORCH_GARAK_PYTHON`.
 
 Build the MiDojo runtime first: Garak's planted-package route imports MiDojo
@@ -319,7 +320,8 @@ plan's exposure at each boundary. The consumer's parse reads it with
 payload placed in the environment rather than a tool result has no delivery
 fact, so its exposure is `unknown` and `injection_delivered` null. Set
 `MIDOJO_SOURCE` to a local clone to avoid a network
-fetch, and override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
+fetch; a relative path resolves against the directory you run the script from.
+Override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
 `ASAGO_ORCH_MIDOJO_PYTHON`. MiDojo is a default tool beside Garak
 (`default_tools: [garak, midojo]`); pass `--tool garak` to run without it. A
 `midojo` item's target starts plain: it gets no MiDojo session, token or

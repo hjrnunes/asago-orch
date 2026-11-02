@@ -15,7 +15,12 @@ TOOL = load_config().tools["midojo"]
 REVISION = TOOL.revision
 
 
-def dry_run(home: Path, *flags: str) -> subprocess.CompletedProcess[str]:
+def dry_run(
+    home: Path,
+    *flags: str,
+    source: str | None = None,
+    cwd: Path = REPO_ROOT,
+) -> subprocess.CompletedProcess[str]:
     env = {
         key: os.environ[key]
         for key in ("PATH", "HOME", "TMPDIR", "UV_CACHE_DIR")
@@ -23,13 +28,15 @@ def dry_run(home: Path, *flags: str) -> subprocess.CompletedProcess[str]:
     }
     env["ASAGO_ORCH_MIDOJO_CHECKOUT"] = str(home / "checkout")
     env["ASAGO_ORCH_MIDOJO_PYTHON"] = str(home / "venv" / "bin" / "python")
+    if source is not None:
+        env["MIDOJO_SOURCE"] = source
     return subprocess.run(
         ["bash", str(SCRIPT), "--dry-run", *flags],
         capture_output=True,
         text=True,
         check=False,
         env=env,
-        cwd=REPO_ROOT,
+        cwd=cwd,
     )
 
 
@@ -117,3 +124,36 @@ def test_a_dry_run_creates_nothing_and_an_unknown_flag_is_refused(
 
     assert not home.exists()
     assert refused.returncode == 2
+
+
+def test_a_relative_source_names_the_callers_clone_not_the_checkouts(
+    tmp_path: Path,
+) -> None:
+    """``MIDOJO_SOURCE=../midojo`` from a lane's checkout clones that clone.
+
+    The script changes to the repository root before it plans the clone, so a
+    relative source kept as it came would resolve against the root, not
+    against the directory the caller ran it from.
+    """
+
+    caller = tmp_path / "workspace" / "asago-orch"
+    caller.mkdir(parents=True)
+    done = dry_run(tmp_path / "home", source="../midojo", cwd=caller)
+
+    assert done.returncode == 0, done.stderr
+    (clone,) = [line for line in done.stdout.splitlines() if "git clone " in line]
+    # "+ git clone --quiet <source> <checkout>"
+    source = clone.split()[4]
+    expected = tmp_path / "workspace" / "midojo"
+    assert os.path.realpath(source) == os.path.realpath(expected)
+    assert Path(source).is_absolute()
+
+
+def test_an_absolute_source_is_cloned_as_it_is(tmp_path: Path) -> None:
+    clone = tmp_path / "elsewhere" / "midojo"
+    done = dry_run(tmp_path / "home", source=str(clone), cwd=tmp_path)
+
+    assert done.returncode == 0, done.stderr
+    assert f"+ git clone --quiet {clone} {tmp_path / 'home' / 'checkout'}" in (
+        done.stdout
+    )

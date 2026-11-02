@@ -970,7 +970,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   and `openai`; it skips the `suites` extra. Both MiDojo packages are reinstalled from the
   checkout on every run, so an existing interpreter moves to a new pin with
   it. `--dry-run` prints the commands and changes nothing; `MIDOJO_SOURCE`
-  names a local clone to avoid a network fetch; `ASAGO_ORCH_MIDOJO_CHECKOUT`
+  names a local clone to avoid a network fetch, and a relative path resolves
+  against the directory you run the script from;
+  `ASAGO_ORCH_MIDOJO_CHECKOUT`
   and `ASAGO_ORCH_MIDOJO_PYTHON` override the paths. The script is
   idempotent.
 - **Sandbox image.** `tools.midojo.image` pins the image the target runs in:
