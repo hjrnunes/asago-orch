@@ -130,8 +130,9 @@ in that order. The run's selection comes from three places:
   both runs both. No tool is left out with a note: the record already names
   what adapt compiled. `run` refuses a record that names a tool the
   configuration has no adapter for.
-- Any other run without `--tool` uses `default_tools`; for a declared use case
-  that default leaves out each tool whose adapt needs a live target, with a
+- Any other run without `--tool` uses `default_tools`; the shipped default is
+  `[garak]`. For a declared use case a default that names a tool whose adapt
+  needs a live target leaves that tool out, with a
   `<tool> left out of the default tools: <reason>` note (see
   `docs/orchestration-design.md`, Configuration and pins).
 
@@ -201,9 +202,10 @@ another. A scalar is valid only when exactly one tool is selected; with several
 tools it is a configuration error (`execute max_model_requests must name a
 budget for each tool: garak, midojo`), as is a mapping that misses a selected
 tool or names an unselected one (the message names the tool). The shipped
-configuration sets no cap and selects both tools by default, so a capped run
-without `--tool` needs the mapping (as does one that reuses a two-tool adapt
-record); a scalar fits only a one-tool run such as `--tool garak`. A live run's approval
+configuration sets no cap and selects Garak alone by default, so a capped run
+without `--tool` takes either form; a run that selects several tools, such as
+`--tool garak --tool midojo` or one that reuses a two-tool adapt record, needs
+the mapping. A live run's approval
 note states each tool's budget against the package count.
 
 Execute runs each tool's packages in order and gives each item what the tool's
@@ -1035,10 +1037,9 @@ as "Other requests".
 ### The MiDojo tool and its host interceptor
 
 `midojo` is the second registered tool (`tools.midojo` in
-`config/projects.yaml`) and a default tool beside Garak (`default_tools:
-[garak, midojo]`): a run without `--tool` runs every package on both, and
-`--tool midojo` (or `--tool garak`) on the run, or `--tool midojo` on the
-launcher, runs one alone. Its
+`config/projects.yaml`) and not a default one (`default_tools: [garak]`):
+pass `--tool midojo` on the run, or `--tool midojo` on the launcher, to run
+MiDojo alone, which every OpenShell item requires. Its
 consumer adapter is `asago-bundle-midojo`, and orch starts the target.
 
 - **Interpreter.** `scripts/setup-midojo.sh` builds it. The script reads the
@@ -1578,7 +1579,11 @@ and gives each run the whole timeout, so the item's `run` phase gets the
 agent timeout once per planned turn plus 600 seconds, and a reply item the
 wait for the judge service on top (`midojo_openshell.run_timeout`). `asago-orch run` and `plan` take
 `--midojo-runtime unmanaged|openshell`, which overrides the configured
-runtime for that run (`ProjectsConfig.with_tool_runtime`).
+runtime for that run (`ProjectsConfig.with_tool_runtime`). Select MiDojo with
+`--tool midojo`: the shipped default selects Garak alone, and Garak's route
+has no OpenShell runtime (see [The Garak route](#the-garak-route)), so a run
+without the flag records each Garak item as a capability gap and never falls
+back to the unmanaged runtime.
 
 An openshell MiDojo item runs the target's agent in OpenShell and keeps the
 target on the host. The consumer's compile writes the same unmanaged episode
@@ -2010,7 +2015,9 @@ the scrubbed log, and that no other item starts it.
 The Garak route runs unmanaged. The `InjectionSpecProbe` probe opens the
 injection spec's turns from the host with the runtime the document names, and
 the consumer's Garak compile writes the unmanaged one, so Garak has no
-OpenShell runtime yet. A tool declares such a limit in its
+OpenShell runtime yet. An OpenShell run needs `--tool midojo`; the shipped
+default selects Garak alone, so without the flag every Garak item is a
+capability gap and nothing falls back to the unmanaged runtime. A tool declares such a limit in its
 adapt hooks (`runtime_gap`): `--midojo-runtime openshell` sets the runtime on
 every tool with an adapter, and a tool that declares no runtime options
 (`AdaptHooks.runtime_options` is None) takes it without a sandbox image so its

@@ -56,7 +56,7 @@ def test_tool_repeats_and_defaults_to_none(command: str) -> None:
 def test_a_run_records_the_default_tools(tmp_path: Path, capsys) -> None:
     assert command_run(_dry_run(tmp_path, SHIPPED)) == 0
 
-    assert _run_document(capsys)["tools"] == ["garak", "midojo"]
+    assert _run_document(capsys)["tools"] == ["garak"]
 
 
 def test_a_run_records_the_tools_a_flag_names(tmp_path: Path, capsys) -> None:
@@ -108,14 +108,14 @@ def test_plan_names_the_selected_tools(tmp_path: Path, capsys) -> None:
 
     assert command_plan(args) == 0
 
-    assert "tools: garak, midojo\n" in capsys.readouterr().out
+    assert "tools: garak\n" in capsys.readouterr().out
 
 
 def test_a_run_names_the_selected_tools(tmp_path: Path, capsys) -> None:
     assert command_run(_dry_run(tmp_path, SHIPPED)) == 0
 
-    assert "tools: garak, midojo\n" in capsys.readouterr().out
+    assert "tools: garak\n" in capsys.readouterr().out
 
 
 def test_the_shipped_configuration_still_loads_for_the_tests() -> None:
-    assert load_config(SHIPPED).select_tools([]) == ("garak", "midojo")
+    assert load_config(SHIPPED).select_tools([]) == ("garak",)

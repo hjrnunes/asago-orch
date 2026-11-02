@@ -380,15 +380,20 @@ tools:
       (asago-bundle-midojo): each planted_item package as one episode whose
       user turns go out one gateway request each, a single-turn package's one
       turn and a sequential one's in order.
-      It is a default tool beside Garak; --tool garak or --tool midojo runs
-      one tool alone.
+      It is a tool beside the default one: Garak is the default, because it
+      drives this adapter's interceptor as its engine, and `--tool midojo`
+      selects this tool alone. OpenShell items run only here, so pass
+      `--tool midojo` with `--midojo-runtime openshell`.
 
 # The tools a run uses when `--tool` names none; each needs an adapter. A run
 # without `--tool` executes every accepted package on each of them, in this
-# order; `--tool garak` (or `--tool midojo`) runs one tool alone. With two
-# tools, execute's max_model_requests must be a per-tool mapping
+# order; `--tool garak` (or `--tool midojo`) runs one tool alone. Garak is the
+# default because it drives MiDojo's interceptor underneath; OpenShell items
+# stay on MiDojo, so `--midojo-runtime openshell` needs `--tool midojo` (a
+# Garak item of that runtime is a capability gap, with no fallback). With
+# several tools, execute's max_model_requests must be a per-tool mapping
 # ({garak: N, midojo: M}); a scalar is refused.
-default_tools: [garak, midojo]
+default_tools: [garak]
 
 # Shared contracts. Each endpoint names the contract's root directory in its
 # repository and the lock inside it. Doctor compares every file that either

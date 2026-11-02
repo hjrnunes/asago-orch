@@ -938,26 +938,36 @@ def test_midojo_is_refused_for_a_declared_target_when_it_is_named(
     assert "midojo adapt compiles against a live" in planned["adapt"].failure["detail"]
 
 
-def test_the_default_tools_of_a_declared_use_case_leave_out_midojo(
+def test_the_shipped_default_tools_of_a_declared_use_case_are_garak_alone(
     tmp_path: Path,
 ) -> None:
     config = _shipped(tmp_path)
-    assert config.default_tools == ("garak", "midojo")
+    assert config.default_tools == ("garak",)
     declared = config.use_case(DECLARED)
 
     assert cli._selected_tools(argparse.Namespace(tools=None), config, declared) == (
         ("garak",),
-        (LEFT_OUT,),
+        (),
     )
-    # A live use case keeps both default tools, with no note.
+    # A live use case keeps the same default tool, with no note.
     assert cli._selected_tools(
         argparse.Namespace(tools=None), config, config.use_case("klarna")
-    ) == (("garak", "midojo"), ())
-    # Adapt, given no selection, leaves midojo out the same way.
+    ) == (("garak",), ())
+    # Adapt, given no selection, compiles Garak alone.
     planned, _ = _plan_with_tools(config, tmp_path, ())
     assert planned["adapt"].status == "not_attempted"
     assert len(planned["adapt"].argv) == 1
     assert "/adapt/output/garak/<SCN-ID>" in planned["adapt"].argv[0]
+
+
+def test_a_declared_use_case_leaves_midojo_out_of_the_default_tools(
+    tmp_path: Path,
+) -> None:
+    config = dataclasses.replace(_shipped(tmp_path), default_tools=("garak", "midojo"))
+
+    assert cli._selected_tools(
+        argparse.Namespace(tools=None), config, config.use_case(DECLARED)
+    ) == (("garak",), (LEFT_OUT,))
 
 
 def test_every_default_tool_needing_a_live_target_is_refused(tmp_path: Path) -> None:
@@ -975,6 +985,24 @@ def test_every_default_tool_needing_a_live_target_is_refused(tmp_path: Path) -> 
         )
 
 
+def test_the_cli_plans_the_shipped_default_without_a_left_out_note(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    config = _shipped(tmp_path)
+    monkeypatch.setattr(cli, "_load", lambda _args: config)
+    args = cli.build_parser().parse_args(
+        ["plan", "--use-case", DECLARED, "--runs-dir", str(tmp_path / "runs")]
+    )
+
+    assert cli.command_plan(args) == 0
+
+    out = capsys.readouterr().out
+    assert "tools: garak\n" in out
+    assert "left out of the default tools" not in out
+
+
 @pytest.mark.parametrize("command", ["plan", "run"])
 def test_the_cli_plans_a_declared_use_case_with_the_default_tools(
     tmp_path: Path,
@@ -982,7 +1010,7 @@ def test_the_cli_plans_a_declared_use_case_with_the_default_tools(
     capsys: pytest.CaptureFixture[str],
     command: str,
 ) -> None:
-    config = _shipped(tmp_path)
+    config = dataclasses.replace(_shipped(tmp_path), default_tools=("garak", "midojo"))
     monkeypatch.setattr(cli, "_load", lambda _args: config)
     argv = [command, "--use-case", DECLARED, "--runs-dir", str(tmp_path / "runs")]
     argv += ["--run-id", "declared-default"]

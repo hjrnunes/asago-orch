@@ -33,10 +33,10 @@ discover → generate → author → adapt → evaluate
 when the use case has a gold set (`no_gold_set` otherwise). The default range
 and any range that spans `execute` leave it out; `--from execute` or
 `--to execute` fails before any stage runs, naming the use case and the
-reason. A stage that reads an unplanned stage runs without its output. The
-default tools of a declared use case leave out a tool whose compile needs a
-live target (MiDojo), with a run note saying why; naming one with `--tool`
-is refused (see Targets).
+reason. A stage that reads an unplanned stage runs without its output. A
+default tool whose compile needs a live target (MiDojo) is left out of a
+declared use case's default tools, with a run note saying why; naming one
+with `--tool` is refused (see Targets).
 
 The hub owns order, stage selection, subprocess invocation, in-process runner
 boundaries, run records, output verification, execution, and scoring seams.
@@ -87,9 +87,10 @@ executed, `capability_gap`, and failed items. Tools come only from `--tool`
 the reused adapt record names, else `default_tools` in the configuration; no
 tool is chosen on the run's behalf, and a configuration with an `adapt` stage
 and none of the three is a configuration error (`no tool selected: pass --tool
-or set default_tools`). The shipped `default_tools` is `[garak, midojo]`, so a run
-without `--tool` adapts and executes every package on both tools; `--tool
-garak` runs Garak alone. Known-vulnerable variants are ordinary second target
+or set default_tools`). The shipped `default_tools` is `[garak]`, so a run
+without `--tool` adapts and executes every package with Garak alone; pass
+`--tool midojo` to run MiDojo, which an OpenShell run requires because Garak's
+route has no OpenShell runtime. Known-vulnerable variants are ordinary second target
 ids; their endpoint commands and declaration paths live entirely in target
 configuration (see [Qualification](qualification.md#twin-targets)). The selection lands in
 `run.json` `tools`. Each tool's
@@ -441,7 +442,8 @@ use case's default tools leave out a tool whose adapt hooks register
 `needs_target` (MiDojo), and `run` and `plan` print, and `run.json` `notes`
 keep, `<tool> left out of the default tools: <reason>`; a default selection
 with nothing left, or such a tool named with `--tool`, is refused when the run
-is planned (`run.adapt.select_run_tools`). A run that reuses adapt without
+is planned (`run.adapt.select_run_tools`). The shipped default (`[garak]`)
+leaves nothing out. A run that reuses adapt without
 `--tool` takes the reused adapt record's tools instead, with no note. Execute passes the target id as the launcher's `--target`,
 and adapt stages the target's config for MiDojo's `--target`. Score selects the gold set by the
 use-case id. `run.json` records `use_case` and `target`: each names its id, its

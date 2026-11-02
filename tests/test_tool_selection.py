@@ -66,7 +66,13 @@ def test_shipped_config_declares_the_garak_adapter() -> None:
 
     garak = shipped.tools["garak"]
     assert garak.adapter == "asago-bundle-garak"
-    assert shipped.default_tools == ("garak", "midojo")
+
+
+def test_the_shipped_default_is_garak_alone() -> None:
+    shipped = load_config(REPO_ROOT / "config" / "projects.yaml", {})
+
+    assert shipped.default_tools == ("garak",)
+    assert shipped.select_tools(()) == ("garak",)
 
 
 def test_shipped_config_names_each_tools_entry_module() -> None:
