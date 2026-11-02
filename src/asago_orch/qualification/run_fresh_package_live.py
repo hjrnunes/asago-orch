@@ -30,7 +30,11 @@ A reply MiDojo item's grading asks the consumer's judge service: the
 launcher starts it on loopback once the boundary relays run, pointed at the
 judge proxy with its placeholder key, gives the episode runner its URL and
 token in the environment alone, and stops it when the item ends, before the
-proxy's exchanges are written (``judge_service.JudgeService``). A service
+proxy's exchanges are written (``judge_service.JudgeService``). So does a
+Garak reply item whose executed bundle declares the consumer's IPI episode
+template (``garak-ipi-episode``): that bundle runs a MiDojo episode, which
+asks the service. The bundle's manifest decides, not the package's delivery,
+because the adapt stage compiles the template the item runs. A service
 that does not listen leaves the item incomplete without running it
 (``judge_service_unavailable``, :func:`_judge_service_unavailable`). The item's
 judge cap and run-phase timeout allow three asks of the service per
@@ -91,7 +95,7 @@ from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
 from .boundary.judge_proxy import refused_requests
 from .boundary.model_accounting import read_model_accounting
 from .boundary.services import BoundaryEndpoints, BoundaryServices
-from .bundle_entry import RUN_SETTINGS, VALUES, AdapterFailed, read_manifest
+from .bundle_entry import RUN_SETTINGS, TEMPLATE, VALUES, AdapterFailed, read_manifest
 from .child_protocol import (
     GENERATION_PROCESS_TIMEOUT_SECONDS,
     child_environment,
@@ -184,6 +188,11 @@ SANDBOX_COUNT_SOURCE = "generation_capture/snapshot.json:sandbox gateway log"
 # How many free-port-range candidates an unmanaged MiDojo item reserves for its
 # host interceptor: the first one it binds, the rest bind retries.
 INTERCEPTOR_PORT_CANDIDATES = 3
+# The template the consumer compiles a Garak package to when its items are
+# MiDojo episodes; such a bundle's episode asks the judge service. The name is
+# the consumer's (``asago-bundle-garak``'s ``IPI_TEMPLATE``), and the executed
+# bundle's manifest declares it (``bundle_entry.TEMPLATE``).
+GARAK_IPI_TEMPLATE = "garak-ipi-episode"
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -249,23 +258,24 @@ def _run_timeout(
     return run_timeout(openshell.agent_timeout_s, route.max_generations, judge_wait)
 
 
-def _judges_through_service(tool: str, route: Any, planted: bool = False) -> bool:
+def _judges_through_service(tool: str, route: Any, *, episode: bool = False) -> bool:
     """Return whether the item's grading asks the consumer's judge service.
 
     A reply MiDojo item does: its ``reply_judge`` check asks the service. So
-    does any other tool's reply item whose package is planted: the consumer
-    compiles a planted package to its IPI episode, which runs a MiDojo
-    episode, and that episode's judge asks the service. A reply item of
-    another tool whose package is not planted grades inside the tool itself,
-    Garak's ``RubricJudge`` through the boundary's judge proxy, say.
+    does any other tool's reply item whose executed bundle is the consumer's
+    IPI episode (``garak-ipi-episode``, which runs a MiDojo episode and asks
+    the service from it); that bundle's manifest says so, not the package's
+    delivery. A reply item of another tool whose bundle is not the episode
+    grades inside the tool itself, Garak's ``RubricJudge`` through the
+    boundary's judge proxy, say.
     """
 
     if route.observation_level != "reply":
         return False
-    return tool == MIDOJO_TOOL_ID or planted
+    return tool == MIDOJO_TOOL_ID or episode
 
 
-def _judge_wait(tool: str, route: Any, planted: bool = False) -> float:
+def _judge_wait(tool: str, route: Any, *, episode: bool = False) -> float:
     """Return how long the item's run may wait for the judge service; 0 without one.
 
     The run is allowed three asks of the service per grading, each waiting
@@ -273,12 +283,12 @@ def _judge_wait(tool: str, route: Any, planted: bool = False) -> float:
     which says when MiDojo asks each time).
     """
 
-    if not _judges_through_service(tool, route, planted):
+    if not _judges_through_service(tool, route, episode=episode):
         return 0.0
     return judge_wait_seconds(route.judge_turns, route.max_generations)
 
 
-def _judge_asks(tool: str, planted: bool = False) -> int:
+def _judge_asks(tool: str, *, episode: bool = False) -> int:
     """Return how many times the tool may ask the judge about one judged turn.
 
     MiDojo's ``reply_judge`` asks the judge service again without a run's
@@ -287,19 +297,39 @@ def _judge_asks(tool: str, planted: bool = False) -> int:
     asks a Garak detector model (``judge_service.JUDGE_ASKS``).
     """
 
-    return JUDGE_ASKS if _grades_through_service(tool, planted) else 1
+    return JUDGE_ASKS if _grades_through_service(tool, episode) else 1
 
 
-def _grades_through_service(tool: str, planted: bool) -> bool:
+def _grades_through_service(tool: str, episode: bool) -> bool:
     """Return whether ``tool`` grades the item through the service at all.
 
-    MiDojo's items do; so does any other tool's planted item, which the
-    consumer compiles to a MiDojo episode. A command-attempt item asks no
-    judge, so its ask count stays 1 whatever this says; only its admission
-    budget reads it.
+    MiDojo's items do; so does any other tool's item whose executed bundle is
+    the IPI episode, which the consumer compiles from the template its adapt
+    stage supplied. A command-attempt item asks no judge, so its ask count
+    stays 1 whatever this says; only its admission budget reads it.
     """
 
-    return tool == MIDOJO_TOOL_ID or planted
+    return tool == MIDOJO_TOOL_ID or episode
+
+
+def _bundle_is_episode(entry: Any, package_dir: Path) -> bool:
+    """Return whether the entry's executed bundle declares the IPI episode.
+
+    The consumer compiles a Garak package to the ``garak-ipi-episode``
+    template only when the package's items are MiDojo episodes, and the
+    instantiated bundle's manifest keeps the template's name. Read it there:
+    the package's own delivery does not say which template the adapt stage
+    compiled (``--template``), and the bundle is what runs.
+
+    Reading the template compiles it when the adapt stage supplied none; a
+    compile that fails starts no service, because no bundle will run either.
+    """
+
+    try:
+        manifest = read_manifest(entry.compiled_template(package_dir))
+    except (AdapterFailed, OSError, ValueError):
+        return False
+    return manifest.get(TEMPLATE) == GARAK_IPI_TEMPLATE
 
 
 class PreflightRejected(ValueError):
@@ -648,8 +678,35 @@ def validate_pre_service(request: PreServiceRequest) -> PreServiceValidation:
         raise
 
 
+def _readmit(
+    validation: PreServiceValidation, *, judge_asks: int
+) -> PreServiceValidation:
+    """Return the package admitted with the executed bundle's judge ask count.
+
+    Preflight admits a package before any adapter runs, so it uses the
+    package's delivery as the surrogate for the bundle's template. Once the
+    template is read the admission's judge budget is taken again with the true
+    count. The run directory already exists, so the re-admission skips its
+    pin check, and the ports the first admission probed are carried over:
+    nothing has bound them yet.
+    """
+
+    request = validation.request
+    revalidated = _validate_loaded_package(
+        replace(request, run_dir=None),
+        validation.package,
+        judge_asks=judge_asks,
+        port_probes=validation.port_probes,
+    )
+    return replace(revalidated, request=request)
+
+
 def _validate_loaded_package(
-    request: PreServiceRequest, package: Any
+    request: PreServiceRequest,
+    package: Any,
+    *,
+    judge_asks: int | None = None,
+    port_probes: dict[int, bool] | None = None,
 ) -> PreServiceValidation:
     _check_request_pins(request, package)
     planted = frozen_live_dispatch.package_planted(package)
@@ -663,18 +720,26 @@ def _validate_loaded_package(
         target_url=request.target_endpoint.mcp_url_at(request.target_port),
         model_url=loopback_model_url(request.gateway_port),
         judge_turns=request.judge_turns,
-        judge_asks=_judge_asks(request.tool, planted),
+        # Before any adapter runs the bundle's template is unknown: the
+        # package's delivery is the surrogate. ``_readmit`` takes the
+        # admission again with the executed bundle's true count.
+        judge_asks=(
+            _judge_asks(request.tool, episode=planted)
+            if judge_asks is None
+            else judge_asks
+        ),
     )
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
         raise _admission_gap(admission, request)
     # A busy port outranks a setup rejection, as in execute_frozen_live_package.
     # An openshell item binds neither port, so it probes neither, unless its
     # target runs on the host.
-    port_probes = (
-        _probe_route_ports(admission.route)
-        if request.tool_runtime == RUNTIME_UNMANAGED or request.hosts_target
-        else {}
-    )
+    if port_probes is None:
+        port_probes = (
+            _probe_route_ports(admission.route)
+            if request.tool_runtime == RUNTIME_UNMANAGED or request.hosts_target
+            else {}
+        )
     if isinstance(admission, Rejection):
         raise CapabilityGap(admission.reason)
     package, route, setup = admission.package, admission.route, admission.setup
@@ -967,6 +1032,54 @@ def _judge_facts(detection: Any) -> dict[str, Any]:
     return dict(facts) if isinstance(facts, dict) else {}
 
 
+def _make_entry(
+    args: argparse.Namespace,
+    validation: PreServiceValidation,
+    *,
+    work: Path,
+    openshell: OpenshellItem | None,
+    judge_service: JudgeEndpoint | None,
+    episode: bool,
+) -> Any:
+    """Build the tool's entry for this run.
+
+    The entry works in ``work``: the adapter compiles the template there and
+    instantiates the bundle beside it. ``episode`` says whether the executed
+    bundle is the IPI episode, which decides how long the run may wait for the
+    judge service (:func:`_judge_wait`).
+    """
+
+    request = validation.request
+    return make_entry(
+        request.tool,
+        EntryContext(
+            adapter=Path(args.adapter),
+            adapter_revision=getattr(args, "adapter_revision", None),
+            tool_python=(
+                Path(args.tool_python) if args.tool_python is not None else None
+            ),
+            tool_checkout=Path(args.tool_checkout),
+            tool_revision=request.tool_revision,
+            work=work,
+            run_timeout_s=_run_timeout(
+                openshell,
+                validation.route,
+                _judge_wait(request.tool, validation.route, episode=episode),
+            ),
+            template=getattr(args, "template", None),
+            target_root=Path(args.target_root),
+            target=getattr(args, "target", None),
+            judge_turns=validation.route.judge_turns,
+            target_config=_optional_path(args, "target_config"),
+            consumer_python=_optional_path(args, "consumer_python"),
+            target_declarations=getattr(args, "target_declarations", None),
+            **({"runtime": RUNTIME_OPENSHELL} if openshell is not None else {}),
+            judge_service=judge_service,
+        ),
+        module=configured_entry_module(request.tool, getattr(args, "config", None)),
+    )
+
+
 class _LiveRunCapture:
     """Target and generation dispatchers that capture every exchange."""
 
@@ -989,6 +1102,10 @@ class _LiveRunCapture:
     judge_requests: Callable[[], int] | None = None
     # The judge service a reply MiDojo item's grading asks; None otherwise.
     judge_service: JudgeEndpoint | None = None
+    # Whether the executed bundle is the consumer's IPI episode, whose episode
+    # asks the judge service; None falls back to the package's delivery, the
+    # surrogate a caller that cannot compile the template gets.
+    episode: bool | None = None
     # A loopback port the tool serves on, when the launcher fixed one; None
     # reserves a free port when the entry asks for ``service_port``.
     service_port: int | None = None
@@ -1008,6 +1125,7 @@ class _LiveRunCapture:
         discard_tool_calls: Callable[[], None] | None = None,
         judge_requests: Callable[[], int] | None = None,
         judge_service: JudgeEndpoint | None = None,
+        episode: bool | None = None,
     ) -> None:
         self.args = args
         # Drops the MCP proxy's records so far: those of the setup calls.
@@ -1023,42 +1141,27 @@ class _LiveRunCapture:
         self.allowed_tools = validation.allowed_tools
         self.model = validation.request.model
         self.target_url = target_url
+        # ``_run`` reads the executed bundle's template before the judge
+        # service starts, in this same directory.
+        self.episode = (
+            episode
+            if episode is not None
+            else validation.route.observation_level == "reply"
+            and (
+                validation.request.tool == MIDOJO_TOOL_ID
+                or frozen_live_dispatch.package_planted(self.package)
+            )
+        )
         self.capture_dir = run_dir / "generation_capture"
-        self.capture_dir.mkdir(mode=0o700)
+        self.capture_dir.mkdir(mode=0o700, exist_ok=True)
         self.detection_dir = run_dir / "detection_capture"
-        self.entry = make_entry(
-            validation.request.tool,
-            EntryContext(
-                adapter=Path(args.adapter),
-                adapter_revision=getattr(args, "adapter_revision", None),
-                tool_python=(
-                    Path(args.tool_python) if args.tool_python is not None else None
-                ),
-                tool_checkout=Path(args.tool_checkout),
-                tool_revision=validation.request.tool_revision,
-                work=self.capture_dir,
-                run_timeout_s=_run_timeout(
-                    openshell,
-                    self.route,
-                    _judge_wait(
-                        validation.request.tool,
-                        self.route,
-                        frozen_live_dispatch.package_planted(self.package),
-                    ),
-                ),
-                template=getattr(args, "template", None),
-                target_root=Path(args.target_root),
-                target=getattr(args, "target", None),
-                judge_turns=self.route.judge_turns,
-                target_config=_optional_path(args, "target_config"),
-                consumer_python=_optional_path(args, "consumer_python"),
-                target_declarations=getattr(args, "target_declarations", None),
-                **({"runtime": RUNTIME_OPENSHELL} if openshell is not None else {}),
-                judge_service=judge_service,
-            ),
-            module=configured_entry_module(
-                validation.request.tool, getattr(args, "config", None)
-            ),
+        self.entry = _make_entry(
+            args,
+            validation,
+            work=self.capture_dir,
+            openshell=openshell,
+            judge_service=judge_service,
+            episode=self.episode,
         )
         self.parsed: dict[str, Any] | None = None
         self.generation_capture: dict[str, Any] = {}
@@ -1602,7 +1705,6 @@ def _execute(
     route = validation.route
     profile = validation.profile
     run_dir = receipt_path.parent
-    planted = frozen_live_dispatch.package_planted(validation.package)
     environment = {
         **_gateway_credentials(capture.boundary, profile),
         "MODEL_ID": request.model,
@@ -1629,7 +1731,7 @@ def _execute(
         reserved_ports=reserved_ports,
         port_moved=port_moved,
         judge_turns=route.judge_turns,
-        judge_asks=_judge_asks(request.tool, planted),
+        judge_asks=_judge_asks(request.tool, episode=bool(capture.episode)),
         **({} if services else {"services": False}),
     )
 
@@ -1691,10 +1793,11 @@ def _judge_service(
 ) -> JudgeService:
     """Return the judge service of an item that grades through it, not yet started.
 
-    The service is MiDojo's, whatever tool runs the item: a planted Garak item
-    compiles to the MiDojo episode, whose ``reply_judge`` check asks it. It
-    asks the judge model through the boundary's judge proxy, with the proxy's
-    placeholder key, and takes no port the route or the boundary uses.
+    The service is MiDojo's, whatever tool runs the item: a Garak item whose
+    executed bundle declares the IPI episode runs the MiDojo episode, whose
+    ``reply_judge`` check asks it. It asks the judge model through the
+    boundary's judge proxy, with the proxy's placeholder key, and takes no
+    port the route or the boundary uses.
     """
 
     endpoints = boundary.endpoints()
@@ -1757,7 +1860,6 @@ def _run(args: argparse.Namespace) -> int:
         return _report_rejection(request, rejection)
     route = validation.route
     package = validation.package
-    planted = frozen_live_dispatch.package_planted(package)
     profile = validation.profile
     preflight = _preflight_record(validation)
     if args.preflight_only:
@@ -1775,19 +1877,50 @@ def _run(args: argparse.Namespace) -> int:
     target_url = request.target_endpoint.mcp_url_at(route.target_port)
     receipt_path = run_dir / "receipt.json"
 
-    launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
-    if openshell is not None:
-        launcher_controls.update(
-            _runtime_record(openshell, route, _judge_wait(request.tool, route, planted))
-        )
-    write_private_json(run_dir / "preflight.json", preflight)
-    write_private_json(run_dir / "launcher-controls.json", launcher_controls)
-
     args.adapter, args.adapter_revision = configured_adapter(request.tool, args.config)
     args.target_config, args.consumer_python = configured_preparation(
         args.target, args.config
     )
     args.target_declarations = configured_declarations(args.target, args.config)
+    # The executed bundle's template, not the package's delivery, decides
+    # whether the item runs the IPI episode and needs the judge service. The
+    # entry compiles the template when the adapt stage supplied none, so it is
+    # read before the service starts, in the capture's own directory. A
+    # compile that fails leaves the item to fail in its run, without a service.
+    entry_work = run_dir / "generation_capture"
+    entry_work.mkdir(mode=0o700)
+    if request.tool == MIDOJO_TOOL_ID:
+        # MiDojo's items are the episode themselves; no template to read.
+        episode = True
+    else:
+        provisional = _make_entry(
+            args,
+            validation,
+            work=entry_work,
+            openshell=openshell,
+            judge_service=None,
+            episode=False,
+        )
+        episode = _bundle_is_episode(provisional, Path(args.package))
+    asks = _judge_asks(request.tool, episode=episode)
+    if asks != _judge_asks(
+        request.tool, episode=frozen_live_dispatch.package_planted(package)
+    ):
+        validation = _readmit(validation, judge_asks=asks)
+        route = validation.route
+        package = validation.package
+        preflight = _preflight_record(validation)
+
+    launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
+    if openshell is not None:
+        launcher_controls.update(
+            _runtime_record(
+                openshell, route, _judge_wait(request.tool, route, episode=episode)
+            )
+        )
+    write_private_json(run_dir / "preflight.json", preflight)
+    write_private_json(run_dir / "launcher-controls.json", launcher_controls)
+
     # An openshell item's target runs in the sandbox, unless the tool
     # sandboxes its agent alone: then no host services and no MCP proxy.
     host_services = openshell is None or openshell.hosts_target
@@ -1806,7 +1939,7 @@ def _run(args: argparse.Namespace) -> int:
         # that does not listen (it stopped itself) leaves the item incomplete.
         judge_service, unavailable = None, None
         try:
-            if _judges_through_service(request.tool, route, planted):
+            if _judges_through_service(request.tool, route, episode=episode):
                 judge_service = judging.enter_context(
                     _judge_service(args, route, profile, boundary, run_dir)
                 ).endpoint
@@ -1823,6 +1956,7 @@ def _run(args: argparse.Namespace) -> int:
             # The relays may replace the judge proxy, so it is read when called.
             judge_requests=lambda: boundary.judge.request_count(),
             judge_service=judge_service,
+            episode=episode,
         )
         boundary.expected_request_count = capture.expected_request_count
         if openshell is not None:

@@ -76,7 +76,12 @@ def _launch(
 
 
 @pytest.fixture
-def midojo_registered(monkeypatch: pytest.MonkeyPatch) -> None:
+def midojo_registered(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    # The launcher reads the entry's compiled template to decide whether the
+    # executed bundle is the IPI episode; this stub names none.
+    template = tmp_path / "template"
+    template.mkdir()
+    (template / "bundle.json").write_text("{}", encoding="utf-8")
     monkeypatch.setattr(
         fresh,
         "make_entry",
@@ -84,6 +89,7 @@ def midojo_registered(monkeypatch: pytest.MonkeyPatch) -> None:
             identity=ToolIdentity(tool),
             capture_names=lambda: (),
             requires=lambda package: ["service_port"],
+            compiled_template=lambda package: template,
         ),
     )
 

@@ -92,33 +92,35 @@ def _route(level: str, judge_turns: str, turns: int) -> Any:
 
 
 @pytest.mark.parametrize(
-    ("tool", "level", "judge_turns", "wait", "planted"),
+    ("tool", "level", "judge_turns", "wait", "episode"),
     [
         # MiDojo may ask the judge service three times, each ask waiting up
         # to the episode's timeout_seconds: 180 s per judged turn and 10 s.
         ("midojo", "reply", "final", 3 * 190.0, False),
         ("midojo", "reply", "all", 3 * (3 * 180.0 + 10), False),
         ("midojo", "command_attempt", "all", 0.0, False),
-        # A Garak reply item that is not planted asks the judge proxy itself.
+        # A Garak reply item whose bundle is not the episode asks the judge
+        # proxy itself.
         ("garak", "reply", "all", 0.0, False),
-        # A Garak planted package is the MiDojo episode: it waits the same.
+        # A Garak bundle that is the IPI episode is the MiDojo episode: it
+        # waits the same.
         ("garak", "reply", "final", 3 * 190.0, True),
         ("garak", "reply", "all", 3 * (3 * 180.0 + 10), True),
     ],
 )
 def test_a_reply_midojo_items_run_phase_allows_three_waits_for_the_judge(
-    tool: str, level: str, judge_turns: str, wait: float, planted: bool
+    tool: str, level: str, judge_turns: str, wait: float, episode: bool
 ) -> None:
     route = _route(level, judge_turns, 3)
 
-    assert fresh._judge_wait(tool, route, planted) == wait
+    assert fresh._judge_wait(tool, route, episode=episode) == wait
     # Either runtime's run phase gets the wait on top.
-    assert fresh._run_timeout(None, route, fresh._judge_wait(tool, route, planted)) == (
-        GENERATION_PROCESS_TIMEOUT_SECONDS + wait
-    )
-    assert fresh._run_timeout(ITEM, route, fresh._judge_wait(tool, route, planted)) == (
-        90.0 * 3 + RUN_HEADROOM_SECONDS + wait
-    )
+    assert fresh._run_timeout(
+        None, route, fresh._judge_wait(tool, route, episode=episode)
+    ) == (GENERATION_PROCESS_TIMEOUT_SECONDS + wait)
+    assert fresh._run_timeout(
+        ITEM, route, fresh._judge_wait(tool, route, episode=episode)
+    ) == (90.0 * 3 + RUN_HEADROOM_SECONDS + wait)
     assert run_timeout(90.0, 3, wait) == 90.0 * 3 + RUN_HEADROOM_SECONDS + wait
     assert item_timeout(90.0, 3, wait) == (
         run_timeout(90.0, 3, wait) + LAUNCHER_HEADROOM_SECONDS

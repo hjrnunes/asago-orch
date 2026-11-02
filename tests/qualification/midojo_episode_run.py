@@ -732,7 +732,9 @@ class FakeGateway:
     """A loopback Responses endpoint whose "agent" runs a tool script per request.
 
     ``replies`` holds each call it made, by tool name, with the MCP result
-    the interceptor gave it.
+    the interceptor gave it. ``port`` pins the port the gateway listens on, so
+    a caller can serve it where a launcher route runs the real one; a gateway
+    without a port takes a free one.
     """
 
     def __init__(
@@ -740,15 +742,18 @@ class FakeGateway:
         run_dir: Path,
         scripts: Sequence[Sequence[Call]],
         fail_from: int | None = None,
+        *,
+        port: int | None = None,
     ) -> None:
         self.run_dir = run_dir
         self.scripts = [list(script) for script in scripts]
         self.fail_from = fail_from
+        self.port = port
         self.requests: list[dict[str, Any]] = []
         self.replies: list[tuple[str, dict[str, Any]]] = []
 
     def __enter__(self) -> FakeGateway:
-        self._server = _Server(("127.0.0.1", 0), _Gateway)
+        self._server = _Server(("127.0.0.1", self.port or 0), _Gateway)
         self._server.gateway = self  # type: ignore[attr-defined]
         threading.Thread(target=self._server.serve_forever, daemon=True).start()
         self.url = f"http://127.0.0.1:{self._server.server_address[1]}/v1"

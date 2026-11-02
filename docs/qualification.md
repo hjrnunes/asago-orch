@@ -622,20 +622,25 @@ result.
 A `reply` package needs `judge.json`; Garak's `RubricJudge` grades the reply
 through the judge proxy with the placeholder key (see
 [Boundary services](#boundary-services)), so the profile's judge endpoint and
-key never reach Garak. A planted reply package is the exception: its episode's
-`reply_judge` grades through the consumer's judge service, which the launcher
-starts for the item and points at the same judge proxy (see "Judge service"
-under [The MiDojo route](#the-midojo-route)). The service's URL and token reach
-the Garak process as `JUDGE_URL` and `JUDGE_TOKEN`; the episode's `reply_judge`
-reads them and Garak's `RubricJudge` runs nowhere. Every Garak item still gets
-the boundary proxy's placeholder `OPENAICOMPATIBLE_API_KEY`, which the planted
-episode's judge never reads. The run may wait for the service as a MiDojo
-reply item does, and the item's budget allows the same three asks per judged
-turn (`run_fresh_package_live._judge_wait`, `_judge_asks`). A Garak item that
-is not
-planted starts no service and reads no judge variable, whatever the launcher's
-environment holds. The receipt keeps every detector record under
-`detectors`, and the launcher writes each to
+key never reach Garak. A reply package whose executed bundle declares the
+`garak-ipi-episode` template is the exception: its episode's `reply_judge`
+grades through the consumer's judge service, which the launcher starts for the
+item and points at the same judge proxy (see "Judge service" under
+[The MiDojo route](#the-midojo-route)). The launcher reads that template from
+the executed bundle's manifest, not from the package's delivery, because the
+bundle is what runs. The service's URL and token reach the Garak process as
+`JUDGE_URL` and `JUDGE_TOKEN`; the episode's `reply_judge` reads them and
+Garak's `RubricJudge` runs nowhere. The episode's verdict reaches the receipt
+as the bundle's `midojo.EvaluationVerdict` detection, which orch reads as the
+reply's driver, as it reads `RubricJudge` for a rubric-judged package. Every
+Garak item still gets the boundary proxy's placeholder
+`OPENAICOMPATIBLE_API_KEY`, which the episode's judge never reads. The run may
+wait for the service as a MiDojo reply item does, and the item's budget allows
+the same three asks per judged turn (`run_fresh_package_live._judge_wait`,
+`_judge_asks`). A Garak item whose bundle declares another template starts no
+service and reads no judge variable, whatever the launcher's environment
+holds, and a `command_attempt` item starts none either. The receipt keeps
+every detector record under `detectors`, and the launcher writes each to
 `detection_capture/<detector>.json`. Execute and score accept
 `artifact-package-v5` and `artifact-package-v4` packages, which carry no
 `detector.py`; neither stage needs Docker. A package names a
@@ -651,14 +656,24 @@ decision counts as one evaluation. Read the result from the attempt's
 `detector_results` in the report and from the receipt's `detections[]`; the
 `eval` line only says how many evaluations the detector made.
 
-`tests/qualification/test_garak_end_to_end_judge_service.py` runs a two-turn
-planted reply package through the real adapter and the pinned Garak, with the
-MiDojo adapter's judge service in front of a loopback model that answers
-`supported`. It checks that orch starts the MiDojo adapter, not Garak's, that
-the service listens while Garak runs and stops before the judge exchanges are
-written, that `final` judges the last turn with one request the boundary judge
-recorded, that the recorded evidence counts it too, that the attempt's verdict
-is the model's, and that the service's token is in no file the item leaves.
+`tests/qualification/test_garak_launcher_end_to_end_judge.py` runs a two-turn
+planted reply package through the launcher's own `_run`, the real adapters and
+the pinned Garak, with the MiDojo adapter's judge service in front of a
+loopback model that answers `supported`. A fake lifecycle serves the fixture
+target and the Responses gateway on the ports the route chose, so the test
+stubs no dispatch. It checks that the executed bundle is the adapter's
+`garak-ipi-episode` template, that the launcher started the MiDojo adapter, not
+Garak's, as the judge server, that the launcher's own receipt counts the judge
+request (`judge_request_count`), that `boundary/judge-exchanges.jsonl` holds
+the exchange the proxy forwarded to the model, that the execution receipt's
+attempt carries the model's verdict and the same count, and that the gateway's
+accounting read the episode's Responses requests.
+`tests/qualification/test_garak_end_to_end_judge_service.py` covers the same
+item through the adapter alone: it checks that the service listens while Garak
+runs and stops before the judge exchanges are written, that `final` judges the
+last turn with one request the boundary judge recorded, that the recorded
+evidence counts it too, and that the service's token is in no file the item
+leaves.
 
 After the boundary services stop, the adapter parses the report again with
 `--records <run dir>`, so the MCP proxy's calls and the gateway and judge
@@ -1267,10 +1282,12 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
 - **Judge service.** A reply item's `reply_judge` asks the consumer's judge
   service (`asago-bundle-midojo judge-serve`) as the runner grades. The
   launcher starts it for a reply MiDojo item, and for a reply Garak item whose
-  package is planted: the consumer compiles that package to its
-  `garak-ipi-episode` template, which runs a MiDojo episode. It starts once the
-  boundary relays
-  run (`qualification/judge_service.py`, `JudgeService`, a `SafeService` on
+  executed bundle declares the `garak-ipi-episode` template (the adapter's
+  template for a planted package), which runs a MiDojo episode. It reads that
+  template from the bundle manifest before it starts the service, and starts
+  none for a Garak item whose bundle declares another template or whose claim
+  is `command_attempt`. It starts once the boundary relays run
+  (`qualification/judge_service.py`, `JudgeService`, a `SafeService` on
   a free loopback port, ready once it prints `judge service on
   http://127.0.0.1:<port>/`). The executable is always the MiDojo adapter
   (`tools.midojo.adapter`, `asago-bundle-midojo`), whatever tool runs the
