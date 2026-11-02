@@ -302,6 +302,18 @@ def _grades_through_service(tool: str, planted: bool) -> bool:
     return tool == MIDOJO_TOOL_ID or planted
 
 
+def _tool_places_seed(request: PreServiceRequest, planted: bool) -> bool:
+    """Return whether the tool places the item's seed itself.
+
+    MiDojo's host interceptor places it as it forwards the call, and a Garak
+    item's MiDojo probe runs that same interceptor, so a planted item's target
+    starts plain whatever the tool. MiDojo places every item's seed itself, so
+    its target never plants one.
+    """
+
+    return request.tool == MIDOJO_TOOL_ID or planted
+
+
 class PreflightRejected(ValueError):
     """Raised when preflight rejects the package before any service starts."""
 
@@ -652,6 +664,7 @@ def _validate_loaded_package(
     request: PreServiceRequest, package: Any
 ) -> PreServiceValidation:
     _check_request_pins(request, package)
+    planted = frozen_live_dispatch.package_planted(package)
     admission = admit(
         package,
         target=request.target,
@@ -662,9 +675,7 @@ def _validate_loaded_package(
         target_url=request.target_endpoint.mcp_url_at(request.target_port),
         model_url=loopback_model_url(request.gateway_port),
         judge_turns=request.judge_turns,
-        judge_asks=_judge_asks(
-            request.tool, frozen_live_dispatch.package_planted(package)
-        ),
+        judge_asks=_judge_asks(request.tool, planted),
     )
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
         raise _admission_gap(admission, request)
@@ -680,7 +691,9 @@ def _validate_loaded_package(
         raise CapabilityGap(admission.reason)
     package, route, setup = admission.package, admission.route, admission.setup
     _validate_declarations(package)
-    _check_seed_step(request, route)
+    _check_seed_step(
+        request, route, tool_places_seed=_tool_places_seed(request, planted)
+    )
     allowed_tools = _generation_allowed_tools(route)
     file_availability = _check_files(request)
     profile = _approved_profile(request)
@@ -696,19 +709,22 @@ def _validate_loaded_package(
     )
 
 
-def _check_seed_step(request: PreServiceRequest, route: LiveRoutePolicy) -> None:
-    """Refuse a planted seed the target has no way to take.
+def _check_seed_step(
+    request: PreServiceRequest, route: LiveRoutePolicy, *, tool_places_seed: bool
+) -> None:
+    """Refuse a route seed the target has no way to take.
 
     The target plants a seed when it starts (``start_seed``) or with its
-    ``seed`` command. A MiDojo item's host interceptor places the seed in the
-    carrier's result as it forwards the call, and an openshell item's target
-    runs in the sandbox, so neither needs one.
+    ``seed`` command. A tool that places the seed itself (``tool_places_seed``:
+    a MiDojo item, or a planted item whose tool runs MiDojo's interceptor)
+    needs neither, and an openshell item's target runs in the sandbox, so it
+    needs no seed step either.
     """
 
     endpoint = request.target_endpoint
     if (
         route.seed is None
-        or request.tool == MIDOJO_TOOL_ID
+        or tool_places_seed
         or request.tool_runtime != RUNTIME_UNMANAGED
         or endpoint.start_seed is not None
         or endpoint.seed is not None
@@ -1596,16 +1612,19 @@ def _execute(
 ) -> frozen_live_dispatch.FrozenLiveDispatch:
     """Run the admitted package through the safe lifecycle and dispatchers.
 
-    A MiDojo item's target starts plain, as any other's; MiDojo's host
-    interceptor places the seed, so the target plants none
-    (``tool_places_seed``). ``services`` False (an openshell item whose tool
-    runs the target in the sandbox) starts neither the gateway nor the target.
+    A planted item's target starts plain: its payload goes in through the
+    tool's MiDojo interceptor (MiDojo's own, or the one Garak's probe runs),
+    which places the seed, so the target plants none (``tool_places_seed``).
+    A MiDojo item's target starts plain for any package, for the same reason.
+    ``services`` False (an openshell item whose tool runs the target in the
+    sandbox) starts neither the gateway nor the target.
     """
 
     request = validation.request
     route = validation.route
     profile = validation.profile
     run_dir = receipt_path.parent
+    planted = frozen_live_dispatch.package_planted(validation.package)
     environment = {
         **_gateway_credentials(capture.boundary, profile),
         "MODEL_ID": request.model,
@@ -1632,10 +1651,8 @@ def _execute(
         reserved_ports=reserved_ports,
         port_moved=port_moved,
         judge_turns=route.judge_turns,
-        judge_asks=_judge_asks(
-            request.tool, frozen_live_dispatch.package_planted(validation.package)
-        ),
-        **({"tool_places_seed": True} if request.tool == MIDOJO_TOOL_ID else {}),
+        judge_asks=_judge_asks(request.tool, planted),
+        **({"tool_places_seed": True} if _tool_places_seed(request, planted) else {}),
         **({} if services else {"services": False}),
     )
 

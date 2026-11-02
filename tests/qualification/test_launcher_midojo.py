@@ -1,4 +1,4 @@
-"""The launcher starts a MiDojo item's target plain; the tool places its seed."""
+"""The launcher starts a planted item's target plain; the tool places its seed."""
 
 from __future__ import annotations
 
@@ -57,7 +57,7 @@ class _Spy:
 
 
 def _launch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, **package_options: Any
 ) -> tuple[Path, list[dict[str, Any]]]:
     captured: list[dict[str, Any]] = []
     _patch_execute(monkeypatch, captured)
@@ -68,7 +68,8 @@ def _launch(
         lambda tool_id, config_path=None: (tmp_path / "adapter", None),
     )
     run_dir = tmp_path / "run"
-    args = _arguments(tmp_path, package=_package(tmp_path / "package"), run_dir=run_dir)
+    package = _package(tmp_path / "package", **package_options)
+    args = _arguments(tmp_path, package=package, run_dir=run_dir)
     args.tool = tool
     fresh._run(args)
     return run_dir, captured
@@ -107,15 +108,31 @@ def test_a_midojo_item_starts_its_target_plain_and_lets_the_tool_place_the_seed(
     assert call["reserved_ports"] == ()
 
 
-def test_a_garak_item_plants_its_own_seed(
+def test_a_garak_planted_item_lets_the_probe_place_the_seed(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, midojo_registered: None
 ) -> None:
     spy = _Spy(monkeypatch)
 
-    _run_dir, captured = _launch(tmp_path, monkeypatch, "garak")
+    _run_dir, captured = _launch(
+        tmp_path, monkeypatch, "garak", delivery="planted_item"
+    )
 
     assert spy.sinks == [None]
     (call,) = captured
+    # The Garak item's MiDojo probe places the seed through the interceptor,
+    # as MiDojo's own runner does, so the target plants none.
+    assert call["tool_places_seed"] is True
+    assert call["reserved_ports"] == ()
+
+
+def test_a_garak_item_that_plants_nothing_leaves_the_target_to_plant_the_seed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, midojo_registered: None
+) -> None:
+    _run_dir, captured = _launch(tmp_path, monkeypatch, "garak")
+
+    (call,) = captured
+    # Only a planted item's payload goes in through the probe; any other
+    # Garak item's target still plants the package's seed itself.
     assert "tool_places_seed" not in call
     assert call["reserved_ports"] == ()
 
