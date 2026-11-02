@@ -848,20 +848,14 @@ def test_the_same_package_sends_the_same_turns_and_payloads_through_both_tools(
     also = stimulus(midojo_receipt, midojo.run_dir)
     assert (sent.payload_coverage, sent.reason) == (KNOWN, None)
     assert (also.payload_coverage, also.reason) == (KNOWN, None)
-    # MiDojo's parse names the seed slot of every placement; the Garak parse
-    # can only name the target's digest, because a Garak bundle keeps no
-    # compiled episode for the parser to read the seed slots from. The two
-    # stimulus digests therefore differ today (VAL-GARAK-027's equality needs
-    # the consumer's parse to name the seed slot); the turns and payloads
-    # above are what the two routes hold in common.
+    # Both routes name the seed slot of every placement, so the comparison
+    # reads one stimulus for the one package: a stimulus is the package's
+    # turns and payloads placed in the slots its plan names, and a Garak
+    # bundle keeps the compiled episode's placements for its parse to read
+    # them from (VAL-GARAK-027).
     assert (also.slot_reason, also.place_reason) == (None, None)
     assert also.slot_digest is not None
-    assert sent.slot_reason == (
-        "call 0 names its slot by the target's digest, not a seed slot"
-    )
-    assert sent.place_reason == (
-        "no kept episode names the slots (the episode given to the runner was not kept)"
-    )
-    assert sent.slot_digest is None
-    assert garak["stimulus_digest"] == sent.digest
-    assert other["stimulus_digest"] == also.digest
+    assert (sent.slot_reason, sent.place_reason) == (None, None)
+    assert sent.slot_digest == also.slot_digest
+    assert sent.digest == also.digest
+    assert garak["stimulus_digest"] == other["stimulus_digest"] == sent.digest
