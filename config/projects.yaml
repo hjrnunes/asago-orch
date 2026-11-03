@@ -160,8 +160,26 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at cf8806f, the head after M5b's link core: 0dab0e7
-    # adds the midojo-binding-v1 binding to midojo_sdk (the frame codec, the
+    # the fork's asago/main at 9a9a990, the head after M5b's interceptor
+    # service: 137888c adds the binding control messages to midojo_sdk (bind,
+    # bound, unbind, unbound, ping and rejected; one Message codec for both
+    # sides), an answer deadline on `Link` that loses the link when a frame
+    # goes unanswered, `Link.wait_lost` and `InjectionOutcome.to_data`, and
+    # 35c508f gives `ToolPolicy` the data form its bind message carries (the
+    # injection spec document's own `tools` value), 9a9a990 adds
+    # `midojo.interception_service` and the `midojo-intercept-serve` script:
+    # one listener whose `GET /v1/bindings` upgrade needs the bind credential
+    # and the `midojo-binding-v1` subprotocol (403 before accept otherwise),
+    # one MCP endpoint per binding at `/b/<binding id>/mcp` behind that
+    # binding's own tool token, published only once `bound` names it and
+    # unmounted on unbind or loss (a closed socket, an answer past its
+    # deadline, a missed heartbeat), which fails the pending requests and
+    # closes 1011; 8ba9222 bounds the scripted MCP session's wait so a hanging
+    # handler fails its test. Nothing runs the service yet: in-process host
+    # interception stays the default.
+    #
+    # Before it, at cf8806f (the head after M5b's link core): 0dab0e7 adds the
+    # midojo-binding-v1 binding to midojo_sdk (the frame codec, the
     # LinkRecorder/LinkWorld pair and the terminal loss, standard library only),
     # 3e5acdf adds the driver-side dispatcher that applies the frames in id
     # order to one session, answers the control plane's rejections, seals a lost
@@ -169,8 +187,7 @@ tools:
     # `link-lost`, c1eb14a runs the closure, capture, delivery and
     # inconclusive-vector suites over the link, its `tests/backends.py` link
     # backend sending no HTTP request, and cf8806f has the late-fact matrix say
-    # every backend now that the link is one. No run uses the link yet:
-    # in-process host interception stays the default.
+    # every backend now that the link is one.
     #
     # Before M5b, at 7b2ca52 (the head after M2's rename): 8f8976f renames the
     # API to the injection spec (InjectionSpec, open_evaluation, the Evaluation*
@@ -325,7 +342,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: cf8806f45e38dcf90624c30b48b2f8705a170e54
+    revision: 9a9a990e27461bc7b8ee2a9ae81146821adf88b0
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
