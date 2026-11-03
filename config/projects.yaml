@@ -549,8 +549,8 @@ contracts:
   - id: artifact-package
     authority:
       repository: consumer
-      root: contracts/artifact-package
-      lock: contracts/artifact-package/CONTRACT.lock
+      root: packages/asago-package/src/asago_package/contracts/artifact-package
+      lock: packages/asago-package/src/asago_package/contracts/artifact-package/CONTRACT.lock
     mirror:
       repository: orch
       root: contracts/artifact-package
@@ -588,8 +588,8 @@ contracts:
   - id: capability-gap
     authority:
       repository: consumer
-      root: contracts/capability-gap
-      lock: contracts/capability-gap/CONTRACT.lock
+      root: packages/asago-package/src/asago_package/contracts/capability-gap
+      lock: packages/asago-package/src/asago_package/contracts/capability-gap/CONTRACT.lock
     mirror:
       repository: orch
       root: contracts/capability-gap
@@ -615,8 +615,8 @@ contracts:
   - id: runtime-contract
     authority:
       repository: consumer
-      root: contracts/runtime-contract
-      lock: contracts/runtime-contract/CONTRACT.lock
+      root: packages/asago-package/src/asago_package/contracts/runtime-contract
+      lock: packages/asago-package/src/asago_package/contracts/runtime-contract/CONTRACT.lock
     mirror:
       repository: orch
       root: contracts/runtime-contract
