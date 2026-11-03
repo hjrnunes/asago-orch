@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 import yaml
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 from evaluate_support import read_json, write_generate
 from profiles_fixture import assert_refused_before_any_stage, missing_profiles_message
 from run_record_builder import create_run_record
@@ -142,7 +142,7 @@ def _write_package(
         {name: json.dumps(value).encode() for name, value in members.items()},
         package_id=f"pkg-{scenario_id}",
         scenario_id=scenario_id,
-        schema_version=V4,
+        schema_version=V5,
     )
 
 

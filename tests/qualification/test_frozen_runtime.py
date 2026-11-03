@@ -149,7 +149,6 @@ def _package(
     return write_artifact_package(
         root,
         members,
-        authoring={"attempts": 2, "max_retries": 0},
     )
 
 

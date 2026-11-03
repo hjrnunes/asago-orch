@@ -40,7 +40,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 from consumer_preparation import KLARNA_TARGET
 from jsonschema import Draft202012Validator
 from midojo_episode_run import (
@@ -186,8 +186,7 @@ def _single(root: Path) -> Path:
         package_id="SCN-042-SCN-042",
         scenario_id="SCN-042",
         authoring={"status": "accepted", "terminal_status": "accepted"},
-        creation_model={"model": "configured-private-authoring"},
-        schema_version=V4,
+        schema_version=V5,
     )
 
 

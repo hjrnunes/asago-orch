@@ -48,8 +48,7 @@ def _write_package(
     write_artifact_package(
         root,
         _MEMBERS,
-        authoring=authoring or {"attempts": 2, "max_retries": 0},
-        creation_model={"model": "configured-private-authoring"},
+        authoring=authoring or V5_AUTHORING,
     )
     if tamper:
         (root / "tool_call_condition.json").write_bytes(b"changed")
@@ -190,14 +189,15 @@ def test_loader_refuses_a_consumer_written_package_tampered_after_publication(
         load_artifact_package(root)
 
 
-def test_loader_admits_a_v4_package_with_its_retired_members(tmp_path: Path) -> None:
+def test_loader_refuses_a_v4_package_naming_the_version(tmp_path: Path) -> None:
     root = tmp_path / "package"
     write_artifact_package(root, _MEMBERS | _RETIRED, schema_version=V4)
 
-    package = load_artifact_package(root)
-
-    assert package.schema_version == V4
-    assert package.members == _MEMBERS | _RETIRED
+    with pytest.raises(
+        ArtifactPackageError,
+        match="^unsupported artifact package schema version: artifact-package-v4$",
+    ):
+        load_artifact_package(root)
 
 
 @pytest.mark.parametrize("retired", sorted(_RETIRED))
@@ -237,11 +237,11 @@ def test_loader_refuses_a_v5_authoring_outcome_that_is_not_a_nonblank_string(
     "member",
     ["authoring/notes.json", "authoring/1-call1.json", "authoring/01-call3.json"],
 )
-def test_loader_refuses_a_v4_authoring_member_that_was_never_written(
+def test_loader_refuses_an_unknown_authoring_member(
     tmp_path: Path, member: str
 ) -> None:
     root = tmp_path / "package"
-    write_artifact_package(root, _MEMBERS | {member: b"{}\n"}, schema_version=V4)
+    write_artifact_package(root, _MEMBERS | {member: b"{}\n"}, schema_version=V5)
 
     with pytest.raises(
         ArtifactPackageError, match=f"^unexpected package member path: {member}$"

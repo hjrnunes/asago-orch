@@ -47,7 +47,7 @@ from unittest import mock
 
 import pytest
 import yaml
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 from config_keys import CONFIG_KEYS
 from consumer_preparation import garak_instantiate, prepare_command
 from fake_live_run import FakeLifecycle
@@ -481,7 +481,7 @@ def write_package(output: Path, scenario_id: str) -> Path:
         package_id=f"{scenario_id}-{scenario_id}",
         scenario_id=scenario_id,
         authoring={"status": "accepted", "terminal_status": "accepted"},
-        schema_version=V4,
+        schema_version=V5,
     )
 
 

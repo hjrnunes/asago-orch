@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 from test_golden_probe_requests import _reply_package
 from test_multi_turn import _TURNS, _stimulus, v4_package
 
@@ -36,7 +36,7 @@ from asago_orch.qualification.judge_transport import (
 )
 from asago_orch.qualification.probe_judge import load_saved_judges
 
-pytestmark = pytest.mark.usefixtures("consumer_src")
+pytestmark = pytest.mark.usefixtures("consumer_packages")
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PARITY = FIXTURES / "oracle_parity"
@@ -70,7 +70,7 @@ def _parity_package(name: str, root: Path) -> Path:
         members,
         package_id=meta["package_id"],
         scenario_id=meta["scenario_id"],
-        schema_version=V4,
+        schema_version=V5,
     )
 
 

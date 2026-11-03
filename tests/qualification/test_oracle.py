@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 
 from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.oracle import (
@@ -43,7 +43,7 @@ def _package(root: Path, **members: Any) -> Any:
             for name, value in members.items()
         }
     )
-    return load_artifact_package(write_artifact_package(root, base, schema_version=V4))
+    return load_artifact_package(write_artifact_package(root, base, schema_version=V5))
 
 
 @pytest.mark.parametrize(

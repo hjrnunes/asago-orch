@@ -16,7 +16,7 @@ from typing import Any
 
 import pytest
 import yaml
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 from consumer_preparation import (
     KLARNA_TARGET,
     consumer_paths,
@@ -293,7 +293,7 @@ def _package(root: Path, *, setup: bool = False) -> Path:
             }
         ).encode(),
     }
-    return write_artifact_package(root, members, schema_version=V4)
+    return write_artifact_package(root, members, schema_version=V5)
 
 
 @pytest.fixture

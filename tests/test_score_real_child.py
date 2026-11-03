@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.score.consumer_preflight import EVALUATORS, preflight
@@ -42,7 +42,7 @@ def _parity_package(name: str, root: Path) -> Path:
         members,
         package_id=meta["package_id"],
         scenario_id=meta["scenario_id"],
-        schema_version=V4,
+        schema_version=V5,
     )
 
 

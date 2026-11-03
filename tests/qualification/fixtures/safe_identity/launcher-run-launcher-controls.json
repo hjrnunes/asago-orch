@@ -24,7 +24,7 @@
     "tool_rounds": 1
   },
   "model": "gemma-4-26b-a4b-it",
-  "package_digest": "3dcdbdd07e7a63b0cee0a52f12d7bc13ff3da793dfa87e70b9d181b37885a583",
+  "package_digest": "b00d1c5bf2b1c3cabd4538cf0ee7cb106a7af68247b51c8c8d719cea3ed13efd",
   "port_probes": [
     true,
     true

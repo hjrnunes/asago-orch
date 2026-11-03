@@ -11,7 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 from consumer_preparation import preparer
 
 from asago_orch.config import TargetEndpoint
@@ -180,9 +180,8 @@ def _package(
         members,
         package_id="A03-recovered-artifact-review-A03",
         scenario_id=scenario_id,
-        authoring={"status": authoring_status, "max_retries": 0},
-        creation_model={"model": "configured-private-authoring"},
-        schema_version=V4,
+        authoring={"status": authoring_status},
+        schema_version=V5,
     )
 
 

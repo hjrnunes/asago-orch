@@ -2,9 +2,9 @@
 
 The consumer writes the cases; orch mirrors them byte-identically. Each invalid
 case names a stable code, and ``_MESSAGES`` maps the code to this loader's
-error wording. The wording does not depend on the version: this loader checks a
-member path's form before it checks the name, so a v5 case gives the same
-``member_path_*`` wording as its v4 counterpart.
+error wording. The loader reads only ``artifact-package-v5``: a case that names
+any other schema version, including the retired v4, is refused before its other
+fields are checked.
 """
 
 from __future__ import annotations
@@ -25,7 +25,7 @@ from asago_orch.qualification.artifact_package_runtime import (
 )
 
 _ROOT = Path(__file__).resolve().parents[2] / "contracts" / "artifact-package"
-_VERSIONS = ("artifact-package-v4", "artifact-package-v5")
+_VERSIONS = ("artifact-package-v5",)
 _MESSAGES = {
     "manifest_not_object": r"^package manifest must be an object$",
     "manifest_fields_invalid": r"^package manifest fields invalid ",
@@ -36,7 +36,7 @@ _MESSAGES = {
     "metadata_not_object": r"^manifest \w+ must be an object$",
     "metadata_secret": r"^manifest \w+ contains secret-bearing metadata$",
     "input_kind_unsupported": r"^unsupported artifact package input kind$",
-    "schema_version_unknown": r"^unknown artifact package schema version$",
+    "schema_version_unknown": r"^unsupported artifact package schema version: ",
     "member_length_mismatch": r"^length mismatch for package member: ",
     "member_media_type_mismatch": r"^media type mismatch for package member: ",
     "member_path_invalid": r"^invalid package member path: ",
@@ -130,11 +130,11 @@ def test_the_loader_rejects_every_invalid_case_with_its_code(
 _POLICY = _json(_ROOT / "metadata-policy.json")
 
 
-def _with_authoring(authoring: dict[str, Any]) -> dict[str, Any]:
-    """Return the v4 valid case re-signed with ``authoring`` as its metadata."""
+def _with_metadata(metadata: dict[str, Any]) -> dict[str, Any]:
+    """Return the v5 valid case re-signed with ``metadata`` as capabilities."""
 
-    data = _json(_ROOT / "artifact-package-v4" / "valid" / "minimal.json")
-    manifest = {**data["manifest"], "authoring": authoring}
+    data = _json(_ROOT / "artifact-package-v5" / "valid" / "minimal.json")
+    manifest = {**data["manifest"], "runtime_capabilities": metadata}
     manifest.pop("manifest_digest")
     canonical = json.dumps(
         manifest, sort_keys=True, separators=(",", ":"), ensure_ascii=False
@@ -151,9 +151,9 @@ def test_the_metadata_policy_accepts_every_allowed_case(
 
     assert secret_metadata_paths(metadata) == []
     package = load_artifact_package(
-        _materialize(_with_authoring(metadata), tmp_path / "package")
+        _materialize(_with_metadata(metadata), tmp_path / "package")
     )
-    assert package.manifest.authoring == metadata
+    assert package.manifest.runtime_capabilities == metadata
 
 
 @pytest.mark.parametrize("entry", _POLICY["rejected"], ids=lambda entry: entry["name"])
@@ -165,7 +165,7 @@ def test_the_metadata_policy_rejects_every_rejected_case_at_its_paths(
     assert secret_metadata_paths(metadata) == entry["paths"]
     with pytest.raises(ArtifactPackageError, match=_MESSAGES["metadata_secret"]):
         load_artifact_package(
-            _materialize(_with_authoring(metadata), tmp_path / "package")
+            _materialize(_with_metadata(metadata), tmp_path / "package")
         )
 
 
