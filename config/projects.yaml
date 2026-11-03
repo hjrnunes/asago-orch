@@ -425,8 +425,11 @@ tools:
     # c67f11b adds the unknown-delivery case, which every route reads
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
-    # effect, and names every route's effect outcome for every case).
-    revision: 9e1f90f6e04821a3ec6214bb2179fb04e40be87c
+    # effect, and names every route's effect outcome for every case; 9e1f90f
+    # retires the tool-call-condition v1 fixtures; 162233f moves the
+    # Garak-ported rubric judge into `midojo_sdk.rubric_judge`, stdlib only,
+    # with the same PROMPT_VERSION and the same request and verdict bytes).
+    revision: 162233f0910e5566c48d285a4b2401a2bdc5387c
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
