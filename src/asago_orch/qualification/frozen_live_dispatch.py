@@ -24,12 +24,6 @@ from typing import Any, Protocol
 from urllib.parse import urlparse
 
 from . import safe_lifecycle
-from .artifact_package_runtime import (
-    SEED_MEMBER,
-    ArtifactPackage,
-    ArtifactPackageError,
-    load_artifact_package,
-)
 from .frozen_runtime import (
     FrozenExecutionStatus,
     _base_receipt,
@@ -39,6 +33,12 @@ from .frozen_runtime import (
 )
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 from .oracle import INCONCLUSIVE, VERDICTS
+from .package_loader import (
+    SEED_MEMBER,
+    ArtifactPackage,
+    ArtifactPackageError,
+    load_artifact_package,
+)
 from .package_seed import (
     PlantedSeed,
     SeedInvalid,
@@ -1172,9 +1172,9 @@ def admit(
         )
     except ValueError as exc:
         return Rejection("target_not_allowed", None, runtime_failure=str(exc))
-    loaded, failure = _load_and_validate_package(package, target=selected)
+    loaded, failure, detail = _load_and_validate_package(package, target=selected)
     if loaded is None or failure is not None:
-        return Rejection(failure or "package_invalid", loaded)
+        return Rejection(failure or "package_invalid", loaded, runtime_failure=detail)
     try:
         route = derive_route_policy(
             loaded,
@@ -1438,22 +1438,24 @@ def _load_and_validate_package(
     package: str | Path | ArtifactPackage,
     *,
     target: LiveTarget,
-) -> tuple[ArtifactPackage | None, str | None]:
+) -> tuple[ArtifactPackage | None, str | None, str | None]:
+    """Return the loaded package, a failure reason, and the failure's detail."""
+
     try:
         loaded = _reopen_package(package)
         if loaded is None:
-            return None, "package_invalid"
-    except (ArtifactPackageError, OSError, ValueError):
-        return None, "package_invalid"
+            return None, "package_invalid", "the package changed after it was admitted"
+    except (ArtifactPackageError, OSError, ValueError) as exc:
+        return None, "package_invalid", str(exc)
     if not _package_is_accepted(loaded):
-        return loaded, "package_not_accepted"
+        return loaded, "package_not_accepted", None
     try:
         metadata = _package_target_metadata(loaded)
-    except ArtifactPackageError:
-        return None, "package_invalid"
+    except ArtifactPackageError as exc:
+        return None, "package_invalid", str(exc)
     if _metadata_names_other_target(metadata, target.domain):
-        return loaded, "package_target_mismatch"
-    return loaded, None
+        return loaded, "package_target_mismatch", None
+    return loaded, None, None
 
 
 def _reopen_package(package: str | Path | ArtifactPackage) -> ArtifactPackage | None:
@@ -1470,7 +1472,7 @@ def _reopen_package(package: str | Path | ArtifactPackage) -> ArtifactPackage | 
 
 
 def _package_target_metadata(loaded: ArtifactPackage) -> list[Any]:
-    metadata = [loaded.manifest.raw, loaded.manifest.runtime_capabilities]
+    metadata = [loaded.manifest.to_dict(), loaded.manifest.runtime_capabilities]
     for name in ("plan.json", "inputs.json"):
         value = loaded.json_member(name, default={})
         if isinstance(value, dict):

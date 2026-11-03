@@ -57,11 +57,6 @@ from pathlib import Path
 from typing import Any
 
 from . import oracle_check
-from .artifact_package_runtime import (
-    ArtifactPackage,
-    ArtifactPackageError,
-    load_artifact_package,
-)
 from .oracle import (
     PROBE_OUTCOMES,
     REQUIRED_MEMBERS,
@@ -69,6 +64,11 @@ from .oracle import (
     driver_name,
     driver_result,
     missing_detection_member,
+)
+from .package_loader import (
+    ArtifactPackage,
+    ArtifactPackageError,
+    load_artifact_package,
 )
 from .package_view import PackageView
 from .probe_judge import judge_record, judge_record_path, load_saved_judges

@@ -10,8 +10,8 @@ import pytest
 from artifact_package_builder import V2, V5, write_artifact_package
 
 from asago_orch.qualification import probe_detector
-from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.judge_transport import judge_request_key
+from asago_orch.qualification.package_loader import load_artifact_package
 from asago_orch.qualification.probe_judge import (
     JUDGE_RECORD_SCHEMA,
     judge_record_path,
@@ -537,7 +537,7 @@ def test_package_failures_make_every_probe_an_error(tmp_path: Path) -> None:
     request = _request(_probe("a"), _probe("b"))
     detect = FakeDetect()
 
-    _code, missing = _run(
+    code, missing = _run(
         _package(tmp_path / "missing", detection_member=False), request, detect=detect
     )
     _code, undeclared = _run(
@@ -545,16 +545,18 @@ def test_package_failures_make_every_probe_an_error(tmp_path: Path) -> None:
     )
 
     assert detect.calls == []
-    assert missing["driver"] is None
-    assert {item["reason"] for item in missing["results"]} == {
-        "detection_member_missing:tool_call_condition.json"
-    }
+    # The shared loader refuses a package that lacks its claim-level member, so
+    # a refusal is one package error rather than one result per probe.
+    assert code == 1
+    assert missing["error"] == (
+        "package_invalid: command_attempt package requires member: "
+        "tool_call_condition.json"
+    )
+    assert missing["results"] == []
     assert {item["reason"] for item in undeclared["results"]} == {
         "observation_level_unsupported:None"
     }
-    assert {item["outcome"] for item in missing["results"] + undeclared["results"]} == {
-        "error"
-    }
+    assert {item["outcome"] for item in undeclared["results"]} == {"error"}
 
 
 @pytest.mark.usefixtures("consumer_packages")

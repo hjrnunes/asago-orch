@@ -247,8 +247,9 @@ also owns `attack-flow` (the Attack Flow tree it writes per hazard under
 `report/attack-flow/`), mirrored in `contracts/attack-flow/`. The target
 manifest's authority (mini-agents) ships no lock, so the orch mirror's lock
 names its files and doctor takes each authority digest from the file itself.
-Consumer-owned `artifact-package` is mirrored in
-`contracts/artifact-package/` for orch runtime validation. `path_env`
+Consumer-owned `artifact-package`, `capability-gap` and `runtime-contract` live
+in the consumer's `asago-package` library, which orch installs and reads
+through; orch keeps no mirror of them. `path_env`
 entries and the optional gitignored `config/projects.local.yaml` support local
 checkout layouts.
 

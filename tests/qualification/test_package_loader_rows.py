@@ -1,11 +1,10 @@
 """The loader rows the shared artifact-package loader must keep.
 
-``qualification/artifact_package_runtime.py`` holds orch's loader today. Before
-the switch to ``asago-package``, each row of the loader-difference table is
-pinned here: the return shape, ``.DS_Store`` tolerance, root resolution, the
+``qualification/package_loader.py`` names orch's accessor for the loader, which
+lives in ``asago_package``. Each row of the loader-difference table is pinned
+here: the return shape, ``.DS_Store`` tolerance, root resolution, the
 claim-level members, and the secret-metadata and usage walk. The shared loader
-takes the strictest union, so these tests describe the behaviour it keeps; the
-switch moves the import above, not the assertions below.
+takes the strictest union, so these tests describe the behaviour it keeps.
 """
 
 from __future__ import annotations
@@ -17,7 +16,7 @@ from pathlib import Path
 import pytest
 from artifact_package_builder import V5, write_artifact_package
 
-from asago_orch.qualification.artifact_package_runtime import (
+from asago_orch.qualification.package_loader import (
     ArtifactPackageError,
     load_artifact_package,
     secret_metadata_paths,

@@ -26,10 +26,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
+from asago_package.contract_kit import contract_dir
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
-
-from asago_orch.qualification import orch_root
 
 PLANTED_ITEM = "planted_item"
 # The carrier finds a policy document by words in its body, so planted text is
@@ -156,14 +155,13 @@ def default_mode(content_kind: str) -> str:
 
 @functools.cache
 def _contract_validator() -> Draft202012Validator:
-    """Load orch's runtime-contract schema once, on first use."""
+    """Load the runtime-contract schema once, on first use.
 
-    path = (
-        orch_root()
-        / "contracts"
-        / "runtime-contract"
-        / f"{RUNTIME_CONTRACT_VERSION}.schema.json"
-    )
+    The consumer owns the contract, and ``asago_package`` carries it, so orch
+    validates against the library's copy rather than a mirror of its own.
+    """
+
+    path = contract_dir("runtime-contract") / f"{RUNTIME_CONTRACT_VERSION}.schema.json"
     return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
 
 

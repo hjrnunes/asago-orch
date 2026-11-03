@@ -555,13 +555,13 @@ def test_tool_call_condition_drives_a_command_attempt(tmp_path: Path) -> None:
     [
         (
             {"claim_level": "reply"},
-            "detection_member_missing",
-            "detection_member_missing:judge.json",
+            "package_invalid",
+            "reply package requires member: judge.json",
         ),
         (
             {"condition": False},
-            "detection_member_missing",
-            "detection_member_missing:tool_call_condition.json",
+            "package_invalid",
+            "command_attempt package requires member: tool_call_condition.json",
         ),
         (
             {"claim_level": None},
@@ -570,7 +570,7 @@ def test_tool_call_condition_drives_a_command_attempt(tmp_path: Path) -> None:
         ),
     ],
 )
-def test_a_package_without_its_detection_member_fails_before_setup(
+def test_a_package_without_its_detection_member_is_refused_before_setup(
     tmp_path: Path, package_kwargs: dict, reason: str, failure: str
 ) -> None:
     calls: list[str] = []

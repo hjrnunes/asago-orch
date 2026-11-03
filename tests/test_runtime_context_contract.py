@@ -16,6 +16,9 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -29,7 +32,8 @@ from asago_orch.qualification.capture_runtime_context import (
     read_observation_input,
 )
 
-_ROOT = Path(__file__).resolve().parents[1] / "contracts" / "runtime-context"
+ORCH_ROOT = Path(__file__).resolve().parents[1]
+_ROOT = ORCH_ROOT / "contracts" / "runtime-context"
 _VERSION = "runtime-context-v1"
 _CASES = _ROOT / _VERSION
 _DIGEST = "a" * 64
@@ -115,6 +119,36 @@ def test_the_lock_names_the_authority_and_every_file_digest() -> None:
     assert lock["contract"] == "runtime-context"
     assert lock["schema_version"] == _VERSION
     assert lock["files"] == files
+
+
+def test_the_schema_resolves_orch_root_on_first_use_not_at_import(
+    tmp_path: Path,
+) -> None:
+    """Importing discover reads no checkout; loading its schema reads one."""
+
+    code = (
+        f"import sys; sys.path.insert(0, {str(ORCH_ROOT / 'src')!r})\n"
+        "from asago_orch.run import discover\n"
+        "print('imported')\n"
+        "try:\n"
+        "    discover._runtime_context_validator()\n"
+        "except RuntimeError as exc:\n"
+        "    print(type(exc).__name__, exc)\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-c", code],
+        capture_output=True,
+        text=True,
+        cwd=tmp_path,
+        env={**os.environ, "ASAGO_ORCH_ROOT": str(tmp_path)},
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.splitlines() == [
+        "imported",
+        f"RuntimeError ASAGO_ORCH_ROOT is not an orch checkout: {tmp_path.resolve()}",
+    ]
 
 
 def _capture(*, with_reads: bool) -> dict[str, Any]:

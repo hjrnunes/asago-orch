@@ -862,8 +862,8 @@ Each live target's `runtime-contract.json` is generated, never edited:
 and the target's `runtime-spec.yaml`. Each slot states the spec's `max_chars`
 and `mode`: `append` for a policy document, which the carrier finds by words
 in its body, and `replace` otherwise. Doctor reports a contract that differs
-from the built one, and the tests check each one against the mirrored
-`contracts/runtime-contract/` schema.
+from the built one, and the tests check each one against the
+`runtime-contract` schema in `asago_package`.
 
 The hub keeps path-based gold isolation and adds a content-based guard. Before
 each non-score stage, the guard compares use-case, target and upstream files with the

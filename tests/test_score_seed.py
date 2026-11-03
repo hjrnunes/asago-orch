@@ -1,8 +1,8 @@
 """Score reads the text a package plants through its seed.
 
 An indirect package carries its attack text in ``seed.json``
-(``contracts/artifact-package/artifact-seed-v1/schema.json``), not in a user
-turn. The seed text joins the attack text that the entity check and the
+(``asago_package``'s ``artifact-package/artifact-seed-v1/schema.json``), not in
+a user turn. The seed text joins the attack text that the entity check and the
 related-scenario search read, and the evidence names the part it came from. A
 package without a seed keeps the evidence it had before.
 """

@@ -21,7 +21,7 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
-from .artifact_package_runtime import (
+from .package_loader import (
     JUDGE_MEMBER,
     TOOL_CALL_CONDITION_MEMBER,
     ArtifactPackage,

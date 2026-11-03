@@ -17,11 +17,6 @@ from enum import StrEnum
 from pathlib import Path
 from typing import Any
 
-from .artifact_package_runtime import (
-    ArtifactPackage,
-    ArtifactPackageError,
-    load_artifact_package,
-)
 from .evidence_adapter import adapt_generation_evidence
 from .oracle import (
     REQUIRED_MEMBERS,
@@ -30,6 +25,11 @@ from .oracle import (
     driver_result,
     judge_summary,
     missing_detection_member,
+)
+from .package_loader import (
+    ArtifactPackage,
+    ArtifactPackageError,
+    load_artifact_package,
 )
 from .package_view import PackageView
 from .preparation import Preparation

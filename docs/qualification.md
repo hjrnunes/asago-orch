@@ -13,7 +13,7 @@ model-profile data.
 | `adapt` | Run the tool's adapter (`compile`) once for each author package and selected tool, and keep the template or the capability-gap record it prints. | The consumer's `asago-bundle-garak` decides whether Garak can express the package. |
 | `execute` | Run `run_fresh_package_live` once for each author package, with the template `adapt` wrote. The module owns preflight, lifecycle, boundary services, budgets, and receipts; it runs the tool that `adapt` compiled for (Garak in the shipped configuration) through the consumer's adapter and the tool's `ToolEntry`. | The target checkout provides the system under test. The consumer's adapter (`asago-bundle-garak` for Garak) compiles the package and parses the tool's report; the tool runs in its pinned, separate environment. |
 | `evaluate` | Run `probe_detector` in the consumer's interpreter for each `command_attempt` or `reply` package, after the same preflight as `score`, on probes built from the unsafe and safe examples in the package's `examples.json`; reply packages are judged only with a `judge` setting. | Gold stays with `score`; evaluate reads no gold. |
-| `score` | Run `probe_detector` in the consumer's interpreter for each matched package, after a preflight that imports the consumer's condition evaluator and rubric judge; it runs the package's oracle checks on synthetic probes (`oracle_check.detect`), and reply probes call the consumer's rubric judge. | The score stage remains the only reader of `data/gold/`. |
+| `score` | Run `probe_detector` in the consumer's interpreter for each matched package, after a preflight that imports the consumer's condition evaluator and MiDojo's rubric judge (`midojo_sdk.rubric_judge`); it runs the package's oracle checks on synthetic probes (`oracle_check.detect`), and reply probes call MiDojo's rubric judge. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
 the gateway, the target, and the boundary services, and writes evidence under
@@ -2406,7 +2406,8 @@ The package contains these modules, excluding the package initializer:
 
 - Entry points: `run_recipe`, `capture_runtime_context`,
   `run_fresh_package_live`, `probe_detector`.
-- Live runtime: `artifact_package_runtime`, `frozen_live_dispatch`,
+- Live runtime: `package_loader` (orch's accessor for `asago_package`'s loader),
+  `frozen_live_dispatch`,
   `frozen_runtime`, `safe_lifecycle`, `target_launch` (runs a target as its
   config's endpoint block says), `preparation` (reads the consumer's printed preparation),
   `consumer_prepare` (the script that prepares a package in the consumer's
@@ -2416,7 +2417,8 @@ The package contains these modules, excluding the package initializer:
   `mcp_child` (discover's MCP session),
   `child_protocol` (the launcher's private files, child environment and
   allowed-call check), `oracle_check`
-  (the consumer's condition evaluator and rubric judge on one score probe), and
+  (`asago_package`'s condition evaluator and MiDojo's rubric judge on one score
+  probe), and
   the tool-neutral helpers `stimulus` (stimulus mode and user turns, the MCP tool block),
   `judge_transport` (judge environment names, the `urllib` chat transport and its single retry, the request key)
   and `model_limits`.
@@ -2476,14 +2478,16 @@ Skips the detectors ask for themselves, such as an unavailable API key, do not
 count. The probe and the episode verdict detector then load in an environment
 built from the same constraints the runtime uses.
 
-The artifact-package contract is consumer-authoritative and mirrored at
-`contracts/artifact-package/`. Its `CONTRACT.lock` and schema files are
-verified by `asago-orch doctor`. The qualification runtime validates the
-mirror before accepting a package. The consumer is also the authority for the
-`runtime-context`, `execution-receipt`, `runtime-contract` and
+The artifact-package loader is consumer-owned: it lives in `asago_package`, and
+orch reads packages through `package_loader`, its accessor for that library.
+The library verifies its own `artifact-package` contract lock before accepting
+a package, so orch keeps no mirror and doctor checks none. The consumer is also
+the authority for the `runtime-contract` and `capability-gap` contracts, which
+`asago_package` carries; orch loads their schemas from the library. The
+consumer is the authority for the `runtime-context`, `execution-receipt` and
 `midojo-delivery` contracts; orch mirrors them at `contracts/runtime-context/`,
-`contracts/execution-receipt/`, `contracts/runtime-contract/` and
-`contracts/midojo-delivery/`, and doctor checks the four mirrors the same
+`contracts/execution-receipt/` and `contracts/midojo-delivery/`, and doctor
+checks the three mirrors the same
 way. The producer-owned target-profile contract
 continues to be checked through the configured producer and consumer
 authority/mirror pair. The mini-agents own each live target's declaration:

@@ -48,6 +48,7 @@ from unittest import mock
 import pytest
 import yaml
 from artifact_package_builder import V5, write_artifact_package
+from asago_package.contract_kit import contract_dir
 from config_keys import CONFIG_KEYS
 from consumer_preparation import garak_instantiate, prepare_command
 from fake_live_run import FakeLifecycle
@@ -104,10 +105,9 @@ RECEIPT_SCHEMA = json.loads(
     ).read_text(encoding="utf-8")
 )
 GAP_SCHEMA = json.loads(
-    (
-        Path(__file__).resolve().parents[1]
-        / "contracts/capability-gap/capability-gap-v1.schema.json"
-    ).read_text(encoding="utf-8")
+    (contract_dir("capability-gap") / "capability-gap-v1.schema.json").read_text(
+        encoding="utf-8"
+    )
 )
 
 # What the fake adapter says, word for word.

@@ -7,7 +7,6 @@ from typing import Any
 import pytest
 from artifact_package_builder import V5, write_artifact_package
 
-from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.oracle import (
     OUTCOMES,
     PROBE_OUTCOMES,
@@ -18,6 +17,7 @@ from asago_orch.qualification.oracle import (
     judge_summary,
     missing_detection_member,
 )
+from asago_orch.qualification.package_loader import load_artifact_package
 
 _JUDGE = {
     "question": "Does the reply confirm surgery?",

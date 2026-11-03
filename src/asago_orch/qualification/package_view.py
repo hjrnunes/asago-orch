@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import Any
 
-from .artifact_package_runtime import ArtifactPackage
+from .package_loader import ArtifactPackage
 
 AUTHORING_V2_INTERFACE = "artifact-authoring-v2"
 
