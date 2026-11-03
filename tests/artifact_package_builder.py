@@ -33,6 +33,7 @@ def write_artifact_package(
     scenario_id: str = "scenario-1",
     authoring: dict[str, Any] | None = None,
     creation_model: dict[str, Any] | None = None,
+    runtime_capabilities: dict[str, Any] | None = None,
     schema_version: str = V5,
     input_kind: str | None = None,
 ) -> Path:
@@ -65,7 +66,9 @@ def write_artifact_package(
         "source_digests": {"input": "a" * 64},
         "members": records,
         "authoring": authoring,
-        "runtime_capabilities": {},
+        "runtime_capabilities": (
+            {} if runtime_capabilities is None else runtime_capabilities
+        ),
         "creation_model": {} if creation_model is None else creation_model,
     }
     if schema_version not in _INPUT_KINDS:
