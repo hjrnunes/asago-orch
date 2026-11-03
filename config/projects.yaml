@@ -167,8 +167,15 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at a240ac6, the head after M5b's remote option on the
-    # evaluation handle: `open` takes
+    # the fork's asago/main at c41c6d6, the head after M5b's log redaction:
+    # `midojo_sdk.binding` hands the `websockets` client a logger whose filter
+    # rewrites the bind request's `authorization: Bearer` header to
+    # `<redacted>` before any handler sees it, so a driver that logs at DEBUG
+    # (Garak keeps its own `garak.log`) records the request lines without the
+    # run's credential.
+    #
+    # Before it, at a240ac6 (the head after M5b's remote option on the
+    # evaluation handle): `open` takes
     # `interception=RemoteInterception(url, credential)`, or reads the
     # MIDOJO_INTERCEPTOR_URL and MIDOJO_INTERCEPTOR_CREDENTIAL pair (both
     # required together, neither keeping the interceptor here), and the driver
@@ -375,7 +382,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: a240ac636dd0efebc2b924005f04088c4d72694d
+    revision: c41c6d67b3096f87c8f9167aca9d8192d645ea68
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
