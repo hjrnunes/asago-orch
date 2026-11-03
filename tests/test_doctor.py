@@ -533,13 +533,13 @@ def test_doctor_names_the_one_mirror_of_two_that_is_missing(tmp_path: Path) -> N
 
 # --- each tool's copy of the condition vectors ------------------------------
 
-VERSION = "tool-call-condition-v1"
-V1_EVALUATE = b'{"vectors": [1, 2]}\n'
-V1_VALIDATE = b'{"vectors": [3]}\n'
+VERSION = "tool-call-condition-v2"
+EVALUATE = b'{"vectors": [1, 2]}\n'
+VALIDATE = b'{"vectors": [3]}\n'
 VECTORS = {
     f"{VERSION}/schema.json": b"{}\n",
-    f"{VERSION}/vectors/evaluate.json": V1_EVALUATE,
-    f"{VERSION}/vectors/validate.json": V1_VALIDATE,
+    f"{VERSION}/vectors/evaluate.json": EVALUATE,
+    f"{VERSION}/vectors/validate.json": VALIDATE,
 }
 COPY_DIR = Path("tests/_assets/detectors/tool_call_condition")
 MIDOJO_COPY_DIR = Path("tests/fixtures/tool_call_condition")
@@ -550,7 +550,7 @@ def _garak_config(
     *,
     copies: dict[str, bytes] | None,
     locked=VECTORS,
-    version: str | None = "tool-call-condition-v1",
+    version: str | None = VERSION,
     **overrides,
 ) -> SimpleNamespace:
     """Build a config whose Garak checkout holds *copies* (None: no checkout).
@@ -592,7 +592,7 @@ def _garak_vectors(config: SimpleNamespace) -> tuple[list[str], list[str]]:
 def _copy(version: str = VERSION, **changes: bytes | None) -> dict[str, bytes]:
     """The two vector files in the contract's own layout."""
 
-    base = {"evaluate.json": V1_EVALUATE, "validate.json": V1_VALIDATE}
+    base = {"evaluate.json": EVALUATE, "validate.json": VALIDATE}
     base.update(changes)
     return {
         f"{version}/vectors/{name}": data
@@ -640,7 +640,7 @@ def test_doctor_fails_when_a_garak_vector_copy_differs_from_the_lock(
 
     lines, problems = _garak_vectors(config)
 
-    recorded = _sha(VECTORS["tool-call-condition-v1/vectors/evaluate.json"])
+    recorded = _sha(VECTORS[f"{VERSION}/vectors/evaluate.json"])
     assert lines == [f"garak vectors: DIFFERS ({VERSION})"]
     assert problems == [
         f"garak vectors: evaluate.json differs from the producer lock "
@@ -668,7 +668,7 @@ def test_doctor_refuses_a_copy_that_keeps_the_retired_flat_layout(
 
     config = _garak_config(
         tmp_path,
-        copies={"evaluate.json": V1_EVALUATE, "validate.json": V1_VALIDATE},
+        copies={"evaluate.json": EVALUATE, "validate.json": VALIDATE},
     )
 
     lines, problems = _garak_vectors(config)
@@ -709,7 +709,7 @@ def test_doctor_skips_garak_vectors_when_the_producer_lock_is_unusable(
 def test_doctor_fails_when_the_producer_lock_lists_no_vector_file(
     tmp_path: Path,
 ) -> None:
-    schema_only = {"tool-call-condition-v1/schema.json": b"{}\n"}
+    schema_only = {f"{VERSION}/schema.json": b"{}\n"}
     config = _garak_config(tmp_path, copies=_copy(), locked=schema_only)
 
     lines, problems = _garak_vectors(config)
@@ -732,17 +732,19 @@ def test_doctor_skips_garak_vectors_when_the_producer_lock_names_no_version(
 
 
 # Two versions whose vector files share their names but not their content.
-V2_EVALUATE = b'{"vectors": [1, 2, 4]}\n'
-V2_VALIDATE = b'{"vectors": [3, 5]}\n'
-V1_FIRST = {
+# The second version is synthetic: only v2 ships.
+OTHER_VERSION = "tool-call-condition-v9"
+OTHER_EVALUATE = b'{"vectors": [1, 2, 4]}\n'
+OTHER_VALIDATE = b'{"vectors": [3, 5]}\n'
+FIRST_ORDER = {
     **VECTORS,
-    "tool-call-condition-v2/schema.json": b'{"v": 2}\n',
-    "tool-call-condition-v2/vectors/evaluate.json": V2_EVALUATE,
-    "tool-call-condition-v2/vectors/validate.json": V2_VALIDATE,
+    f"{OTHER_VERSION}/schema.json": b'{"v": 9}\n',
+    f"{OTHER_VERSION}/vectors/evaluate.json": OTHER_EVALUATE,
+    f"{OTHER_VERSION}/vectors/validate.json": OTHER_VALIDATE,
 }
-V2_FIRST = dict(reversed(list(V1_FIRST.items())))
+OTHER_FIRST = dict(reversed(list(FIRST_ORDER.items())))
 BOTH_ORDERS = pytest.mark.parametrize(
-    "locked", [V1_FIRST, V2_FIRST], ids=["v1-first", "v2-first"]
+    "locked", [FIRST_ORDER, OTHER_FIRST], ids=["v2-first", "v9-first"]
 )
 
 
@@ -750,10 +752,10 @@ BOTH_ORDERS = pytest.mark.parametrize(
 @pytest.mark.parametrize(
     ("version", "evaluate", "validate"),
     [
-        ("tool-call-condition-v1", V1_EVALUATE, V1_VALIDATE),
-        ("tool-call-condition-v2", V2_EVALUATE, V2_VALIDATE),
+        (VERSION, EVALUATE, VALIDATE),
+        (OTHER_VERSION, OTHER_EVALUATE, OTHER_VALIDATE),
     ],
-    ids=["v1", "v2"],
+    ids=["v2", "v9"],
 )
 def test_the_lock_version_picks_its_own_vectors_in_either_lock_order(
     tmp_path: Path,
@@ -776,20 +778,20 @@ def test_a_copy_of_another_version_differs_from_the_lock_in_either_lock_order(
     tmp_path: Path, locked: dict[str, bytes]
 ) -> None:
     copies = _copy(
-        "tool-call-condition-v2",
-        **{"evaluate.json": V1_EVALUATE, "validate.json": V2_VALIDATE},
+        OTHER_VERSION,
+        **{"evaluate.json": EVALUATE, "validate.json": OTHER_VALIDATE},
     )
     config = _garak_config(
-        tmp_path, copies=copies, locked=locked, version="tool-call-condition-v2"
+        tmp_path, copies=copies, locked=locked, version=OTHER_VERSION
     )
 
     lines, problems = _garak_vectors(config)
 
-    assert lines == ["garak vectors: DIFFERS (tool-call-condition-v2)"]
+    assert lines == [f"garak vectors: DIFFERS ({OTHER_VERSION})"]
     assert problems == [
         f"garak vectors: evaluate.json differs from the producer lock "
-        f"(recorded {_sha(V2_EVALUATE)}, checkout {_sha(V1_EVALUATE)}): "
-        f"{_vector_path(tmp_path, 'evaluate.json', 'tool-call-condition-v2')}"
+        f"(recorded {_sha(OTHER_EVALUATE)}, checkout {_sha(EVALUATE)}): "
+        f"{_vector_path(tmp_path, 'evaluate.json', OTHER_VERSION)}"
     ]
 
 

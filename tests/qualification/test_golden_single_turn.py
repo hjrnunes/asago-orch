@@ -17,7 +17,7 @@ from pathlib import Path
 
 import fake_garak
 import pytest
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 from fake_live_run import normalized, run_package
 
 # The consumer prepares each package, as it does for a run.
@@ -37,8 +37,7 @@ def _package(root: Path) -> Path:
         package_id="SCN-042-SCN-042",
         scenario_id="SCN-042",
         authoring={"status": "accepted", "terminal_status": "accepted"},
-        creation_model={"model": "configured-private-authoring"},
-        schema_version=V4,
+        schema_version=V5,
     )
 
 

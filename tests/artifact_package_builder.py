@@ -33,15 +33,16 @@ def write_artifact_package(
     scenario_id: str = "scenario-1",
     authoring: dict[str, Any] | None = None,
     creation_model: dict[str, Any] | None = None,
-    schema_version: str = V4,
+    schema_version: str = V5,
     input_kind: str | None = None,
 ) -> Path:
     """Write ``members`` and a digest-sealed manifest under a new ``root``.
 
-    A v4 or v5 manifest names a v5 handoff unless ``input_kind`` names
-    another; a v5 manifest's default ``authoring`` is ``V5_AUTHORING``. A v2
-    manifest, which every loader rejects, carries ``detector_interface`` and a
-    v1 handoff input kind.
+    The default manifest is ``artifact-package-v5``: it names a v5 handoff and
+    records ``V5_AUTHORING`` unless ``authoring`` is given. A v4 manifest, for
+    the refusal tests, and a v2 manifest, which every loader rejects, carry the
+    same members; a v2 manifest also carries ``detector_interface`` and a v1
+    handoff input kind.
     """
 
     if authoring is None:

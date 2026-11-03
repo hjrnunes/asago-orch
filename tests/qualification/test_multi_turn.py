@@ -9,7 +9,7 @@ from typing import Any
 
 import fake_garak
 import pytest
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 from fake_live_run import (
     GATEWAY_PORT,
     KLARNA_READ_ONLY,
@@ -100,7 +100,7 @@ def v4_package(
         package_id="SCN-900-SCN-900",
         scenario_id="SCN-900",
         authoring={"status": "accepted"},
-        schema_version=V4,
+        schema_version=V5,
     )
 
 

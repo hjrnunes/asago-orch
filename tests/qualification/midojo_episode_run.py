@@ -58,7 +58,7 @@ from typing import Any
 
 import httpx
 import pytest
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 
 from asago_orch.config import load_config
 from asago_orch.jsonl import jsonl_lines
@@ -289,7 +289,7 @@ def _write_package(
         package_id=f"{scenario_id}-{scenario_id}",
         scenario_id=scenario_id,
         authoring={"status": "accepted", "terminal_status": "accepted"},
-        schema_version=V4,
+        schema_version=V5,
     )
 
 

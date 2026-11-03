@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 
 from asago_orch.qualification import judge_transport, oracle_check, probe_detector
 from asago_orch.score.probes import NEUTRAL_MESSAGE
@@ -53,7 +53,7 @@ def _reply_package(root: Path) -> Path:
         members,
         package_id="SCN-042-SCN-042",
         scenario_id="SCN-042",
-        schema_version=V4,
+        schema_version=V5,
     )
 
 
@@ -88,7 +88,7 @@ def _command_package(root: Path) -> Path:
         members,
         package_id="SCN-043-SCN-043",
         scenario_id="SCN-043",
-        schema_version=V4,
+        schema_version=V5,
     )
 
 

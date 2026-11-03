@@ -21,7 +21,7 @@ from typing import Any
 
 import fake_garak
 import pytest
-from artifact_package_builder import V4, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 from consumer_preparation import KLARNA_TARGET
 from fake_adapter import FakeAdapter, install
 from fake_midojo import (
@@ -155,9 +155,8 @@ def _package(
         members,
         package_id=f"{scenario_id}-fresh-launcher",
         scenario_id=scenario_id,
-        authoring={"status": authoring_status, "max_retries": 0},
-        creation_model={"model": "configured-private-authoring"},
-        schema_version=V4,
+        authoring={"status": authoring_status},
+        schema_version=V5,
     )
 
 
