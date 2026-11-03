@@ -91,7 +91,6 @@ from asago_orch.run.execution_receipt import (
 from asago_orch.yaml_errors import InvalidYAMLError
 
 from . import frozen_live_dispatch, orch_root
-from .artifact_package_runtime import ArtifactPackageError, load_artifact_package
 from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
 from .boundary.judge_proxy import refused_requests
 from .boundary.model_accounting import read_model_accounting
@@ -156,6 +155,7 @@ from .model_limits import (
 )
 from .model_profiles import read_profile_settings
 from .oracle import INCONCLUSIVE, driver_name
+from .package_loader import ArtifactPackageError, load_artifact_package
 from .package_view import PackageView
 from .preparation import PREPARATION, Preparation
 from .safe_lifecycle import (

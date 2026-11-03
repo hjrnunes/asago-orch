@@ -333,7 +333,6 @@ def _rejection(run_dir: Path) -> dict[str, Any]:
         ("klarna", 8888, "command_attempt", None),
         ("airbnb", 8890, "command_attempt", _JUDGE),
         ("occiai", 8892, "reply", _JUDGE),
-        ("occiai", 8892, "reply", None),
     ],
 )
 def test_launcher_routes_every_target_through_the_generic_execute(
@@ -377,7 +376,7 @@ def test_launcher_routes_every_target_through_the_generic_execute(
     assert controls["scenario_id"] == "SCN-042"
     assert controls["route"]["observation_level"] == claim_level
     assert controls["route"]["max_semantic_judge"] == (
-        1 if judge and claim_level == "reply" else 0
+        1 if claim_level == "reply" else 0
     )
     expected_driver = (
         "ToolCallCondition" if claim_level == "command_attempt" else "RubricJudge"

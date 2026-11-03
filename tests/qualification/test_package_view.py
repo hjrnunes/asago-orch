@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from artifact_package_builder import write_artifact_package
 
-from asago_orch.qualification.artifact_package_runtime import (
+from asago_orch.qualification.package_loader import (
     ArtifactPackageError,
     load_artifact_package,
 )
@@ -55,7 +55,8 @@ def test_absent_members_take_the_runtime_defaults(tmp_path: Path) -> None:
 def test_claim_level_is_the_plan_string_or_none(
     tmp_path: Path, plan: Any, expected: str | None
 ) -> None:
-    assert _view(tmp_path / "p", plan=plan).claim_level == expected
+    # A reply claim needs judge.json, so every case carries one.
+    assert _view(tmp_path / "p", plan=plan, judge={}).claim_level == expected
 
 
 def test_runtime_contract_prefers_inputs_then_plan_then_manifest(
@@ -146,8 +147,23 @@ def test_members_decode_on_first_use_and_stay_cached(tmp_path: Path) -> None:
         _ = view.setup
 
 
-def test_decode_all_reads_plan_before_inputs(tmp_path: Path) -> None:
-    view = _view(tmp_path / "p", plan=b"{", inputs=b"{")
+def test_decode_all_reads_plan_before_inputs() -> None:
+    reads: list[str] = []
 
-    with pytest.raises(ArtifactPackageError, match="plan.json"):
-        view.decode_all()
+    class Recording:
+        def json_member(self, name: str, *, default: Any = None) -> Any:
+            reads.append(name)
+            return {}
+
+    view = PackageView(Recording())
+
+    assert view.decode_all() is view
+    assert reads == [
+        "plan.json",
+        "stimulus.json",
+        "setup.json",
+        "bindings.json",
+        "prerequisites.json",
+        "checks.json",
+        "inputs.json",
+    ]

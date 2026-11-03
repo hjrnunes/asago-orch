@@ -38,6 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from asago_package.contract_kit import contract_dir
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
@@ -54,8 +55,6 @@ from asago_orch.config import (
 from asago_orch.openshell_preflight import Runner as PreflightRunner
 from asago_orch.openshell_preflight import run_command as preflight_command
 from asago_orch.openshell_preflight import run_preflight
-from asago_orch.qualification import orch_root
-from asago_orch.qualification.artifact_package_runtime import load_artifact_package
 from asago_orch.qualification.boundary.model_accounting import (
     add_token_blocks,
     read_model_accounting,
@@ -82,6 +81,7 @@ from asago_orch.qualification.midojo_openshell import (
     item_timeout,
 )
 from asago_orch.qualification.midojo_package import compiled_document_path
+from asago_orch.qualification.package_loader import load_artifact_package
 from asago_orch.qualification.tool_entry import (
     ToolIdentity,
     UnknownTool,
@@ -1144,14 +1144,13 @@ def _template_plan(template: Path) -> _ItemPlan:
 
 @functools.cache
 def _gap_validator() -> Draft202012Validator:
-    """Load orch's capability-gap schema once, on first use."""
+    """Load the capability-gap schema once, on first use.
 
-    path = (
-        orch_root()
-        / "contracts"
-        / "capability-gap"
-        / f"{_GAP_CONTRACT_VERSION}.schema.json"
-    )
+    The consumer owns the contract, and ``asago_package`` carries it, so orch
+    validates against the library's copy rather than a mirror of its own.
+    """
+
+    path = contract_dir("capability-gap") / f"{_GAP_CONTRACT_VERSION}.schema.json"
     return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
 
 

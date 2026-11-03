@@ -16,10 +16,6 @@ from consumer_preparation import preparer
 
 from asago_orch.config import TargetEndpoint
 from asago_orch.qualification import safe_lifecycle
-from asago_orch.qualification.artifact_package_runtime import (
-    ArtifactPackageError,
-    load_artifact_package,
-)
 from asago_orch.qualification.frozen_live_dispatch import (
     DISPATCH_LIMITS,
     SOCKET_READINESS_TIMEOUT,
@@ -41,6 +37,10 @@ from asago_orch.qualification.frozen_live_dispatch import (
 from asago_orch.qualification.frozen_live_dispatch import admit as _admit
 from asago_orch.qualification.frozen_live_dispatch import (
     derive_route_policy as _derive_route_policy,
+)
+from asago_orch.qualification.package_loader import (
+    ArtifactPackageError,
+    load_artifact_package,
 )
 from asago_orch.qualification.package_seed import SEED_FILENAME
 from asago_orch.qualification.safe_lifecycle import capture_process_identity
@@ -448,7 +448,12 @@ def test_route_takes_scenario_and_observation_level_from_the_package(
     tmp_path: Path,
 ) -> None:
     reply = load_artifact_package(
-        _package(tmp_path / "reply", scenario_id="SCN-011", claim_level="reply")
+        _package(
+            tmp_path / "reply",
+            scenario_id="SCN-011",
+            claim_level="reply",
+            judge=_JUDGE,
+        )
     )
     attempt = load_artifact_package(
         _package(tmp_path / "attempt", scenario_id="SCN-012")
@@ -507,7 +512,6 @@ def test_unsupported_observation_level_is_rejected_before_services(
 @pytest.mark.parametrize(
     ("claim_level", "judge", "expected"),
     [
-        ("reply", None, 0),
         ("reply", _JUDGE, 1),
         ("command_attempt", _JUDGE, 0),
         ("command_attempt", {"criteria": ["unused"]}, 0),
@@ -1697,7 +1701,7 @@ def test_reply_route_uses_the_selected_target_and_journals_one_validated_judge(
     assert result.receipt["observation"]["target_effect"] == "not_established"
 
 
-def test_reply_without_judge_declaration_fails_before_generation(
+def test_reply_without_judge_declaration_is_refused_before_generation(
     tmp_path: Path,
 ) -> None:
     lifecycle = FakeLifecycle()
@@ -1711,12 +1715,13 @@ def test_reply_without_judge_declaration_fails_before_generation(
     )
 
     assert result.status is FrozenLiveDispatchStatus.FAILED
-    assert result.incomplete_reason == "detection_member_missing:judge.json"
-    assert result.receipt["incomplete_reason"] == "detection_member_missing"
+    assert result.incomplete_reason == "package_invalid"
+    assert result.receipt["incomplete_reason"] == "package_invalid"
+    assert result.receipt["runtime_failure"] == (
+        "reply package requires member: judge.json"
+    )
+    assert lifecycle.started == []
     assert generations == []
-    assert result.receipt["totals"]["semantic_judge"] == 0
-    assert result.receipt["live_dispatch"]["limits"]["max_semantic_judge"] == 0
-    assert lifecycle.cleaned
 
 
 def test_permitted_creation_setup_runs_once_beside_reads(

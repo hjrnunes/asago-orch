@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 import yaml
+from asago_package.contract_kit import contract_dir
 from jsonschema import Draft202012Validator
 from repository_presence import skip_unless_present
 
@@ -35,10 +36,7 @@ from asago_orch.runtime_contract import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA = REPO_ROOT / "data" / "targets"
 RUNTIME_CONTRACT_SCHEMA = (
-    REPO_ROOT
-    / "contracts"
-    / "runtime-contract"
-    / "artifact-runtime-contract-v2.schema.json"
+    contract_dir("runtime-contract") / "artifact-runtime-contract-v2.schema.json"
 )
 TARGETS = (
     "klarna",

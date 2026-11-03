@@ -10,10 +10,10 @@
 version: 1
 
 # The oldest interpreter orch's environments run. The consumer declares
-# `requires-python = ">=3.12"`, so every configured repository runs 3.12 or
-# newer, even though orch, the producer and the target still tolerate 3.11.
-# Each keeps its own environment because each is a separate distribution with
-# its own lock file.
+# `requires-python = ">=3.12"`, and orch depends on the consumer's package
+# library, so every configured repository runs 3.12 or newer; the producer and
+# the target still tolerate 3.11. Each keeps its own environment because each
+# is a separate distribution with its own lock file.
 python_floor: ">=3.12"
 
 # Qualification values that several stages and the lifecycle commands share.
@@ -546,16 +546,6 @@ contracts:
       root: contracts/tool-call-condition
       lock: contracts/tool-call-condition/CONTRACT.lock
 
-  - id: artifact-package
-    authority:
-      repository: consumer
-      root: packages/asago-package/src/asago_package/contracts/artifact-package
-      lock: packages/asago-package/src/asago_package/contracts/artifact-package/CONTRACT.lock
-    mirror:
-      repository: orch
-      root: contracts/artifact-package
-      lock: contracts/artifact-package/CONTRACT.lock
-
   # Execute writes execution-receipt.json, and the consumer's Garak and MiDojo
   # parsers write the same document. The consumer owns the schema; orch keeps
   # a copy.
@@ -582,19 +572,6 @@ contracts:
       root: contracts/midojo-delivery
       lock: contracts/midojo-delivery/CONTRACT.lock
 
-  # Adapt writes capability-gap.json when an adapter refuses a package, and
-  # execute reads it. The consumer's adapters write the record, so the consumer
-  # owns the schema; orch keeps a copy and refuses a record that fails it.
-  - id: capability-gap
-    authority:
-      repository: consumer
-      root: packages/asago-package/src/asago_package/contracts/capability-gap
-      lock: packages/asago-package/src/asago_package/contracts/capability-gap/CONTRACT.lock
-    mirror:
-      repository: orch
-      root: contracts/capability-gap
-      lock: contracts/capability-gap/CONTRACT.lock
-
   # Discover writes runtime-context.json, and the consumer's loader reads it.
   # The consumer owns the schema; orch keeps a copy. The producer's parser
   # stays hand-written and is not a mirror.
@@ -607,20 +584,6 @@ contracts:
       repository: orch
       root: contracts/runtime-context
       lock: contracts/runtime-context/CONTRACT.lock
-
-  # Orch writes each live target's runtime-contract.json under
-  # data/targets/<id>/ (scripts/gen_runtime_contracts.py, with the producer's
-  # builder), and the consumer's generate reads it. The consumer owns the schema; orch
-  # keeps a copy and its tests check every generated contract against it.
-  - id: runtime-contract
-    authority:
-      repository: consumer
-      root: packages/asago-package/src/asago_package/contracts/runtime-contract
-      lock: packages/asago-package/src/asago_package/contracts/runtime-contract/CONTRACT.lock
-    mirror:
-      repository: orch
-      root: contracts/runtime-contract
-      lock: contracts/runtime-contract/CONTRACT.lock
 
   # The producer writes policy-coverage.json beside its generate report. Orch
   # keeps a copy of the schemas (v1 and v2), and its reporting module reads the
