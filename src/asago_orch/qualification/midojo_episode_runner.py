@@ -811,6 +811,17 @@ def main(argv: list[str] | None = None) -> int:
                 file=sys.stderr,
             )
             return 1
+        # The dialog finished, but the release that lost the link dropped the
+        # outcomes the service would have reported, so the receipt's turns are
+        # not a success on their own. An older MiDojo has no ``close_error``
+        # to read.
+        close_error = getattr(handle, "close_error", None)
+        if close_error is not None:
+            print(
+                f"midojo-episode-runner: the release lost the link: {close_error}",
+                file=sys.stderr,
+            )
+            return 1
     except Exception as exc:  # every failure is reported, then exit 1
         print(f"midojo-episode-runner: {exc}", file=sys.stderr)
         return 1

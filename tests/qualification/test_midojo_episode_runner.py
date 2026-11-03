@@ -91,6 +91,12 @@ class FakeRemoteInterception:
     credential: str
 
 
+class LinkLostError(RuntimeError):
+    """MiDojo's ``LinkLostError``, as far as the runner reads it."""
+
+    reason = "link-lost"
+
+
 @dataclass(frozen=True)
 class FakeEpisode:
     """MiDojo's ``Episode``, as far as the runner reads it."""
@@ -113,12 +119,17 @@ class FakeHandle:
         turns: tuple[str, ...],
         result: Any = None,
         verdict: Any = None,
+        close_error: BaseException | None = None,
     ) -> None:
         self.calls = calls
         self.turns = turns
         self.result = result
         self.verdict = verdict or Verdict()
         self.sent: list[str] = []
+        # What MiDojo's handle reports after a close that raised, and what
+        # this fake raises from leaving the block.
+        self.close_error: BaseException | None = None
+        self._raise_on_exit = close_error
 
     def __enter__(self) -> FakeHandle:
         self.calls.append(("enter",))
@@ -126,6 +137,9 @@ class FakeHandle:
 
     def __exit__(self, exc_type: Any, *_: Any) -> bool:
         self.calls.append(("exit", None if exc_type is None else exc_type.__name__))
+        if exc_type is None and self._raise_on_exit is not None:
+            self.close_error = self._raise_on_exit
+            raise self._raise_on_exit
         return False
 
     def tool_block(self, label: str) -> dict[str, Any]:
@@ -165,6 +179,7 @@ class FakeMidojo:
     result: Any = None
     verdict: Any = None
     reply_error: BaseException | None = None
+    close_error: BaseException | None = None
     handle: FakeHandle | None = None
     # The interceptor ports another process holds: MiDojo's bind raises.
     taken: set[int] = field(default_factory=set)
@@ -223,6 +238,7 @@ class FakeMidojo:
             turns=tuple(getattr(built, "turns", ()) or ()),
             result=self.result,
             verdict=self.verdict,
+            close_error=self.close_error,
         )
         return self.handle
 
@@ -850,6 +866,49 @@ def test_main_exits_nonzero_when_the_episode_ended_early(
     written = json.loads((out / runner.SNAPSHOT_FILE).read_text())
     assert runner.unfinished(written, 2) == "turn_failed:2"
     assert "the episode ended early: turn_failed:2" in capsys.readouterr().err
+
+
+def test_main_exits_nonzero_when_the_release_lost_the_link(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    # Every turn has its reply, so the receipt's turn rule is satisfied; the
+    # release that lost the link dropped the outcomes the service would have
+    # reported, which is an incomplete outcome, not a success.
+    lost = LinkLostError("link-lost: the service did not acknowledge the release")
+    fake = FakeMidojo(result=_sealed(), close_error=lost)
+    fake.install(monkeypatch)
+    monkeypatch.setattr(runner, "episode", lambda _document: _episode(("hello",)))
+    monkeypatch.setattr(
+        sys.modules["midojo.control_plane.routers.runs"],
+        "snapshot_response",
+        lambda _snapshot: Model({"snapshot_id": "snap-1", "turns": [{"reply": "ok"}]}),
+    )
+    package = tmp_path / "package"
+    _write_episode(package, ENVELOPE)
+    settings = tmp_path / "settings.json"
+    settings.write_text(json.dumps(_settings()), encoding="utf-8")
+    out = tmp_path / "out"
+
+    code = runner.main(
+        [
+            "--episode",
+            str(package),
+            "--settings",
+            str(settings),
+            "--out",
+            str(out),
+        ]
+    )
+
+    assert code == 1
+    # The sealed evidence is written either way: the close came after the seal.
+    written = json.loads((out / runner.SNAPSHOT_FILE).read_text())
+    assert runner.unfinished(written, 1) is None
+    err = capsys.readouterr().err
+    assert "the release lost the link: link-lost" in err
+    assert "the service did not acknowledge the release" in err
 
 
 def test_main_exits_zero_when_the_episode_has_every_turn(
