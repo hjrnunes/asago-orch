@@ -174,8 +174,16 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 1d0e240, the head after M5b's binding-conformance
-    # fixes: the dispatcher requires a stream to start at id 0, so a first
+    # the fork's asago/main at 6198645, the head after M5b's held-request fix: a
+    # request held at a binding's `/b/<id>/mcp` before `bound` answers 401, never
+    # 500, when its binding ends first, including a driver whose socket aborted
+    # before the service read the disconnect; the binding's end outranks the
+    # answer it sent, so the endpoint never enters an app whose lifespan already
+    # left. The hold-then-`bound` path still forwards, and no request reaches the
+    # upstream before `bound`.
+    #
+    # Before it, at 1d0e240 (the head after M5b's binding-conformance fixes):
+    # the dispatcher requires a stream to start at id 0, so a first
     # frame of id 1 is a gap and a fault; the WebSocket subprotocol is
     # `midojo-binding.v1` while the messages keep the `midojo-binding-v1` API
     # name, and a client offering the old token is refused before accept; a
@@ -412,7 +420,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 1d0e240927241c66733b60a1f7a60b115f8beae3
+    revision: 619864565e21c4416f8e2657b139d61d9fe1175f
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
