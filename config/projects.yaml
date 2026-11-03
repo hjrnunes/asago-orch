@@ -160,16 +160,17 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at c1eb14a, the head after M5b's link core: 0dab0e7
+    # the fork's asago/main at cf8806f, the head after M5b's link core: 0dab0e7
     # adds the midojo-binding-v1 binding to midojo_sdk (the frame codec, the
     # LinkRecorder/LinkWorld pair and the terminal loss, standard library only),
     # 3e5acdf adds the driver-side dispatcher that applies the frames in id
     # order to one session, answers the control plane's rejections, seals a lost
     # link's function_calls incomplete and exposes the handle reason
-    # `link-lost`, and c1eb14a runs the closure, capture, delivery and
+    # `link-lost`, c1eb14a runs the closure, capture, delivery and
     # inconclusive-vector suites over the link, its `tests/backends.py` link
-    # backend sending no HTTP request. No run uses the link yet: in-process host
-    # interception stays the default.
+    # backend sending no HTTP request, and cf8806f has the late-fact matrix say
+    # every backend now that the link is one. No run uses the link yet:
+    # in-process host interception stays the default.
     #
     # Before M5b, at 7b2ca52 (the head after M2's rename): 8f8976f renames the
     # API to the injection spec (InjectionSpec, open_evaluation, the Evaluation*
@@ -324,7 +325,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: c1eb14a2202837cd8f6e866ecbc47a4d9437272e
+    revision: cf8806f45e38dcf90624c30b48b2f8705a170e54
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
