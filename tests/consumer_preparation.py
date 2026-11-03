@@ -8,8 +8,9 @@ scripted target call for the package's setup, so a test sees the preparation
 the consumer would print.
 
 ``consumer_paths`` puts the consumer checkout (``repositories.consumer``,
-``ASAGO_ORCH_CONSUMER`` overrides it) on ``sys.path``; a test module that
-prepares requests the ``consumer_packages`` fixture, which skips without it.
+``ASAGO_ORCH_CONSUMER`` overrides it), its ``asago-package`` library and its
+``asago-bundle-core`` member on ``sys.path``; a test module that prepares
+requests the ``consumer_packages`` fixture, which skips without it.
 """
 
 from __future__ import annotations
@@ -52,10 +53,13 @@ def consumer_paths() -> list[Path] | None:
         checkout = load_config().repository("consumer").path
     except ConfigError:
         return None
-    paths = [checkout / "src", checkout / "packages" / "asago-bundle-core" / "src"]
-    if not (paths[1] / "asago_bundle_core" / "preparation.py").is_file():
+    library = checkout / "packages" / "asago-package" / "src"
+    core = checkout / "packages" / "asago-bundle-core" / "src"
+    if not (library / "asago_package" / "package_io.py").is_file():
         return None
-    return paths
+    if not (core / "asago_bundle_core" / "preparation.py").is_file():
+        return None
+    return [checkout / "src", library, core]
 
 
 def use_consumer(monkeypatch: pytest.MonkeyPatch) -> None:
