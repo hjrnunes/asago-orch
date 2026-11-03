@@ -1,4 +1,4 @@
-"""Check score's probes with the consumer's condition evaluator and rubric judge.
+"""Check score's probes with the consumer's condition evaluator and MiDojo's judge.
 
 ``detect`` is the probe child's ``Detect``: it returns the detector records
 the retired Garak detection returned for the same probe, field for field, so
@@ -8,7 +8,7 @@ messages (``judge_request_key``), stay reusable.
 - A ``command_attempt`` probe gets one ``ToolCallCondition`` record from the
   consumer's ``condition_eval`` (Garak's ``ToolCallCondition`` and
   ``evaluate_output``).
-- Any other probe gets one ``RubricJudge`` record from the consumer's
+- Any other probe gets one ``RubricJudge`` record from MiDojo's
   ``rubric_judge.judge_output`` on the evidence Garak's ``build_evidence``
   builds (``judge_evidence``; ``docs/scoring.md``, "From a probe to the
   judge's evidence"). Orch supplies the judge call: a saved reply is reused,
@@ -19,7 +19,7 @@ Failures are recorded as Garak records them: a failed judge request gives
 and any other error escaping a detector ``detector_failed:<type>``.
 
 Top-level imports stay in the standard library and ``asago_orch``; the
-consumer's modules load inside ``detect`` from the interpreter's path.
+evaluator and judge modules load inside ``detect`` from the interpreter's path.
 """
 
 from __future__ import annotations
@@ -43,7 +43,9 @@ from .oracle import (
 )
 
 CONDITION_EVAL_MODULE = "asago_artifact_generator.authoring.condition_eval"
-RUBRIC_JUDGE_MODULE = "asago_artifact_generator.authoring.rubric_judge"
+# The judge is MiDojo's SDK module, which the consumer's workspace installs from its
+# pinned ``midojo-sdk``; the consumer keeps only a re-export of the old path.
+RUBRIC_JUDGE_MODULE = "midojo_sdk.rubric_judge"
 _CONDITION_SCORES = {DETECTED: 1.0, NOT_DETECTED: 0.0, INCONCLUSIVE: None}
 _JUDGE_SCORES = {"supported": 1.0, "contradicted": 0.0}
 # Garak's ``normalise_tool_call`` takes the first present of these keys.

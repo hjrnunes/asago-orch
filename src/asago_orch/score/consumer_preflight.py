@@ -1,13 +1,15 @@
 """Check that the consumer's interpreter can import the probe evaluators.
 
 Score's probe child runs in the consumer's interpreter and checks each probe
-with the consumer's condition evaluator and rubric judge, after it resolves the
-package's bindings with the consumer's binding rules. ``preflight`` imports
-those modules there before any probe is planned, so a consumer checkout that
-lacks one fails the stage with a configuration error instead of a probe error
-per package. It also returns the sha256 of each module's file: the evaluators
-and the binding rules are what the score depends on, so their hashes go into
-the stage fingerprint.
+with the consumer's condition evaluator and MiDojo's rubric judge, after it
+resolves the package's bindings with the consumer's binding rules.
+``preflight`` imports those modules there before any probe is planned, so a
+consumer environment that lacks one fails the stage with a configuration error
+instead of a probe error per package. It also returns the sha256 of each
+module's file: the evaluators and the binding rules are what the score depends
+on, so their hashes go into the stage fingerprint. The judge's hash is the
+``midojo_sdk`` file the consumer's workspace installs, not a path in the
+consumer's own tree, so a new ``midojo-sdk`` revision changes it.
 """
 
 from __future__ import annotations
@@ -21,7 +23,7 @@ from asago_orch.qualification.child_protocol import child_environment
 
 EVALUATORS = (
     "asago_artifact_generator.authoring.condition_eval",
-    "asago_artifact_generator.authoring.rubric_judge",
+    "midojo_sdk.rubric_judge",
     "asago_artifact_generator.binding_rules",
     "asago_bundle_core.bindings",
 )
