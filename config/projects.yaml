@@ -167,7 +167,20 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 8813943, the head after M5b's changelog entry:
+    # the fork's asago/main at 1d0e240, the head after M5b's binding-conformance
+    # fixes: the dispatcher requires a stream to start at id 0, so a first
+    # frame of id 1 is a gap and a fault; the WebSocket subprotocol is
+    # `midojo-binding.v1` while the messages keep the `midojo-binding-v1` API
+    # name, and a client offering the old token is refused before accept; a
+    # binding's `/b/<id>/mcp` endpoint holds a request until the service sent
+    # `bound` instead of routing it early; the `ping` heartbeat is the
+    # dispatcher's work, so a stalled dispatcher lets the service expire the
+    # binding; and an unacknowledged `unbind` after the seal stores a link-lost
+    # error that `close`, `shutdown` and the context's exit raise, with
+    # `EvaluationHandle.close_error` left to read afterwards. The 5 s interval,
+    # 15 s expiry and 10 s answer deadline are unchanged.
+    #
+    # Before it, at 8813943 (the head after M5b's changelog entry):
     # CHANGELOG.md's Unreleased section names `midojo_sdk.link`,
     # `midojo_sdk.binding`, the interceptor service and the SDK's
     # `websockets>=16,<18` declaration, so the pin carries the record M5b
@@ -199,7 +212,9 @@ tools:
     # Before it, at f0476f9 (the head after M5b's binding driver):
     # f0476f9 adds `midojo_sdk.binding`, the driver's adapter over a binding's
     # stream. `Binding` dials the service's `GET /v1/bindings` with the bind
-    # credential and the `midojo-binding-v1` subprotocol, sends bind/unbind/ping,
+    # credential and, then, the `midojo-binding-v1` API name as the subprotocol
+    # (a conformance defect 1d0e240 fixes: the subprotocol is
+    # `midojo-binding.v1`), sends bind/unbind/ping,
     # feeds the service's frames to the link dispatcher in id order and keeps
     # `unbound` with its injection outcomes; it sets a 16 MiB `max_size` and
     # pings every 5 s, and the module names the 5 s interval, 15 s expiry and
@@ -216,7 +231,9 @@ tools:
     # injection spec document's own `tools` value), 9a9a990 adds
     # `midojo.interception_service` and the `midojo-intercept-serve` script:
     # one listener whose `GET /v1/bindings` upgrade needs the bind credential
-    # and the `midojo-binding-v1` subprotocol (403 before accept otherwise),
+    # and, then, the `midojo-binding-v1` token as the subprotocol (403 before
+    # accept otherwise; 1d0e240 makes the handshake's name `midojo-binding.v1`
+    # and leaves `midojo-binding-v1` to the messages),
     # one MCP endpoint per binding at `/b/<binding id>/mcp` behind that
     # binding's own tool token, published only once `bound` names it and
     # unmounted on unbind or loss (a closed socket, an answer past its
@@ -388,7 +405,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 881394344988de9248f151939dbdece2f8c2d7bb
+    revision: 1d0e240927241c66733b60a1f7a60b115f8beae3
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
