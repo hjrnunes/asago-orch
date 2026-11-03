@@ -128,9 +128,16 @@ tools:
     # trace states both as null. The consumer's report parse fills its
     # receipt's episode block from those keys and re-verifies the seal, so the
     # two routes state the same evidence.
+    # Since c50f1276 the probe takes `interceptor_url` and
+    # `interceptor_credential` and opens each chain's handle with
+    # `interception=RemoteInterception(url, credential)`, so MiDojo serves the
+    # interceptor outside this process; with neither set it passes no option
+    # and the handle reads `MIDOJO_INTERCEPTOR_URL` and
+    # `MIDOJO_INTERCEPTOR_CREDENTIAL` itself. The credential never enters a
+    # log line or the trace.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: 92cdcf1e372574cc53a98ef6cb1cf23d9fe5ad3d
+    revision: c50f127673793ca4ab09250eba5cccbc1f6aabba
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
