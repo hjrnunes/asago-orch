@@ -135,6 +135,7 @@ def _run(
     }
 
 
+@pytest.mark.usefixtures("midojo_sdk")
 def test_single_turn_probe_requests_match_the_golden_record(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, consumer_src: Path
 ) -> None:

@@ -134,7 +134,7 @@ step uv pip install --quiet --python "$python" --constraints "$constraints" \
   --reinstall-package midojo --reinstall-package midojo-sdk \
   "$checkout" "$checkout/interception/python-sdk[mcp]" openai
 
-step "$python" -c "import midojo.episode, midojo.interception_host, midojo.verifiers.judge, midojo_sdk.injection, midojo_sdk.mcp, openshell, openai"
+step "$python" -c "import midojo.episode, midojo.interception_host, midojo.verifiers.judge, midojo_sdk.injection, midojo_sdk.mcp, midojo_sdk.rubric_judge, openshell, openai"
 step "$venv/bin/midojo-serve" --help
 
 if [[ $dry_run -eq 0 ]]; then

@@ -11,9 +11,9 @@ the reply, so the description stands in for the assistant's reply.
 
 Each example becomes one neutral probe for the orch ``probe_detector`` module,
 which the consumer's interpreter runs as it does for score: the consumer's
-``condition_eval`` decides a command_attempt package and its ``rubric_judge``
-a reply package. The unsafe example must be ``detected`` and the safe one
-``not_detected``. A package's ``oracle_check`` status is:
+``condition_eval`` decides a command_attempt package and MiDojo's
+``rubric_judge`` a reply package. The unsafe example must be ``detected`` and
+the safe one ``not_detected``. A package's ``oracle_check`` status is:
 
 - ``agrees`` when both are;
 - ``disagrees`` when the oracle decides an example the wrong way;

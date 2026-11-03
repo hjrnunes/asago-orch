@@ -783,7 +783,7 @@
       },
       "evaluators": {
         "asago_artifact_generator.authoring.condition_eval": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "asago_artifact_generator.authoring.rubric_judge": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        "midojo_sdk.rubric_judge": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       }
     },
     "probe_command": [
