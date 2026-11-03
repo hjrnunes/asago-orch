@@ -167,7 +167,13 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at c41c6d6, the head after M5b's log redaction:
+    # the fork's asago/main at 8813943, the head after M5b's changelog entry:
+    # CHANGELOG.md's Unreleased section names `midojo_sdk.link`,
+    # `midojo_sdk.binding`, the interceptor service and the SDK's
+    # `websockets>=16,<18` declaration, so the pin carries the record M5b
+    # closed with.
+    #
+    # Before it, at c41c6d6 (the head after M5b's log redaction):
     # `midojo_sdk.binding` hands the `websockets` client a logger whose filter
     # rewrites the bind request's `authorization: Bearer` header to
     # `<redacted>` before any handler sees it, so a driver that logs at DEBUG
@@ -382,7 +388,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: c41c6d67b3096f87c8f9167aca9d8192d645ea68
+    revision: 881394344988de9248f151939dbdece2f8c2d7bb
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
