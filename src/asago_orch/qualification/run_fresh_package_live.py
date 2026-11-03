@@ -72,6 +72,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from asago_orch.config import (
+    MIDOJO_INTERCEPTION_REMOTE,
     RUNTIME_OPENSHELL,
     RUNTIME_UNMANAGED,
     TOOL_RUNTIMES,
@@ -114,6 +115,14 @@ from .frozen_live_dispatch import (
     url_on_port,
 )
 from .frozen_runtime import _base_receipt
+from .interceptor_service import (
+    COMMAND as INTERCEPTOR_COMMAND,
+)
+from .interceptor_service import (
+    InterceptorEndpoint,
+    InterceptorService,
+    InterceptorServiceError,
+)
 from .judge_route import (
     grades_through_service,
     judges_through_service,
@@ -177,6 +186,9 @@ RECORDED_RECEIPT = "adapter-receipt-recorded.json"
 BUNDLE_DIGEST_MISMATCH = "bundle_package_digest_mismatch"
 # The incomplete reason of a reply MiDojo item whose judge service never listened.
 JUDGE_SERVICE_UNAVAILABLE = "judge_service_unavailable"
+# The incomplete reason of an item whose remote interceptor service never
+# listened: the configuration asked for ``midojo_interception: remote``.
+INTERCEPTOR_SERVICE_UNAVAILABLE = "interceptor_service_unavailable"
 # Garak's OpenAI-compatible judge client reads its key from this variable.
 JUDGE_CLIENT_KEY_ENV = "OPENAICOMPATIBLE_API_KEY"
 # The adapter's file beside a parsed openshell receipt: what the receipt has no
@@ -1011,13 +1023,16 @@ def _make_entry(
     openshell: OpenshellItem | None,
     judge_service: JudgeEndpoint | None,
     episode: bool,
+    interceptor: InterceptorEndpoint | None = None,
 ) -> Any:
     """Build the tool's entry for this run.
 
     The entry works in ``work``: the adapter compiles the template there and
     instantiates the bundle beside it. ``episode`` says whether the executed
     bundle is the IPI episode, which decides how long the run may wait for the
-    judge service (:func:`_judge_wait`).
+    judge service (:func:`_judge_wait`). ``interceptor`` is the service a
+    remote item's tool dials; None keeps MiDojo's interceptor in the tool's own
+    process.
     """
 
     request = validation.request
@@ -1046,6 +1061,7 @@ def _make_entry(
             target_declarations=getattr(args, "target_declarations", None),
             **({"runtime": RUNTIME_OPENSHELL} if openshell is not None else {}),
             judge_service=judge_service,
+            interceptor=interceptor,
         ),
         module=configured_entry_module(request.tool, getattr(args, "config", None)),
     )
@@ -1073,6 +1089,9 @@ class _LiveRunCapture:
     judge_requests: Callable[[], int] | None = None
     # The judge service a reply MiDojo item's grading asks; None otherwise.
     judge_service: JudgeEndpoint | None = None
+    # The interceptor service a remote item's tool dials; None keeps MiDojo's
+    # interceptor in the tool's own process, the default.
+    interceptor: InterceptorEndpoint | None = None
     # Whether the executed bundle is the consumer's IPI episode, whose episode
     # asks the judge service; None falls back to the package's delivery, the
     # surrogate a caller that cannot compile the template gets.
@@ -1096,6 +1115,7 @@ class _LiveRunCapture:
         discard_tool_calls: Callable[[], None] | None = None,
         judge_requests: Callable[[], int] | None = None,
         judge_service: JudgeEndpoint | None = None,
+        interceptor: InterceptorEndpoint | None = None,
         episode: bool | None = None,
     ) -> None:
         self.args = args
@@ -1103,6 +1123,7 @@ class _LiveRunCapture:
         self.discard_tool_calls = discard_tool_calls
         self.judge_requests = judge_requests
         self.judge_service = judge_service
+        self.interceptor = interceptor
         self.boundary = boundary
         self.openshell = openshell
         self.package = validation.package
@@ -1133,6 +1154,7 @@ class _LiveRunCapture:
             openshell=openshell,
             judge_service=judge_service,
             episode=self.episode,
+            interceptor=interceptor,
         )
         self.parsed: dict[str, Any] | None = None
         self.generation_capture: dict[str, Any] = {}
@@ -1755,6 +1777,43 @@ def _judge_service_unavailable(
     )
 
 
+def _interceptor_service_unavailable(
+    args: argparse.Namespace, validation: PreServiceValidation, error: Exception
+) -> frozen_live_dispatch.FrozenLiveDispatch:
+    """Return the incomplete receipt of an item whose interceptor service failed.
+
+    The service did not listen, so the item never started: its runtime is
+    ``not_started`` and its observation inconclusive with
+    ``interceptor_service_unavailable``. The receipt keeps why the service
+    failed (``interceptor_service.error``: the error's type and message, which
+    name the service's log, never its credential).
+    """
+
+    receipt = frozen_live_dispatch._failure_receipt(
+        validation.package,
+        reason=INTERCEPTOR_SERVICE_UNAVAILABLE,
+        discovery_records=None,
+        target=validation.request.target,
+        route=validation.route,
+        port_probes=dict(validation.port_probes),
+    )
+    incomplete = frozen_live_dispatch.FrozenLiveDispatchStatus.INCOMPLETE
+    receipt["status"] = incomplete.value
+    receipt["service_revisions"] = _service_revisions(args, validation.request)
+    receipt["interceptor_service"] = {
+        "status": "not_listening",
+        "error": f"{type(error).__name__}: {error}",
+    }
+    receipt["observation"] = {
+        "claim_level": validation.route.observation_level,
+        "outcome": INCONCLUSIVE,
+        "reason": INTERCEPTOR_SERVICE_UNAVAILABLE,
+    }
+    return frozen_live_dispatch.FrozenLiveDispatch(
+        incomplete, receipt, INTERCEPTOR_SERVICE_UNAVAILABLE
+    )
+
+
 def _judge_service(
     args: argparse.Namespace,
     route: Any,
@@ -1786,6 +1845,69 @@ def _judge_service(
         run_dir=run_dir,
         excluded={port for port in used if port is not None},
     )
+
+
+def _remote_interception(
+    args: argparse.Namespace, *, openshell: OpenshellItem | None, episode: bool
+) -> bool:
+    """Return whether this item's tool dials the launcher's interceptor service.
+
+    The configuration's ``midojo_interception: remote`` opts the run in, and
+    only an item that runs MiDojo's interceptor takes it: a MiDojo item's
+    runner, or a Garak item's probe over the compiled IPI episode. An
+    openshell item keeps the fixed-port interceptor its sandbox policy names.
+    """
+
+    if openshell is not None or not episode:
+        return False
+    return (
+        _selected_config(getattr(args, "config", None)).midojo_interception
+        == MIDOJO_INTERCEPTION_REMOTE
+    )
+
+
+def _interceptor_service(
+    args: argparse.Namespace,
+    validation: PreServiceValidation,
+    boundary: BoundaryServices,
+    run_dir: Path,
+) -> InterceptorService:
+    """Return the run's interceptor service, not yet started.
+
+    The service is MiDojo's, whatever tool runs the item: a Garak item whose
+    executed bundle is the IPI episode runs MiDojo's probe against the same
+    service. It takes no port the route or the boundary uses, and keeps its
+    process, log and credential in its own directory under ``run_dir``.
+    """
+
+    route = validation.route
+    endpoints = boundary.endpoints()
+    used = {route.gateway_port, route.target_port, *endpoints.ports}
+    used.update(
+        urlsplit(url).port
+        for url in (endpoints.tool_url, endpoints.judge_url, endpoints.model_url)
+        if url is not None
+    )
+    return InterceptorService(
+        executable=_interceptor_executable(args),
+        run_dir=run_dir,
+        excluded={port for port in used if port is not None},
+    )
+
+
+def _interceptor_executable(args: argparse.Namespace) -> Path:
+    """Return the service's console script, beside the item's interpreter.
+
+    Both tools run in an environment that installs MiDojo (the runner imports
+    it, and so does Garak's probe), so the script sits in that environment's
+    ``bin`` beside the interpreter the tool's phases run.
+    """
+
+    if args.tool_python is None:
+        raise InterceptorServiceError(
+            f"a remote item needs the tool's interpreter to find {INTERCEPTOR_COMMAND}"
+        )
+    return Path(args.tool_python).parent / INTERCEPTOR_COMMAND
 
 
 def _retargeting(
@@ -1918,6 +2040,19 @@ def _run(args: argparse.Namespace) -> int:
                 ).endpoint
         except (JudgeServiceError, OSError) as error:
             unavailable = error
+        # A remote item's interceptor service starts before its tool does, in
+        # the same stack, so it stops with the item however the item ends. Its
+        # URL and per-run credential reach that tool's environment alone.
+        interceptor, interceptor_unavailable = None, None
+        if unavailable is None and _remote_interception(
+            args, openshell=openshell, episode=episode
+        ):
+            try:
+                interceptor = judging.enter_context(
+                    _interceptor_service(args, validation, boundary, run_dir)
+                ).endpoint
+            except (InterceptorServiceError, OSError) as error:
+                interceptor_unavailable = error
         capture = _LiveRunCapture(
             args,
             run_dir=run_dir,
@@ -1929,15 +2064,20 @@ def _run(args: argparse.Namespace) -> int:
             # The relays may replace the judge proxy, so it is read when called.
             judge_requests=lambda: boundary.judge.request_count(),
             judge_service=judge_service,
+            interceptor=interceptor,
             episode=episode,
         )
         boundary.expected_request_count = capture.expected_request_count
         if openshell is not None:
             boundary.served_request_count = capture.served_request_count
-        result = (
-            _judge_service_unavailable(args, validation, unavailable)
-            if unavailable is not None
-            else _execute(
+        if unavailable is not None:
+            result = _judge_service_unavailable(args, validation, unavailable)
+        elif interceptor_unavailable is not None:
+            result = _interceptor_service_unavailable(
+                args, validation, interceptor_unavailable
+            )
+        else:
+            result = _execute(
                 args,
                 validation,
                 capture,
@@ -1945,7 +2085,6 @@ def _run(args: argparse.Namespace) -> int:
                 port_moved=_retargeting(route.lifecycle_service, capture, boundary),
                 services=host_services,
             )
-        )
     receipt = result.receipt
     _record_moved_ports(run_dir, launcher_controls, receipt)
     receipt["launcher_controls"] = launcher_controls

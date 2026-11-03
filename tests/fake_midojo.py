@@ -62,7 +62,8 @@ out.mkdir(parents=True, exist_ok=True)
 (out / "delivery.json").write_text("{}")
 names = ("OPENAI_API_KEY", "MIDOJO_SESSION_TOKEN", "MIDOJO_URL",
          "MIDOJO_CONTROL_TOKEN", "UPSTREAM_MCP_URL", "MCP_SERVER_URL",
-         "JUDGE_URL", "JUDGE_TOKEN", "OPENAICOMPATIBLE_API_KEY")
+         "JUDGE_URL", "JUDGE_TOKEN", "OPENAICOMPATIBLE_API_KEY",
+         "MIDOJO_INTERCEPTOR_URL", "MIDOJO_INTERCEPTOR_CREDENTIAL")
 seen = {k: os.environ.get(k) for k in names}
 (out / "fake-run.json").write_text(json.dumps({"argv": argv, "environment": seen}))
 sys.exit(int(os.environ.get("FAKE_MIDOJO_EXIT", "0")))

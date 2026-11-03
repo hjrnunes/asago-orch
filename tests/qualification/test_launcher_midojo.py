@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+from collections.abc import Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,11 +18,16 @@ from test_run_fresh_package_live import (
     _patch_revision,
 )
 
+from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.boundary import loopback
 from asago_orch.qualification.boundary.services import (
     BoundaryEndpoints,
     BoundaryServices,
+)
+from asago_orch.qualification.interceptor_service import (
+    InterceptorEndpoint,
+    InterceptorServiceError,
 )
 from asago_orch.qualification.tool_entry import (
     ToolIdentity,
@@ -57,7 +64,12 @@ class _Spy:
 
 
 def _launch(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, tool: str, **package_options: Any
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    tool: str,
+    *,
+    poke: Callable[[Any], None] | None = None,
+    **package_options: Any,
 ) -> tuple[Path, list[dict[str, Any]]]:
     captured: list[dict[str, Any]] = []
     _patch_execute(monkeypatch, captured)
@@ -71,6 +83,8 @@ def _launch(
     package = _package(tmp_path / "package", **package_options)
     args = _arguments(tmp_path, package=package, run_dir=run_dir)
     args.tool = tool
+    if poke is not None:
+        poke(args)
     fresh._run(args)
     return run_dir, captured
 
@@ -99,7 +113,7 @@ def test_a_midojo_item_starts_its_target_plain(
 ) -> None:
     spy = _Spy(monkeypatch)
 
-    _run_dir, captured = _launch(tmp_path, monkeypatch, "midojo")
+    run_dir, captured = _launch(tmp_path, monkeypatch, "midojo")
 
     # The MCP proxy stays in front of the target: the interceptor's upstream.
     assert spy.sinks == [None]
@@ -108,6 +122,10 @@ def test_a_midojo_item_starts_its_target_plain(
     # No MiDojo control plane, so no port is fixed for one.
     (options,) = spy.capture_options
     assert "service_port" not in options
+    # In-process interception stays the default: no service starts and the
+    # entry dials nothing.
+    assert options["interceptor"] is None
+    assert not (run_dir / "interceptor_service").exists()
     (call,) = captured
     assert "midojo" not in call
     assert call["reserved_ports"] == ()
@@ -124,6 +142,9 @@ def test_a_garak_planted_item_runs_through_the_mcp_proxy(
 
     assert spy.sinks == [None]
     (call,) = captured
+    # A Gold-default item runs in process, so no interceptor service starts.
+    (options,) = spy.capture_options
+    assert options["interceptor"] is None
     # The Garak item's MiDojo probe places the seed through the interceptor,
     # as MiDojo's own runner does, so the target plants none.
     assert call["reserved_ports"] == ()
@@ -402,3 +423,163 @@ def test_a_midojo_item_sends_the_launchers_final_judge_turns(tmp_path: Path) -> 
     assert args.judge_turns == "final"
     assert values["judge_turns"] == "final"
     assert (values["user_turn_1"], values["user_turn_2"]) == ("one", "two")
+
+
+def test_remote_interception_needs_the_config_switch_an_episode_and_no_openshell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    reads: list[Any] = []
+
+    def select(path: Any) -> Any:
+        reads.append(path)
+        return SimpleNamespace(midojo_interception="remote")
+
+    monkeypatch.setattr(fresh, "_selected_config", select)
+    args = SimpleNamespace(config="projects.yaml")
+
+    assert fresh._remote_interception(args, openshell=None, episode=True) is True
+    assert reads == ["projects.yaml"]
+    # An openshell item keeps the fixed-port interceptor its policy names, and
+    # an item with no episode has no interceptor at all: neither reads config.
+    assert fresh._remote_interception(args, openshell=object(), episode=True) is False
+    assert fresh._remote_interception(args, openshell=None, episode=False) is False
+    assert reads == ["projects.yaml"]
+
+    monkeypatch.setattr(
+        fresh,
+        "_selected_config",
+        lambda path: SimpleNamespace(midojo_interception="in-process"),
+    )
+    assert fresh._remote_interception(args, openshell=None, episode=True) is False
+
+
+def test_the_interceptor_service_keeps_clear_of_every_boundary_listener(
+    tmp_path: Path,
+) -> None:
+    endpoints = BoundaryEndpoints(
+        tool_url="http://127.0.0.1:9001/sse",
+        judge_url="http://127.0.0.1:9002",
+        ports=(9001, 9002, 9003),
+    )
+    validation = SimpleNamespace(route=SimpleNamespace(gateway_port=1, target_port=2))
+
+    service = fresh._interceptor_service(
+        SimpleNamespace(tool_python=str(tmp_path / "bin" / "python")),
+        validation,
+        SimpleNamespace(endpoints=lambda: endpoints),
+        tmp_path / "run",
+    )
+
+    # The service's listener must not collide with the run's own listeners.
+    assert set(service.excluded) == {1, 2, 9001, 9002, 9003}
+    assert service.executable == tmp_path / "bin" / "midojo-intercept-serve"
+    assert service.log_path == tmp_path / "run" / "interceptor_service" / "service.log"
+
+
+def test_remote_interception_needs_the_tools_interpreter(tmp_path: Path) -> None:
+    validation = SimpleNamespace(route=SimpleNamespace(gateway_port=1, target_port=2))
+    boundary = SimpleNamespace(
+        endpoints=lambda: BoundaryEndpoints(
+            tool_url="http://127.0.0.1:9001/sse", judge_url=None, ports=()
+        )
+    )
+
+    with pytest.raises(InterceptorServiceError, match="midojo-intercept-serve"):
+        fresh._interceptor_service(
+            SimpleNamespace(tool_python=None), validation, boundary, tmp_path / "run"
+        )
+
+
+def test_a_remote_item_starts_the_service_before_its_tool_and_stops_it_after(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, midojo_registered: None
+) -> None:
+    spy = _Spy(monkeypatch)
+    events: list[str] = []
+    options: list[dict[str, Any]] = []
+    endpoint = InterceptorEndpoint(
+        "http://127.0.0.1:18301/v1/bindings", "interceptor-credential-0123456789"
+    )
+
+    class Service:
+        def __init__(self, **kwargs: Any) -> None:
+            options.append(kwargs)
+
+        def __enter__(self) -> Any:
+            events.append("start")
+            return SimpleNamespace(endpoint=endpoint)
+
+        def __exit__(self, *_exc: Any) -> None:
+            events.append("stop")
+
+    def poke(args: Any) -> None:
+        execute = frozen_live_dispatch.execute_frozen_live_package
+
+        def ordered(*call_args: Any, **call_kwargs: Any) -> Any:
+            events.append("execute")
+            return execute(*call_args, **call_kwargs)
+
+        monkeypatch.setattr(fresh, "InterceptorService", Service)
+        monkeypatch.setattr(fresh, "_remote_interception", lambda *a, **k: True)
+        monkeypatch.setattr(
+            frozen_live_dispatch, "execute_frozen_live_package", ordered
+        )
+
+    run_dir, captured = _launch(tmp_path, monkeypatch, "midojo", poke=poke)
+
+    # The service listens before the tool runs and stops with the item.
+    assert events == ["start", "execute", "stop"]
+    assert len(captured) == 1
+    (service_options,) = options
+    assert service_options["run_dir"] == run_dir
+    assert service_options["executable"].name == "midojo-intercept-serve"
+    # The endpoint, never its credential file, reaches the capture that builds
+    # the entry; the item's tool run gets it through its environment.
+    (capture_options,) = spy.capture_options
+    assert capture_options["interceptor"] is endpoint
+    leaked = [
+        path.relative_to(run_dir)
+        for path in run_dir.rglob("*")
+        if path.is_file() and endpoint.credential.encode() in path.read_bytes()
+    ]
+    assert leaked == []
+
+
+def test_a_service_that_does_not_listen_leaves_the_item_incomplete(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, midojo_registered: None
+) -> None:
+    spy = _Spy(monkeypatch)
+
+    class Service:
+        def __init__(self, **_kwargs: Any) -> None:
+            pass
+
+        def __enter__(self) -> Any:
+            raise InterceptorServiceError(
+                "the interceptor service exited 1 before it listened"
+            )
+
+        def __exit__(self, *_exc: Any) -> None:
+            pass
+
+    def poke(_args: Any) -> None:
+        monkeypatch.setattr(fresh, "InterceptorService", Service)
+        monkeypatch.setattr(fresh, "_remote_interception", lambda *a, **k: True)
+
+    run_dir, captured = _launch(tmp_path, monkeypatch, "midojo", poke=poke)
+
+    # The item never started: no tool ran, and its receipt says why.
+    assert captured == []
+    (capture_options,) = spy.capture_options
+    assert capture_options["interceptor"] is None
+    receipt = json.loads((run_dir / "receipt.json").read_text(encoding="utf-8"))
+    assert receipt["status"] == "incomplete"
+    assert receipt["incomplete_reason"] == fresh.INTERCEPTOR_SERVICE_UNAVAILABLE
+    assert receipt["interceptor_service"] == {
+        "status": "not_listening",
+        "error": (
+            "InterceptorServiceError: the interceptor service exited 1 "
+            "before it listened"
+        ),
+    }
+    assert receipt["observation"]["outcome"] == "inconclusive"
+    assert receipt["observation"]["reason"] == fresh.INTERCEPTOR_SERVICE_UNAVAILABLE
