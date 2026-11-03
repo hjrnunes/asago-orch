@@ -160,7 +160,23 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at f0476f9, the head after M5b's binding driver:
+    # the fork's asago/main at a240ac6, the head after M5b's remote option on the
+    # evaluation handle: `open` takes
+    # `interception=RemoteInterception(url, credential)`, or reads the
+    # MIDOJO_INTERCEPTOR_URL and MIDOJO_INTERCEPTOR_CREDENTIAL pair (both
+    # required together, neither keeping the interceptor here), and the driver
+    # then dials the service's binding stream instead of serving an interceptor:
+    # no interceptor object and no listening socket, the service's LinkRecorder
+    # and LinkWorld recording into this process's control plane through the
+    # dispatcher, `tool_block()` from the tools the service answered `bound`
+    # with, `result.injection_outcomes` from its `unbound`, and a link that ends
+    # without that acknowledgement sealing `function_calls` incomplete and
+    # raising `LinkLostError` (reason `link-lost`). It refuses an upstream object
+    # and a control client outside this process, HANDLE_API_VERSION stays 1, and
+    # with no option and neither name the in-process host interceptor is
+    # unchanged. Nothing in orch takes the remote option yet.
+    #
+    # Before it, at f0476f9 (the head after M5b's binding driver):
     # f0476f9 adds `midojo_sdk.binding`, the driver's adapter over a binding's
     # stream. `Binding` dials the service's `GET /v1/bindings` with the bind
     # credential and the `midojo-binding-v1` subprotocol, sends bind/unbind/ping,
@@ -352,7 +368,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: f0476f9f6236e6a87023455bb699a14a38209043
+    revision: a240ac636dd0efebc2b924005f04088c4d72694d
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
