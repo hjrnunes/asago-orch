@@ -160,19 +160,29 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 7b2ca52, the head after M2's rename: 8f8976f
-    # renames the API to the injection spec (InjectionSpec, open_evaluation,
-    # the Evaluation* context, handle, result, step and run; the old modules
-    # are re-export shims and the Episode names are aliases until m9), 2a794f34
-    # renames the document to `midojo-injection-spec-v1` (the legacy
-    # `midojo-episode-v1`/`v2` ids are still read, with a DeprecationWarning),
-    # 2d50c55 re-syncs the shared inconclusive vectors, 10cb80e restores every
-    # pre-rename import path as an alias of the new names (InjectionSpec,
-    # EvaluationContext, EvaluationRun, open_evaluation, ...) until m9,
-    # 8bd6166 documents the live-handle cap and uses the injection-spec names
-    # in README, 7f72815 drops the old API names from the current docs, and
-    # 7b2ca52 names the capture-reporting test helper for the evaluation it
-    # opens.
+    # the fork's asago/main at c1eb14a, the head after M5b's link core: 0dab0e7
+    # adds the midojo-binding-v1 binding to midojo_sdk (the frame codec, the
+    # LinkRecorder/LinkWorld pair and the terminal loss, standard library only),
+    # 3e5acdf adds the driver-side dispatcher that applies the frames in id
+    # order to one session, answers the control plane's rejections, seals a lost
+    # link's function_calls incomplete and exposes the handle reason
+    # `link-lost`, and c1eb14a runs the closure, capture, delivery and
+    # inconclusive-vector suites over the link, its `tests/backends.py` link
+    # backend sending no HTTP request. No run uses the link yet: in-process host
+    # interception stays the default.
+    #
+    # Before M5b, at 7b2ca52 (the head after M2's rename): 8f8976f renames the
+    # API to the injection spec (InjectionSpec, open_evaluation, the Evaluation*
+    # context, handle, result, step and run; the old modules are re-export shims
+    # and the Episode names are aliases until m9), 2a794f34 renames the document
+    # to `midojo-injection-spec-v1` (the legacy `midojo-episode-v1`/`v2` ids are
+    # still read, with a DeprecationWarning), 2d50c55 re-syncs the shared
+    # inconclusive vectors, 10cb80e restores every pre-rename import path as an
+    # alias of the new names (InjectionSpec, EvaluationContext, EvaluationRun,
+    # open_evaluation, ...) until m9, 8bd6166 documents the live-handle cap and
+    # uses the injection-spec names in README, 7f72815 drops the old API names
+    # from the current docs, and 7b2ca52 names the capture-reporting test helper
+    # for the evaluation it opens.
     #
     # Before the rename, at 76d5807 (the head of the library epic plus one
     # behaviour-preserving lint cleanup): over
@@ -314,7 +324,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 7b2ca523638424275a97298fb00215fd563db686
+    revision: c1eb14a2202837cd8f6e866ecbc47a4d9437272e
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
