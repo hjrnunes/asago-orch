@@ -1243,7 +1243,10 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   control plane, and MiDojo's `HostInterception` whose upstream is `mcp_url`
   and whose
   port is the first of `interceptor_ports` that stays free; a tool
-  whose write disposition is `block` is blocked on the interceptor). The
+  whose write disposition is `block` is blocked on the interceptor). A
+  remote item's runner opens the handle with `RemoteInterception` from its
+  environment and no port candidates instead (`open_remote_intercepting`;
+  see "Interceptor service" below). The
   runner still imports the injection spec and the handle by their pre-rename
   compatibility paths, `midojo.episode.Episode` and
   `midojo.episode_handle.open`, which MiDojo keeps as aliases of the same
@@ -1321,6 +1324,47 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   Neither the service nor MiDojo's judge client
   reads `HTTP_PROXY` or `HTTPS_PROXY`, and grading stays on the host, so an
   openshell sandbox needs no route to it.
+- **Interceptor service.** The top-level `midojo_interception` key in
+  `config/projects.yaml` selects where the interceptor runs: `in-process`
+  (the default, and the value an absent key takes) or `remote`.
+  `projects.local.yaml` overlays it, as it overlays the rest of the
+  configuration without an explicit `--config`, so a run opts in without
+  editing the committed file; any other value fails with
+  `midojo_interception must be one of in-process, remote`. Only an item that
+  runs MiDojo's interceptor takes the remote value: a MiDojo item's runner,
+  or a Garak item whose executed bundle declares the `garak-ipi-episode`
+  template (its `InjectionSpecProbe` over the compiled episode). An
+  openshell item and an item whose bundle is not the episode never go
+  remote, whatever the switch says: the openshell item keeps the host
+  interceptor its sandbox policy names, in process, as in M5. For a remote
+  item the launcher starts `midojo-intercept-serve` from the tool's
+  interpreter (`qualification/interceptor_service.py`,
+  `InterceptorService`, a `SafeService`) on a free loopback port that is
+  none of the route's, boundary's, judge's or tool's ports, with a binding
+  credential random per item, and waits up to 30 seconds for
+  `midojo-intercept-serve listening on`. The service's URL and credential
+  (`MIDOJO_INTERCEPTOR_URL`, `MIDOJO_INTERCEPTOR_CREDENTIAL`) reach that
+  item's run alone: the entry drops both from the base environment and sets
+  them only from the item's own `InterceptorEndpoint`, so an ambient pair
+  never selects a service for any other item. No settings file, capture or
+  report holds the credential, and the launcher scrubs it from
+  `interceptor_service/service.log` once the service stops; a service the
+  identity-checked stop cannot stop is killed first, as the launcher's own
+  child. The runner's `values.json` then records
+  `interception: remote` and no `interceptor_ports`, and its handle dials
+  the service under `midojo-binding-v1`; see the MiDojo guide, "Remote
+  interception". Since MiDojo `c41c6d6` the SDK redacts the binding's
+  `Authorization` header from websockets' DEBUG log, so the Garak log file
+  in the item's directory keeps no bearer. A service that does not listen
+  (it exits first, prints no ready line within 30 seconds, or cannot be
+  started; a Garak run with no tool interpreter has no
+  `midojo-intercept-serve` to start) is stopped and its log scrubbed, and
+  the item does not run: the launcher writes an `incomplete` receipt with
+  `runtime_status: not_started`, an inconclusive observation whose reason is
+  `interceptor_service_unavailable`, keeps why in `receipt.json`
+  (`interceptor_service.status: not_listening` and the error, never the
+  credential), and execute records the item as executed,
+  `execution_status: incomplete` with that reason.
 - **Parse.** The adapter parses once: `parse <episode> --snapshot
   <bundle>/snapshot.json --verdict <bundle>/verdict.json --out
   generation_capture/adapter-receipt.json --route midojo --tool-revision
