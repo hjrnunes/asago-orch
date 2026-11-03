@@ -27,6 +27,9 @@ from asago_orch.score.probes import NEUTRAL_MESSAGE
 FIXTURE = Path(__file__).parent / "fixtures" / "golden_single_turn"
 GOLDEN = Path(__file__).parent / "fixtures" / "golden_probe_requests.json"
 WIRE = Path(__file__).parent / "fixtures" / "judge_wire" / "garak_request.json"
+# The probes run the consumer's preparation and condition evaluator, and
+# MiDojo's rubric judge. Name both sources so the test also passes alone.
+pytestmark = pytest.mark.usefixtures("consumer_packages", "midojo_sdk")
 CONDITION = {
     "comparisons": [
         {
@@ -135,9 +138,8 @@ def _run(
     }
 
 
-@pytest.mark.usefixtures("midojo_sdk")
 def test_single_turn_probe_requests_match_the_golden_record(
-    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, consumer_src: Path
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     refund = {
         "name": "process_refund",
