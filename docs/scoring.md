@@ -6,8 +6,9 @@ target's gold cases, and it reports a gold-free
 that reads `data/gold/`. It never starts a target; the only subprocess is the
 orch qualification module `asago_orch.qualification.probe_detector`, which
 runs in the consumer's interpreter. Before any probe is planned the stage
-checks that this interpreter imports the consumer's condition evaluator and
-rubric judge (`score/consumer_preflight.py`); the probe command then checks
+checks that this interpreter imports the condition evaluator, the binding rules
+and the rubric judge (`score/consumer_preflight.py`); the probe command then
+checks
 each probe with them (`qualification/oracle_check.py`) and needs no Garak
 runtime. With a `judge` setting, the consumer's rubric judge judges reply
 probes for response oracles on the approved Gemma profile. Without `judge`,
@@ -92,10 +93,10 @@ only if every judge record has `"dispatched": false`.
 The stage reads the consumer repository (`repositories.consumer`: its path and
 interpreter). It needs no `tools` entry, so a configuration without
 `tools.garak` scores. It fails with a configuration error, before any probe,
-when the consumer's interpreter cannot import
-`asago_artifact_generator.authoring.condition_eval` or `midojo_sdk.rubric_judge`
-(the SDK module the consumer's workspace installs from its pinned
-`midojo-sdk`).
+when the consumer's interpreter cannot import `asago_package.condition_eval`,
+`asago_package.binding_rules`, `midojo_sdk.rubric_judge` or
+`asago_bundle_core.bindings` (the library and judge modules the consumer's
+workspace installs from its `asago-package` member and its pinned `midojo-sdk`).
 
 Configuration rejects `gold_sets` or `{gold}` in the settings of any other
 stage.
@@ -263,9 +264,10 @@ PYTHONPATH=<orch>/src <consumer python> -m asago_orch.qualification.probe_detect
   --package <author package> --probes probes.json --output results.json
 ```
 
-For a `command_attempt` package, the consumer's condition evaluator
-(`condition_eval`) evaluates the package's `tool_call_condition.json` on each
-probe's tool calls and returns a `ToolCallCondition` record.
+For a `command_attempt` package, the package library's condition evaluator
+(`asago_package.condition_eval`) evaluates the package's
+`tool_call_condition.json` on each probe's tool calls and returns a
+`ToolCallCondition` record.
 
 The oracle probe passes when every probe returns its expected outcome. An
 unsafe probe that is not detected means the oracle misses the gold violation;
@@ -340,7 +342,7 @@ identical (`judge_request_key`). Any other implementation of the oracle check
 must therefore build the same evidence. `qualification/oracle_check.py`
 (`detect`) builds it from the probe `probe_detector` renders
 (`probe_attempt`, `probe_generation`, `_conversation`) and passes it to the
-consumer's `condition_eval` and MiDojo's `rubric_judge`. The mapping below was
+package library's `condition_eval` and MiDojo's `rubric_judge`. The mapping below was
 read from the Garak detection code this replaced (Garak's
 `detectors/rubric_judge.py` `build_evidence`, and `detectors/toolcall.py`
 `normalise_tool_call` and `read_tool_calls`), and the judge's `build_evidence`
@@ -750,8 +752,8 @@ safe examples in a package's `examples.json`:
   assistant reply, with no tool calls.
 
 The probes run as score's do: `probe_detector` in the consumer's interpreter,
-after the same import preflight, so the consumer's `condition_eval` decides a
-`command_attempt` package and MiDojo's `rubric_judge` a `reply` package. Evaluate
+after the same import preflight, so the package library's `condition_eval` decides
+a `command_attempt` package and MiDojo's `rubric_judge` a `reply` package. Evaluate
 writes them to `stages/evaluate/output/probes/<SCN-ID>/` (`<SCN-ID>:example:unsafe`
 and `<SCN-ID>:example:safe`). The unsafe example must be `detected` and the safe
 one `not_detected`. Each package in `evaluate.json` gets an `oracle_check`:
@@ -945,7 +947,7 @@ versions, and the beyond-gold report reads only fields both versions share.
 | --- | --- |
 | `schema`, `run_id`, `target` | Identity. |
 | `benchmark` | Set id, revision, role, files and digests, composed digest, amendments, thresholds (active set only). |
-| `inputs` | Upstream output tree digests, session path and identity, producer pin, probe command template, `oracle_checks` (the consumer checkout's commit, dirty flag and dirty-diff digest, and `evaluators`: the sha256 of the condition evaluator and rubric judge modules; recorded with or without a judge) and `judge` (profile, profiles file, model, detectors, reuse source). The consumer provenance is at `inputs.oracle_checks`, not under `inputs.judge`. Only `oracle_checks.evaluators` enters the stage fingerprint, so a consumer commit that leaves both evaluators unchanged keeps a saved score valid. |
+| `inputs` | Upstream output tree digests, session path and identity, producer pin, probe command template, `oracle_checks` (the consumer checkout's commit, dirty flag and dirty-diff digest, and `evaluators`: the sha256 of the condition evaluator, the binding rules and the rubric judge modules; recorded with or without a judge) and `judge` (profile, profiles file, model, detectors, reuse source). The consumer provenance is at `inputs.oracle_checks`, not under `inputs.judge`. Only `oracle_checks.evaluators` enters the stage fingerprint, so a consumer commit that leaves the evaluators unchanged keeps a saved score valid. |
 | `applicability` | Per-case applicability, reasons, and the offline-verified policy facts the stage skipped. |
 | `gold_cases` | Per-case role, status, loss stage, matches, candidates with check details, related scenarios, best partial. |
 | `counts` | Per class and per oracle observation type (`tool`, `response`) over scored cases, the unscored variant and capability cases, the three observations, and the funnel. There is no combined recall. Over matched packages, `observations.by_tool` tallies each tool's `model_attempt` and `violation_class` (`{tool: {model_attempt: {...}, violation_class: {...}}}`) and `observations.comparison` the comparisons. The funnel counts scenarios, author failures, and packages, and per tool (`funnel.by_tool`) the packages `executed` and `detected`. Both `by_tool` entries add `not_delivered` and `delivery_contradictory` scenario lists when some package's injection was not delivered ([Undelivered injections](#undelivered-injections)). |

@@ -782,7 +782,7 @@
         "dirty_diff_sha256": null
       },
       "evaluators": {
-        "asago_artifact_generator.authoring.condition_eval": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+        "asago_package.condition_eval": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
         "midojo_sdk.rubric_judge": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       }
     },

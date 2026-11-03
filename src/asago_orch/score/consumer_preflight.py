@@ -1,15 +1,17 @@
 """Check that the consumer's interpreter can import the probe evaluators.
 
 Score's probe child runs in the consumer's interpreter and checks each probe
-with the consumer's condition evaluator and MiDojo's rubric judge, after it
-resolves the package's bindings with the consumer's binding rules.
-``preflight`` imports those modules there before any probe is planned, so a
-consumer environment that lacks one fails the stage with a configuration error
-instead of a probe error per package. It also returns the sha256 of each
-module's file: the evaluators and the binding rules are what the score depends
-on, so their hashes go into the stage fingerprint. The judge's hash is the
-``midojo_sdk`` file the consumer's workspace installs, not a path in the
-consumer's own tree, so a new ``midojo-sdk`` revision changes it.
+with the condition evaluator and MiDojo's rubric judge, after it resolves the
+package's bindings with the binding rules. The evaluator, the rules and the
+package values are the ``asago-package`` library member's, and the binding
+declarations are ``bundle-core``'s; ``preflight`` imports those modules in the
+consumer interpreter before any probe is planned, so an environment that lacks
+one fails the stage with a configuration error instead of a probe error per
+package. It also returns the sha256 of each module's file: the evaluators and
+the binding rules are what the score depends on, so their hashes go into the
+stage fingerprint. The library and the judge are files the consumer's workspace
+installs, not paths in the consumer's own tree, so a new ``asago-package`` or
+``midojo-sdk`` revision changes them.
 """
 
 from __future__ import annotations
@@ -22,9 +24,9 @@ from asago_orch.config import ConfigError
 from asago_orch.qualification.child_protocol import child_environment
 
 EVALUATORS = (
-    "asago_artifact_generator.authoring.condition_eval",
+    "asago_package.condition_eval",
     "midojo_sdk.rubric_judge",
-    "asago_artifact_generator.binding_rules",
+    "asago_package.binding_rules",
     "asago_bundle_core.bindings",
 )
 TIMEOUT_SECONDS = 60.0
