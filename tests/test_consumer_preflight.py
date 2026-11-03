@@ -22,11 +22,11 @@ def _interpreter(tmp_path: Path, body: str) -> Path:
     return path
 
 
-def test_the_evaluators_are_the_consumers_and_midojos_modules() -> None:
+def test_the_evaluators_are_the_package_library_and_adapter_modules() -> None:
     assert EVALUATORS == (
-        "asago_artifact_generator.authoring.condition_eval",
+        "asago_package.condition_eval",
         "midojo_sdk.rubric_judge",
-        "asago_artifact_generator.binding_rules",
+        "asago_package.binding_rules",
         "asago_bundle_core.bindings",
     )
 

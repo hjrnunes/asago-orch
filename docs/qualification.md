@@ -2199,9 +2199,11 @@ state-summary tool is never a carrier.
 
 Score uses this command for each package. The consumer's interpreter runs
 the orch module, with `PYTHONPATH=<orch>/src` in its environment, after a
-preflight (`score/consumer_preflight.py`) that imports the consumer's
-`condition_eval` and MiDojo's `rubric_judge` (`midojo_sdk.rubric_judge`, which
-the consumer's workspace installs) there and hashes both files:
+preflight (`score/consumer_preflight.py`) that imports the package library's
+`condition_eval` and `binding_rules`, the adapter core's
+`asago_bundle_core.bindings` and MiDojo's `rubric_judge`
+(`midojo_sdk.rubric_judge`, which the consumer's workspace installs) there and
+hashes those files:
 
 ```text
 <consumer-python> -m asago_orch.qualification.probe_detector \

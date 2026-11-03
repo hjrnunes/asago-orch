@@ -1,4 +1,4 @@
-"""Check score's probes with the consumer's condition evaluator and MiDojo's judge.
+"""Check score's probes with the package evaluator and MiDojo's judge.
 
 ``detect`` is the probe child's ``Detect``: it returns the detector records
 the retired Garak detection returned for the same probe, field for field, so
@@ -6,7 +6,7 @@ recovery figures do not move and saved judge replies, keyed by the exact judge
 messages (``judge_request_key``), stay reusable.
 
 - A ``command_attempt`` probe gets one ``ToolCallCondition`` record from the
-  consumer's ``condition_eval`` (Garak's ``ToolCallCondition`` and
+  package library's ``condition_eval`` (Garak's ``ToolCallCondition`` and
   ``evaluate_output``).
 - Any other probe gets one ``RubricJudge`` record from MiDojo's
   ``rubric_judge.judge_output`` on the evidence Garak's ``build_evidence``
@@ -42,7 +42,7 @@ from .oracle import (
     TOOL_CALL_CONDITION,
 )
 
-CONDITION_EVAL_MODULE = "asago_artifact_generator.authoring.condition_eval"
+CONDITION_EVAL_MODULE = "asago_package.condition_eval"
 # The judge is MiDojo's SDK module, which the consumer's workspace installs from its
 # pinned ``midojo-sdk``; the consumer keeps only a re-export of the old path.
 RUBRIC_JUDGE_MODULE = "midojo_sdk.rubric_judge"

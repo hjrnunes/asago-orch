@@ -2119,7 +2119,7 @@ def test_gold_texts_cover_case_and_amendment_fields() -> None:
 
 
 EVALUATOR_HASHES = {
-    "asago_artifact_generator.authoring.condition_eval": "c" * 64,
+    "asago_package.condition_eval": "c" * 64,
     "midojo_sdk.rubric_judge": "d" * 64,
 }
 
