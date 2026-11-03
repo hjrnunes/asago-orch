@@ -175,6 +175,21 @@ def test_loader_admits_a_v5_package_the_consumer_writes(tmp_path: Path) -> None:
     assert package.members == _MEMBERS
 
 
+@pytest.mark.usefixtures("consumer_packages")
+def test_loader_refuses_a_consumer_written_package_tampered_after_publication(
+    tmp_path: Path,
+) -> None:
+    root = _consumer_written(tmp_path / "package")
+    stimulus = root / "stimulus.json"
+    stimulus.write_bytes(stimulus.read_bytes().replace(b"hello", b"goodbye"))
+
+    with pytest.raises(
+        ArtifactPackageError,
+        match="^digest mismatch for package member: stimulus.json$",
+    ):
+        load_artifact_package(root)
+
+
 def test_loader_admits_a_v4_package_with_its_retired_members(tmp_path: Path) -> None:
     root = tmp_path / "package"
     write_artifact_package(root, _MEMBERS | _RETIRED, schema_version=V4)
