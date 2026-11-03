@@ -160,8 +160,19 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 9a9a990, the head after M5b's interceptor
-    # service: 137888c adds the binding control messages to midojo_sdk (bind,
+    # the fork's asago/main at f0476f9, the head after M5b's binding driver:
+    # f0476f9 adds `midojo_sdk.binding`, the driver's adapter over a binding's
+    # stream. `Binding` dials the service's `GET /v1/bindings` with the bind
+    # credential and the `midojo-binding-v1` subprotocol, sends bind/unbind/ping,
+    # feeds the service's frames to the link dispatcher in id order and keeps
+    # `unbound` with its injection outcomes; it sets a 16 MiB `max_size` and
+    # pings every 5 s, and the module names the 5 s interval, 15 s expiry and
+    # 10 s answer deadline. The same commit declares `websockets` in the SDK's
+    # `mcp` extra. Nothing in orch runs the adapter yet: in-process host
+    # interception stays the default.
+    #
+    # Before it, at 9a9a990 (the head after M5b's interceptor service):
+    # 137888c adds the binding control messages to midojo_sdk (bind,
     # bound, unbind, unbound, ping and rejected; one Message codec for both
     # sides), an answer deadline on `Link` that loses the link when a frame
     # goes unanswered, `Link.wait_lost` and `InjectionOutcome.to_data`, and
@@ -175,8 +186,7 @@ tools:
     # unmounted on unbind or loss (a closed socket, an answer past its
     # deadline, a missed heartbeat), which fails the pending requests and
     # closes 1011; 8ba9222 bounds the scripted MCP session's wait so a hanging
-    # handler fails its test. Nothing runs the service yet: in-process host
-    # interception stays the default.
+    # handler fails its test.
     #
     # Before it, at cf8806f (the head after M5b's link core): 0dab0e7 adds the
     # midojo-binding-v1 binding to midojo_sdk (the frame codec, the
@@ -342,7 +352,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 9a9a990e27461bc7b8ee2a9ae81146821adf88b0
+    revision: f0476f9f6236e6a87023455bb699a14a38209043
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
