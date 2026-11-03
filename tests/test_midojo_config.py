@@ -125,11 +125,11 @@ def test_the_committed_config_keeps_midojo_a_tool_but_not_a_default() -> None:
 # named. Recorded fixtures keep the range they were written with. Orch shows a
 # document's range and evaluates none; the pin must contain each lower bound.
 EPISODE_RANGES = (">=2a794f3",)
-# The consumer module that names them, under its checkout. The pre-rename
-# episode_compile.py is a shim that re-exports the names, so the ranges are
-# read from the module that declares them.
+# The consumer module that names them, under its checkout. The compiler lives in
+# the asago-injection-spec member; the MiDojo adapter's modules are shims that
+# re-export the names, so the ranges are read from the module that declares them.
 EPISODE_COMPILE = Path(
-    "packages/asago-bundle-midojo/src/asago_bundle_midojo/injection_spec_compile.py"
+    "packages/asago-injection-spec/src/asago_injection_spec/injection_spec_compile.py"
 )
 
 

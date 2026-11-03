@@ -73,14 +73,16 @@ def isolated_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 
 @pytest.fixture
 def consumer_src(monkeypatch: pytest.MonkeyPatch) -> Path:
-    """Put the consumer checkout's ``src`` and package library on ``sys.path``.
+    """Put the consumer checkout's ``src`` and every workspace member on ``sys.path``.
 
     The checkout is ``repositories.consumer`` of ``config/projects.yaml``
-    (``ASAGO_ORCH_CONSUMER`` overrides it). The consumer's ``package_io``
-    re-exports the ``asago-package`` member, so its source goes on the path
-    beside ``src``. Skips when the checkout is absent or predates the shared
-    rubric judge (``authoring/rubric_judge.py``).
+    (``ASAGO_ORCH_CONSUMER`` overrides it). The members come from the
+    consumer's own ``pyproject.toml``, so a new member needs no edit here.
+    Skips when the checkout is absent or predates the shared rubric judge
+    (``authoring/rubric_judge.py``).
     """
+
+    from consumer_preparation import consumer_member_sources
 
     from asago_orch.config import ConfigError, load_config
 
@@ -92,8 +94,8 @@ def consumer_src(monkeypatch: pytest.MonkeyPatch) -> Path:
     judge = source / "asago_artifact_generator" / "authoring" / "rubric_judge.py"
     if not judge.is_file():
         pytest.skip(f"the consumer checkout has no shared rubric judge: {judge}")
-    monkeypatch.syspath_prepend(str(checkout / "packages" / "asago-package" / "src"))
-    monkeypatch.syspath_prepend(str(source))
+    for path in reversed([source, *consumer_member_sources(checkout)]):
+        monkeypatch.syspath_prepend(str(path))
     return source
 
 
