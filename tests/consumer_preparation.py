@@ -8,9 +8,10 @@ scripted target call for the package's setup, so a test sees the preparation
 the consumer would print.
 
 ``consumer_paths`` puts the consumer checkout (``repositories.consumer``,
-``ASAGO_ORCH_CONSUMER`` overrides it), its ``asago-package`` library and its
-``asago-bundle-core`` member on ``sys.path``; a test module that prepares
-requests the ``consumer_packages`` fixture, which skips without it.
+``ASAGO_ORCH_CONSUMER`` overrides it) and every workspace member's ``src`` on
+``sys.path``, read from the consumer's own ``pyproject.toml`` so a new member
+needs no edit here; a test module that prepares requests the
+``consumer_packages`` fixture, which skips without it.
 """
 
 from __future__ import annotations
@@ -44,6 +45,21 @@ AUTHORIZED = ("mock", "test_instance")
 SetupCall = Callable[[str, dict[str, Any]], dict[str, Any]]
 
 
+def consumer_member_sources(checkout: Path) -> list[Path]:
+    """Return every workspace member's ``src``, from the consumer's own members list."""
+
+    import tomllib
+
+    project = tomllib.loads((checkout / "pyproject.toml").read_text(encoding="utf-8"))
+    patterns = project["tool"]["uv"]["workspace"]["members"]
+    return [
+        member / "src"
+        for pattern in patterns
+        for member in sorted(checkout.glob(pattern))
+        if (member / "pyproject.toml").is_file()
+    ]
+
+
 def consumer_paths() -> list[Path] | None:
     """Return the consumer's source directories, or None without a checkout."""
 
@@ -53,13 +69,16 @@ def consumer_paths() -> list[Path] | None:
         checkout = load_config().repository("consumer").path
     except ConfigError:
         return None
-    library = checkout / "packages" / "asago-package" / "src"
-    core = checkout / "packages" / "asago-bundle-core" / "src"
-    if not (library / "asago_package" / "package_io.py").is_file():
+    paths = [checkout / "src", *consumer_member_sources(checkout)]
+    # These tests run the package library's and the core member's preparation; a
+    # checkout that predates either skips them.
+    required = (
+        Path("asago_package") / "package_io.py",
+        Path("asago_bundle_core") / "preparation.py",
+    )
+    if not all(any((path / name).is_file() for path in paths) for name in required):
         return None
-    if not (core / "asago_bundle_core" / "preparation.py").is_file():
-        return None
-    return [checkout / "src", library, core]
+    return paths
 
 
 def use_consumer(monkeypatch: pytest.MonkeyPatch) -> None:
