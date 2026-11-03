@@ -84,6 +84,14 @@ class FakeInterceptionSettings:
 
 
 @dataclass(frozen=True)
+class FakeRemoteInterception:
+    """MiDojo's ``RemoteInterception``: the service a run dials."""
+
+    url: str
+    credential: str
+
+
+@dataclass(frozen=True)
 class FakeEpisode:
     """MiDojo's ``Episode``, as far as the runner reads it."""
 
@@ -174,6 +182,9 @@ class FakeMidojo:
         episode.InterceptionSettings = FakeInterceptionSettings  # type: ignore[attr-defined]
         handle_module = types.ModuleType("midojo.episode_handle")
         handle_module.open = self.open  # type: ignore[attr-defined]
+        evaluation_module = types.ModuleType("midojo.evaluation_handle")
+        evaluation_module.RemoteInterception = FakeRemoteInterception  # type: ignore[attr-defined]
+        evaluation_module.open = self.open  # type: ignore[attr-defined]
         runtimes = types.ModuleType("midojo.runtimes")
 
         class UnmanagedRuntime:
@@ -193,6 +204,7 @@ class FakeMidojo:
             ("midojo.delivery", delivery),
             ("midojo.episode", episode),
             ("midojo.episode_handle", handle_module),
+            ("midojo.evaluation_handle", evaluation_module),
             ("midojo.runtimes", runtimes),
             ("openai", openai),
         ):
@@ -283,6 +295,16 @@ def _settings() -> dict[str, Any]:
         "mcp_url": "http://127.0.0.1:9001/sse",
         "model": "gemma",
     }
+
+
+def _remote_settings() -> dict[str, Any]:
+    """Return a remote item's settings: the marker and no port candidates."""
+
+    settings = {
+        key: value for key, value in _settings().items() if key != "interceptor_ports"
+    }
+    settings[runner.INTERCEPTION] = runner.INTERCEPTION_REMOTE
+    return settings
 
 
 def _write(
@@ -395,6 +417,72 @@ def test_the_run_settings_must_name_the_interceptor_ports(tmp_path: Path) -> Non
 
     with pytest.raises(runner.RunnerError, match="interceptor_ports"):
         runner.read_settings(settings)
+
+
+def test_a_remote_items_settings_need_no_port_candidates(tmp_path: Path) -> None:
+    """Orch reserves no port for an item whose interceptor runs as a service."""
+
+    settings = tmp_path / "settings.json"
+    remote = _remote_settings()
+    settings.write_text(json.dumps(remote), encoding="utf-8")
+
+    assert runner.read_settings(settings) == remote
+
+
+def test_the_unmanaged_run_dials_the_launcher_interceptor_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """No port is stamped on the episode: the service's own bind is used."""
+
+    fake = FakeMidojo(result=_sealed())
+    fake.install(monkeypatch)
+    monkeypatch.setenv(runner.INTERCEPTOR_URL_ENV, "http://127.0.0.1:18301/v1/bindings")
+    monkeypatch.setenv(runner.INTERCEPTOR_CREDENTIAL_ENV, "bind-credential")
+    built = _episode()
+
+    handle = runner.run_unmanaged_episode(built, _remote_settings())
+
+    opened = [call for call in fake.calls if call[0] == "open"]
+    assert len(opened) == 1
+    assert opened[0][1] is built
+    assert opened[0][2]["interception"] == FakeRemoteInterception(
+        "http://127.0.0.1:18301/v1/bindings", "bind-credential"
+    )
+    assert opened[0][2]["upstream"] == "http://127.0.0.1:9001/sse"
+    assert handle is fake.handle
+
+
+def test_a_remote_run_without_the_service_pair_fails_the_runner(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only a remote run's environment carries the pair; a run without it stops."""
+
+    fake = FakeMidojo(result=_sealed())
+    fake.install(monkeypatch)
+    monkeypatch.delenv(runner.INTERCEPTOR_URL_ENV, raising=False)
+    monkeypatch.delenv(runner.INTERCEPTOR_CREDENTIAL_ENV, raising=False)
+
+    with pytest.raises(runner.RunnerError, match=runner.INTERCEPTOR_URL_ENV):
+        runner.run_unmanaged_episode(_episode(), _remote_settings())
+
+    assert not [call for call in fake.calls if call[0] == "open"]
+
+
+def test_an_in_process_run_binds_a_port_and_passes_no_service(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """MiDojo's host interceptor stays the default: the runner names no service."""
+
+    fake = FakeMidojo(result=_sealed())
+    fake.install(monkeypatch)
+    built = _episode()
+
+    runner.run_unmanaged_episode(built, _settings())
+
+    opened = [call for call in fake.calls if call[0] == "open"]
+    assert len(opened) == 1
+    assert "interception" not in opened[0][2]
+    assert opened[0][1].interception.port == INTERCEPTOR_PORTS[0]
 
 
 # --- the package documents the runner reads ------------------------------------

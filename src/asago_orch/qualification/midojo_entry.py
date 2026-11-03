@@ -93,10 +93,18 @@ from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, ConfigError,
 from . import delivery_checks
 from .bundle_entry import VALUES, AdapterFailed, BundleEntry
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
+from .interceptor_service import CREDENTIAL_ENV as INTERCEPTOR_CREDENTIAL_ENV
+from .interceptor_service import URL_ENV as INTERCEPTOR_URL_ENV
+from .interceptor_service import InterceptorEndpoint
 from .judge_service import TOKEN_ENV as JUDGE_TOKEN_ENV
 from .judge_service import URL_ENV as JUDGE_URL_ENV
 from .judge_service import JudgeEndpoint
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
+from .midojo_episode_runner import (
+    INTERCEPTION,
+    INTERCEPTION_REMOTE,
+    INTERCEPTOR_PORTS,
+)
 from .midojo_openshell import (
     RuntimeBlockError,
     gateway_log_count,
@@ -207,6 +215,10 @@ HOST_MODE_WITHHELD_ENV = TOOL_SESSION_ENV
 # What the run's grading reads to reach the judge service: only the item's
 # own endpoint sets them, never the launcher's environment.
 JUDGE_SERVICE_ENV = (JUDGE_URL_ENV, JUDGE_TOKEN_ENV)
+# What the runner reads to reach MiDojo's interceptor service: only a remote
+# item's own endpoint sets them, and an in-process item's run drops any
+# inherited pair, so an ambient export never switches a run to remote.
+INTERCEPTOR_SERVICE_ENV = (INTERCEPTOR_URL_ENV, INTERCEPTOR_CREDENTIAL_ENV)
 # Why a target cannot run an openshell MiDojo item, before the block's problem.
 OPENSHELL_BLOCK_GAP = (
     "MiDojo runs an openshell item from the OpenShell runtime definition orch "
@@ -370,6 +382,9 @@ class MidojoEntry(BundleEntry):
     runtime: str = RUNTIME_UNMANAGED
     # The judge service a reply item's grading asks; None for any other item.
     judge_service: JudgeEndpoint | None = None
+    # The interceptor service a remote item's runner dials; None when the
+    # interceptor runs in the runner's own process, the default.
+    interceptor: InterceptorEndpoint | None = None
     # The receipt the one parse wrote; the second ``parse`` call reads it.
     _parsed: dict[str, Path] = field(default_factory=dict, repr=False, compare=False)
 
@@ -430,16 +445,27 @@ class MidojoEntry(BundleEntry):
         return list(self._run_values())
 
     def _run_values(self) -> tuple[str, ...]:
-        return OPENSHELL_RUN_VALUES if self.runtime == RUNTIME_OPENSHELL else RUN_VALUES
+        """Return the values the runner reads for this item's interception.
+
+        A remote item's runner dials the interceptor service, so orch reserves
+        no port candidates for it and the settings carry none.
+        """
+
+        if self.runtime == RUNTIME_OPENSHELL:
+            return OPENSHELL_RUN_VALUES
+        if self.interceptor is not None:
+            return tuple(key for key in RUN_VALUES if key != INTERCEPTOR_PORTS)
+        return RUN_VALUES
 
     def build(self, package: Path, values: Mapping[str, Any]) -> Path:
         """Copy the episode into the bundle and write the runner's settings.
 
-        Of orch's values the runner reads only ``RUN_VALUES``; the episode's
-        turns are fixed text, so no message or turn value is written. An
-        openshell item's settings hold ``OPENSHELL_SETTINGS`` and, under
-        ``openshell``, the OpenShell runtime definition made from the
-        target's runtime block and the item's values.
+        Of orch's values the runner reads only ``RUN_VALUES`` (a remote item's
+        fewer: it reserves no port candidates); the episode's turns are fixed
+        text, so no message or turn value is written. An openshell item's
+        settings hold ``OPENSHELL_SETTINGS`` and, under ``openshell``, the
+        OpenShell runtime definition made from the target's runtime block and
+        the item's values.
         """
 
         template = self.compiled_template(package)
@@ -463,7 +489,11 @@ class MidojoEntry(BundleEntry):
             except RuntimeBlockError as error:
                 raise self.failure("build", 0, str(error)) from None
         else:
-            settings = {key: values[key] for key in RUN_VALUES}
+            settings = {key: values[key] for key in self._run_values()}
+            if self.interceptor is not None:
+                # The runner dials the launcher's interceptor service: it reads
+                # the pair from its environment and binds no port of its own.
+                settings[INTERCEPTION] = INTERCEPTION_REMOTE
         settings["mcp_server_label"] = MCP_SERVER_LABEL
         # The file is UTF-8: a text with an unpaired surrogate (in a value
         # orch was given, or one the definition carries) cannot be written.
@@ -567,15 +597,24 @@ class MidojoEntry(BundleEntry):
         ``HOST_MODE_WITHHELD_ENV`` inherited from the launcher's environment
         reaches the run. A reply item's judge service URL and token
         (``JUDGE_SERVICE_ENV``) come from its ``judge_service`` alone; any
-        other item's run gets neither.
+        other item's run gets neither. A remote item's interceptor service URL
+        and bind credential (``INTERCEPTOR_SERVICE_ENV``) come from its
+        ``interceptor`` alone: any other item's run drops an inherited pair,
+        so an ambient export never switches a default run to remote.
         """
 
         environment = dict(base)
         environment[RUN_KEY] = KEY_PLACEHOLDER
-        for name in (*HOST_MODE_WITHHELD_ENV, *JUDGE_SERVICE_ENV):
+        for name in (
+            *HOST_MODE_WITHHELD_ENV,
+            *JUDGE_SERVICE_ENV,
+            *INTERCEPTOR_SERVICE_ENV,
+        ):
             environment.pop(name, None)
         if self.judge_service is not None:
             environment.update(self.judge_service.environment())
+        if self.interceptor is not None:
+            environment.update(self.interceptor.environment())
         return environment
 
     def judge_service_request_count(self) -> int | None:
@@ -728,6 +767,7 @@ def entry_factory(context: EntryContext) -> MidojoEntry:
         judge_turns=context.judge_turns,
         runtime=context.runtime,
         judge_service=context.judge_service,
+        interceptor=context.interceptor,
     )
 
 
@@ -761,6 +801,7 @@ __all__ = [
     "INJECTION_SPEC_FILE",
     "HOST_MODE_WITHHELD_ENV",
     "INJECTION_NOT_APPLIED",
+    "INTERCEPTOR_SERVICE_ENV",
     "JUDGE_SERVICE_ENV",
     "KEY_PLACEHOLDER",
     "LEGACY_ENVELOPE_SCHEMA",

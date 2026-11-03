@@ -141,6 +141,16 @@ SETTINGS = (
 # ``safe_lifecycle.select_free_port``, so an unmanaged item listens where its
 # run's range allows, not on an ephemeral port the OS picks.
 INTERCEPTOR_PORTS = "interceptor_ports"
+# Where an unmanaged item's settings say its interceptor runs: in the runner's
+# own process (the default, no such key) or in the service the launcher runs
+# before the execute phase. A remote item's runner dials that service and
+# reserves no port candidates; the service's URL and bind credential reach the
+# runner in its environment (``INTERCEPTOR_URL_ENV``,
+# ``INTERCEPTOR_CREDENTIAL_ENV``), which only a remote run's environment sets.
+INTERCEPTION = "interception"
+INTERCEPTION_REMOTE = "remote"
+INTERCEPTOR_URL_ENV = "MIDOJO_INTERCEPTOR_URL"
+INTERCEPTOR_CREDENTIAL_ENV = "MIDOJO_INTERCEPTOR_CREDENTIAL"
 # A port number, as orch writes it.
 MAX_PORT = 65535
 # Where an openshell item's settings hold its runtime definition, what the
@@ -178,7 +188,11 @@ def read_settings(path: Path) -> dict[str, Any]:
     if not isinstance(settings, dict):
         raise RunnerError(f"{path} is not a JSON object")
     if settings.get(OPENSHELL) is None:
-        required = (*SETTINGS, INTERCEPTOR_PORTS)
+        required = (
+            SETTINGS
+            if remote_interception(settings)
+            else (*SETTINGS, INTERCEPTOR_PORTS)
+        )
     else:
         required = OPENSHELL_SETTINGS
     missing = [key for key in required if settings.get(key) in (None, "")]
@@ -186,9 +200,19 @@ def read_settings(path: Path) -> dict[str, Any]:
         raise RunnerError(f"the run settings lack {', '.join(missing)}")
     if settings.get(OPENSHELL) is not None:
         openshell_definition(settings)
-    else:
+    elif not remote_interception(settings):
         interceptor_ports(settings)
     return settings
+
+
+def remote_interception(settings: Mapping[str, Any]) -> bool:
+    """Return whether the item's interceptor runs in the launcher's service.
+
+    Orch writes ``interception: remote`` and no port candidates for such an
+    item; every other settings file is an in-process item's.
+    """
+
+    return settings.get(INTERCEPTION) == INTERCEPTION_REMOTE
 
 
 def interceptor_ports(settings: Mapping[str, Any]) -> list[int]:
@@ -387,6 +411,45 @@ def open_intercepting(
     ) from taken
 
 
+def remote_endpoint(environ: Mapping[str, str]) -> Any:
+    """Return MiDojo's ``RemoteInterception`` for this run's service, or raise.
+
+    Orch starts the service before the execute phase and gives only a remote
+    item's environment the URL and the credential generated for this run.
+    """
+
+    from midojo.evaluation_handle import RemoteInterception
+
+    url = environ.get(INTERCEPTOR_URL_ENV, "")
+    credential = environ.get(INTERCEPTOR_CREDENTIAL_ENV, "")
+    if not url or not credential:
+        raise RunnerError(
+            f"a remote item's environment needs {INTERCEPTOR_URL_ENV} and "
+            f"{INTERCEPTOR_CREDENTIAL_ENV}"
+        )
+    return RemoteInterception(url, credential)
+
+
+def open_remote_intercepting(
+    built: Any,
+    *,
+    environ: Mapping[str, str],
+    runtime: Any,
+    upstream: str,
+) -> Any:
+    """Open ``built`` on the interceptor service the launcher runs, or raise.
+
+    A remote item binds no port of its own, so there is no candidate to retry:
+    the service's bind is the launcher's to keep alive.
+    """
+
+    from midojo.evaluation_handle import open as open_handle
+
+    return open_handle(
+        built, interception=remote_endpoint(environ), runtime=runtime, upstream=upstream
+    )
+
+
 def openshell_runtime(definition: dict[str, Any], suite_name: str) -> Any:
     """Return MiDojo's ``OpenShellRuntime`` built from ``definition``, configured.
 
@@ -506,23 +569,38 @@ def run_episode(
 
 
 def run_unmanaged_episode(built: Any, settings: dict[str, Any]) -> Any:
-    """Run the episode with the target agent on the gateway; return its handle."""
+    """Run the episode with the target agent on the gateway; return its handle.
+
+    A remote item dials the interceptor service the launcher runs and reserves
+    no port candidates; every other item opens MiDojo's host interceptor in
+    this process on the first of its candidates that stays free.
+    """
 
     from midojo.runtimes import UnmanagedRuntime
     from openai import OpenAI
 
-    ports = interceptor_ports(settings)
+    remote = remote_interception(settings)
+    ports = [] if remote else interceptor_ports(settings)
     with OpenAI(
         base_url=settings["gateway_url"],
         api_key=os.environ.get(API_KEY_ENV, ""),
         timeout=RESPONSE_TIMEOUT_SECONDS,
     ) as client:
-        handle = open_intercepting(
-            built,
-            ports,
-            runtime=UnmanagedRuntime(),
-            upstream=settings["mcp_url"],
-        )
+        runtime = UnmanagedRuntime()
+        if remote:
+            handle = open_remote_intercepting(
+                built,
+                environ=os.environ,
+                runtime=runtime,
+                upstream=settings["mcp_url"],
+            )
+        else:
+            handle = open_intercepting(
+                built,
+                ports,
+                runtime=runtime,
+                upstream=settings["mcp_url"],
+            )
         try:
             with handle:
                 block = handle.tool_block(settings["mcp_server_label"])
