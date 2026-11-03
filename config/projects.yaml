@@ -142,9 +142,11 @@ tools:
     # records a release MiDojo's service never acknowledged after the seal as
     # `release_error` on the chain's trace; the consumer's report parse fails
     # that run as `release_lost` while the sealed verdict and capture stand.
+    # 2adf4194 retires the tool-call-condition v1 detector assets: the fork's
+    # tests read the v2 vectors only, and the detectors themselves do not change.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: 1a004ee337643825dafbb4b72800dccabeaedc19
+    revision: 2adf419410540e53d87b950708a45f178370559e
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -174,7 +176,11 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 6198645, the head after M5b's held-request fix: a
+    # the fork's asago/main at 9e1f90f, which retires the tool-call-condition v1
+    # fixtures: the harness tests read the v2 vectors only, and neither the
+    # control plane nor the runner changes.
+    #
+    # Before it, at 6198645 (the head after M5b's held-request fix): a
     # request held at a binding's `/b/<id>/mcp` before `bound` answers 401, never
     # 500, when its binding ends first, including a driver whose socket aborted
     # before the service read the disconnect; the binding's end outranks the
@@ -420,7 +426,7 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case).
-    revision: 619864565e21c4416f8e2657b139d61d9fe1175f
+    revision: 9e1f90f6e04821a3ec6214bb2179fb04e40be87c
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
