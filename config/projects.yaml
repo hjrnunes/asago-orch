@@ -136,10 +136,15 @@ tools:
     # `MIDOJO_INTERCEPTOR_CREDENTIAL` itself. 4cb58ed9 masks a hand-supplied
     # credential in the arguments Garak logs at DEBUG, so `garak.log` and the
     # report hold no credential value; the probe docstring and docs say that
-    # rather than claiming the value never reaches a log line.
+    # rather than claiming the value never reaches a log line. 1a004ee3 masks
+    # it in every spelling the CLI logs, including one
+    # `--probe_options=<json>` token, an option file and a `--config` file, and
+    # records a release MiDojo's service never acknowledged after the seal as
+    # `release_error` on the chain's trace; the consumer's report parse fails
+    # that run as `release_lost` while the sealed verdict and capture stand.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: 4cb58ed96ed3f085802217a96115f937925ef131
+    revision: 1a004ee337643825dafbb4b72800dccabeaedc19
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
