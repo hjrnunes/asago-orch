@@ -389,10 +389,11 @@ tools whose annotations carry neither `readOnlyHint` nor `destructiveHint`.
 `readOnlyHint: true` classifies a tool read-only; any other hint classifies it
 mutating. The loader builds the target's `artifact-runtime-contract-v2` from
 the spec and `data/targets/shared/runtime-contract.json` with the producer's
-builder, `asago_scenario_generator.target_discovery.declared_runtime_contract`,
-which `runtime_contract.ProducerContractBuilder` runs in the producer's
-interpreter (`repositories.producer.interpreter`; offline, one process per
-distinct spec), and checks it against the mirrored schema. A declared slot lists the records the spec names, or the
+builder, `asago_target_discovery.declared_runtime_contract` (the producer's
+`packages/asago-target-discovery` workspace member), which
+`runtime_contract.ProducerContractBuilder` runs in the producer's interpreter
+(`repositories.producer.interpreter`; offline, one process per distinct spec),
+and checks it against the mirrored schema. A declared slot lists the records the spec names, or the
 placeholder `planned-record`, because the consumer plants text only in a
 listed record, so an empty list would leave every indirect scenario
 unauthored. Any problem fails the load, naming the file and the problem. The

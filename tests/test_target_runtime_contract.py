@@ -14,7 +14,9 @@ import datetime
 import importlib.util
 import json
 import shutil
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -255,6 +257,15 @@ def test_a_builder_that_cannot_run_names_the_interpreter(tmp_path: Path) -> None
         build(_shared(), seed_slots=[], delivery=None, limits=None)
 
 
+def test_the_build_script_imports_the_scanner_package() -> None:
+    """The scanner moved to the producer's asago-target-discovery member."""
+
+    assert "from asago_target_discovery import declared_runtime_contract" in (
+        runtime_contract._BUILD_SCRIPT
+    )
+    assert "asago_scenario_generator" not in runtime_contract._BUILD_SCRIPT
+
+
 def _interpreter(tmp_path: Path, body: str) -> Path:
     """Write a stand-in interpreter: a shell script that ignores its arguments."""
 
@@ -343,6 +354,38 @@ def test_a_failed_build_names_the_runtime_spec(
         build_runtime_contract(declaration, ProducerContractBuilder(python))
 
     assert str(error.value).startswith(f"{declaration.runtime_spec}: ")
+
+
+def test_a_builder_whose_contract_fails_the_schema_names_the_pointer(
+    config: ProjectsConfig,
+) -> None:
+    declaration = config.target("klarna").declaration
+
+    def build(
+        base: Mapping[str, Any],
+        *,
+        seed_slots: Sequence[Mapping[str, Any]],
+        delivery: Sequence[str] | None,
+        limits: Mapping[str, int] | None,
+    ) -> dict[str, Any]:
+        # The producer's builder refuses this contract first; this one returns it so
+        # orch's own check reports the same violation for a builder that does not.
+        return {
+            **base,
+            "delivery": list(delivery or base.get("delivery", [])),
+            "limits": {**base.get("limits", {}), "max_turns": 0},
+            "seed_slots": [dict(slot) for slot in seed_slots],
+        }
+
+    with pytest.raises(DeclaredTargetError) as error:
+        build_runtime_contract(declaration, build)
+
+    message = str(error.value)
+    assert message.startswith(f"{declaration.runtime_spec}: ")
+    assert (
+        "violates artifact-runtime-contract-v2 at /limits/max_turns fails minimum: "
+        "0 is less than the minimum of 1" in message
+    )
 
 
 @pytest.mark.parametrize("key", TARGETS)
