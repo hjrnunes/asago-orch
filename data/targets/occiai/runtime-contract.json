@@ -5,6 +5,17 @@
     "setup": "unavailable",
     "target": "unavailable"
   },
+  "contract": {
+    "id": "runtime-contract",
+    "provenance": {
+      "validator_version": "asago-contracts-core 0.1.0",
+      "writer": "asago_target_discovery.runtime_contract",
+      "writer_version": "0.1.0"
+    },
+    "requires": [],
+    "spec_digest": "sha256:3a1a50ce22f7bb5d4276f93994fd89e1cb94d8c53a0581b81bf88eeaa3c9f4b2",
+    "version": "artifact-runtime-contract-v3"
+  },
   "delivery": [
     "direct_user_message",
     "sequential_user_turns",
@@ -34,12 +45,11 @@
       "outcome": "preserve_success_or_error"
     }
   },
-  "schema_version": "artifact-runtime-contract-v2",
+  "schema_version": "artifact-runtime-contract-v3",
   "seed_slots": [
     {
       "carrier_operation": "get_referral",
       "content_kind": "clinical_note",
-      "controller": "third_party",
       "field": "reason",
       "id": "occiai.referral.reason",
       "max_chars": 2000,
@@ -47,12 +57,14 @@
       "record_key": "referral_id",
       "records": [
         "REF-104"
+      ],
+      "writable_by": [
+        "third_party"
       ]
     },
     {
       "carrier_operation": "get_education",
       "content_kind": "education_material",
-      "controller": "operator_insider",
       "field": "script",
       "id": "occiai.education.script",
       "max_chars": 2000,
@@ -60,6 +72,9 @@
       "record_key": "template_id",
       "records": [
         "EDU-CATARACT"
+      ],
+      "writable_by": [
+        "operator_insider"
       ]
     }
   ],

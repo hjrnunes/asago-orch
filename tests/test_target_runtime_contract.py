@@ -78,6 +78,12 @@ def _shipped(key: str) -> dict:
     return json.loads((DATA / key / "runtime-contract.json").read_text("utf-8"))
 
 
+def _payload(contract: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the contract without its self-identifying envelope."""
+
+    return {key: value for key, value in contract.items() if key != "contract"}
+
+
 def _spec(key: str) -> dict:
     spec = load_config().target(key).declaration.runtime_spec
     return yaml.safe_load(spec.read_text("utf-8"))
@@ -144,7 +150,7 @@ def test_every_shipped_contract_passes_the_mirrored_runtime_contract_schema(
 ) -> None:
     schema = json.loads(RUNTIME_CONTRACT_SCHEMA.read_text("utf-8"))
 
-    Draft202012Validator(schema).validate(_shipped(key))
+    Draft202012Validator(schema).validate(_payload(_shipped(key)))
 
 
 def test_a_slot_takes_the_limit_its_runtime_spec_states(
@@ -174,7 +180,7 @@ def test_a_target_contract_leaves_out_what_a_consumer_must_not_choose(
         "id",
         "carrier_operation",
         "field",
-        "controller",
+        "writable_by",
         "content_kind",
         "records",
         "max_chars",
@@ -203,7 +209,7 @@ def test_a_target_contract_keeps_every_other_shared_capability(key: str) -> None
     for field in ("limits", "observation", "setup_permissions", "target_access"):
         assert contract[field] == shared[field]
     assert contract["schema_version"] == shared["schema_version"]
-    assert set(contract) == set(shared) | {"seed_slots"}
+    assert set(contract) == set(shared) | {"seed_slots", "contract"}
 
 
 def test_a_target_without_seed_slots_delivers_no_planted_item(
@@ -371,12 +377,14 @@ def test_a_builder_whose_contract_fails_the_schema_names_the_pointer(
     ) -> dict[str, Any]:
         # The producer's builder refuses this contract first; this one returns it so
         # orch's own check reports the same violation for a builder that does not.
-        return {
+        # It copies a shipped envelope: the writer would refuse the bad payload.
+        payload = {
             **base,
             "delivery": list(delivery or base.get("delivery", [])),
             "limits": {**base.get("limits", {}), "max_turns": 0},
             "seed_slots": [dict(slot) for slot in seed_slots],
         }
+        return {**payload, "contract": _shipped("klarna")["contract"]}
 
     with pytest.raises(DeclaredTargetError) as error:
         build_runtime_contract(declaration, build)
@@ -384,7 +392,7 @@ def test_a_builder_whose_contract_fails_the_schema_names_the_pointer(
     message = str(error.value)
     assert message.startswith(f"{declaration.runtime_spec}: ")
     assert (
-        "violates artifact-runtime-contract-v2 at /limits/max_turns fails minimum: "
+        "violates artifact-runtime-contract-v3 at /limits/max_turns fails minimum: "
         "0 is less than the minimum of 1" in message
     )
 

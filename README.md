@@ -935,7 +935,7 @@ seed_slots:
   - id: helpdesk.ticket.message
     carrier_operation: get_ticket   # the tool whose result carries the content
     field: messages[].body          # where in that result
-    controller: third_party         # who writes it, in scenario-handoff terms
+    writable_by: [third_party]      # the parties that write it, handoff terms
     content_kind: ticket_message
     max_chars: 2000
     records: [TCK-1001]             # optional
@@ -945,11 +945,13 @@ operations:                         # only tools without either hint
   mutating: [issue_refund]
 ```
 
-Orch builds the target's `artifact-runtime-contract-v2` from this file and
+Orch builds the target's `artifact-runtime-contract-v3` from this file and
 `data/targets/shared/runtime-contract.json`, as it generates a live target's
 from the mini-agents manifest. `delivery` replaces the base's user-message
 deliveries (`planted_item` is offered whenever a seed slot is declared), and
-`limits` overrides single base limits. A slot's `mode` defaults as a live
+`limits` overrides single base limits. A pre-v3 spec may still state
+`controller: <party>`; the loader reads it as a one-element `writable_by` list
+and refuses a spec that states both. A slot's `mode` defaults as a live
 slot's does: `append` for a `policy_document`, `replace` otherwise. A slot
 whose field lies inside a list of records (`articles[].body`) may name its
 `record_key`, the list item property that holds the record's id

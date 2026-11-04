@@ -379,14 +379,16 @@ and `authorization_scope_id`; it names
 no runtime contract, no endpoint, and no operation lists. Beside it, `tools-list.json` is the agent's MCP
 `tools/list` result (or a list of pages), the file `asago-target-scan file
 --tools-list` reads, and `runtime-spec.yaml` (`declared-runtime-v1`) holds
-`seed_slots` (`id`, `carrier_operation`, `field`, `controller`,
+`seed_slots` (`id`, `carrier_operation`, `field`, `writable_by`,
 `content_kind`, `max_chars`, optional `records`, `mode` and `record_key`: for
 a field inside a list of records, the list item property whose value is the
 record's id, copied into the contract only when stated), optional
 `delivery` and `limits`, and `operations` (`read_only`, `mutating`) for the
-tools whose annotations carry neither `readOnlyHint` nor `destructiveHint`.
+tools whose annotations carry neither `readOnlyHint` nor `destructiveHint`. A
+pre-v3 spec may still name one `controller`, which the loader reads as a
+one-element `writable_by` list; a spec that states both is refused.
 `readOnlyHint: true` classifies a tool read-only; any other hint classifies it
-mutating. The loader builds the target's `artifact-runtime-contract-v2` from
+mutating. The loader builds the target's `artifact-runtime-contract-v3` from
 the spec and `data/targets/shared/runtime-contract.json` with the producer's
 builder, `asago_target_discovery.declared_runtime_contract` (the producer's
 `packages/asago-target-discovery` workspace member), which
