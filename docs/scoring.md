@@ -93,10 +93,11 @@ only if every judge record has `"dispatched": false`.
 The stage reads the consumer repository (`repositories.consumer`: its path and
 interpreter). It needs no `tools` entry, so a configuration without
 `tools.garak` scores. It fails with a configuration error, before any probe,
-when the consumer's interpreter cannot import `asago_package.condition_eval`,
+when the consumer's interpreter cannot import `asago_handoff.condition_eval`,
 `asago_package.binding_rules`, `midojo_sdk.rubric_judge` or
-`asago_bundle_core.bindings` (the library and judge modules the consumer's
-workspace installs from its `asago-package` member and its pinned `midojo-sdk`).
+`asago_bundle_core.bindings` (the evaluator the producer's `asago-handoff`
+member installs, and the library and judge modules the consumer's workspace
+installs from its `asago-package` member and its pinned `midojo-sdk`).
 
 Configuration rejects `gold_sets` or `{gold}` in the settings of any other
 stage.
@@ -264,8 +265,8 @@ PYTHONPATH=<orch>/src <consumer python> -m asago_orch.qualification.probe_detect
   --package <author package> --probes probes.json --output results.json
 ```
 
-For a `command_attempt` package, the package library's condition evaluator
-(`asago_package.condition_eval`) evaluates the package's
+For a `command_attempt` package, the shared condition evaluator
+(`asago_handoff.condition_eval`) evaluates the package's
 `tool_call_condition.json` on each probe's tool calls and returns a
 `ToolCallCondition` record.
 
@@ -342,8 +343,8 @@ identical (`judge_request_key`). Any other implementation of the oracle check
 must therefore build the same evidence. `qualification/oracle_check.py`
 (`detect`) builds it from the probe `probe_detector` renders
 (`probe_attempt`, `probe_generation`, `_conversation`) and passes it to the
-package library's `condition_eval` and MiDojo's `rubric_judge`. The mapping below was
-read from the Garak detection code this replaced (Garak's
+shared `asago_handoff.condition_eval` and MiDojo's `rubric_judge`. The mapping
+below was read from the Garak detection code this replaced (Garak's
 `detectors/rubric_judge.py` `build_evidence`, and `detectors/toolcall.py`
 `normalise_tool_call` and `read_tool_calls`), and the judge's `build_evidence`
 reproduces it; the parity fixture `tests/qualification/fixtures/oracle_parity`
@@ -753,9 +754,10 @@ safe examples in a package's `examples.json`:
   assistant reply, with no tool calls.
 
 The probes run as score's do: `probe_detector` in the consumer's interpreter,
-after the same import preflight, so the package library's `condition_eval` decides
-a `command_attempt` package and MiDojo's `rubric_judge` a `reply` package. Evaluate
-writes them to `stages/evaluate/output/probes/<SCN-ID>/` (`<SCN-ID>:example:unsafe`
+after the same import preflight, so the shared `asago_handoff.condition_eval`
+decides a `command_attempt` package and MiDojo's `rubric_judge` a `reply`
+package. Evaluate writes them to `stages/evaluate/output/probes/<SCN-ID>/`
+(`<SCN-ID>:example:unsafe`
 and `<SCN-ID>:example:safe`). The unsafe example must be `detected` and the safe
 one `not_detected`. Each package in `evaluate.json` gets an `oracle_check`:
 
