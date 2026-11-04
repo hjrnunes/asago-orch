@@ -17,7 +17,9 @@ from collections.abc import Iterator
 from pathlib import Path
 from typing import Any
 
+import asago_report_kit as kit
 import pytest
+from asago_report_kit import DiagramNode
 from reporting_support import (
     REAL_ATTACK_FLOW,
     V1,
@@ -26,8 +28,6 @@ from reporting_support import (
     write_component_tree,
 )
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import DiagramNode
 from asago_orch.reporting import Backbone, ReportError, load_backbone
 from asago_orch.reporting.attack_flow import flow_tree, scenario_branch
 from asago_orch.reporting.engineering import render_engineering

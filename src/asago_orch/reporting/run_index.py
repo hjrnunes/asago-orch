@@ -24,8 +24,9 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import Markup
+import asago_report_kit as kit
+from asago_report_kit import Markup
+
 from asago_orch.reporting.readers import STAGE_SUMMARY, read_stage_summaries
 from asago_orch.reporting.render import (
     ENGINEERING_FILE,

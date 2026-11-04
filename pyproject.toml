@@ -12,6 +12,7 @@ dependencies = [
     "asago-contracts-core>=0.1,<0.2",
     "asago-handoff>=0.1,<0.2",
     "asago-package>=0.1,<0.2",
+    "asago-report-kit>=0.1,<0.2",
     "mcp>=1.9.0,<2",
     "openai>=2.0,<3",
     "pydantic>=2.7",
@@ -33,6 +34,7 @@ dev = [
 asago-contracts-core = { path = "../asago-scenario-generator/packages/asago-contracts-core", editable = true }
 asago-handoff = { path = "../asago-scenario-generator/packages/asago-handoff", editable = true }
 asago-package = { path = "../asago-artifact-generator/packages/asago-package", editable = true }
+asago-report-kit = { path = "../asago-scenario-generator/packages/asago-report-kit", editable = true }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/asago_orch"]

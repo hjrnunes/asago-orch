@@ -19,6 +19,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
+import asago_report_kit as kit
 import pytest
 import yaml
 from reporting_support import (
@@ -31,7 +32,6 @@ from reporting_support import (
 )
 
 import asago_orch.reporting.summary as summary_module
-from asago_orch import report_kit as kit
 from asago_orch.reporting import Backbone, load_backbone, load_results
 from asago_orch.reporting.model import Package
 from asago_orch.reporting.results import (

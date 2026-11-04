@@ -6,11 +6,11 @@ import itertools
 import re
 from pathlib import Path
 
+import asago_report_kit as kit
 import pytest
 from reporting_support import V1, V2, write_component_tree
 
 import asago_orch.reporting.render as render
-from asago_orch import report_kit as kit
 from asago_orch.reporting import ReportError, ReportInputs, load_backbone, load_results
 from asago_orch.reporting.engineering import render_engineering
 from asago_orch.reporting.render import RenderResult, render_reports

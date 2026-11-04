@@ -21,8 +21,9 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import Markup, Turn
+import asago_report_kit as kit
+from asago_report_kit import Markup, Turn
+
 from asago_orch.reporting.model import Package
 from asago_orch.reporting.views.backbone import DEVELOPER
 

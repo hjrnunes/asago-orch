@@ -18,7 +18,9 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+import asago_report_kit as kit
 import pytest
+from asago_report_kit import Markup
 from reporting_support import (
     EXPLANATION,
     HISTORY_TEXT,
@@ -29,8 +31,6 @@ from reporting_support import (
     write_component_tree,
 )
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import Markup
 from asago_orch.reporting import Backbone, load_backbone
 from asago_orch.reporting.engineering import render_engineering
 from asago_orch.reporting.model import (

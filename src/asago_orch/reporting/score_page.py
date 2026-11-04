@@ -21,8 +21,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import (
+import asago_report_kit as kit
+from asago_report_kit import (
     Column,
     Filter,
     MapColumn,
@@ -31,6 +31,7 @@ from asago_orch.report_kit import (
     Markup,
     Row,
 )
+
 from asago_orch.reporting.model import Backbone, Hazard
 from asago_orch.reporting.readers import natural_key
 from asago_orch.reporting.views.backbone import (

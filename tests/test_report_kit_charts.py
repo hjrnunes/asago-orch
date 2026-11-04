@@ -4,10 +4,9 @@ from __future__ import annotations
 
 import re
 
+import asago_report_kit as kit
 import pytest
-
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import (
+from asago_report_kit import (
     Drop,
     FootingError,
     FunnelStep,

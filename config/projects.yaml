@@ -627,23 +627,6 @@ contracts:
         root: contracts/model-profile
         lock: contracts/model-profile/CONTRACT.lock
 
-  # The report kit sits inside each package so it is importable. The producer
-  # owns it at src/asago_scenario_generator/report_kit; orch mirrors it at
-  # src/asago_orch/report_kit and the consumer at
-  # src/asago_artifact_generator/report_kit.
-  - id: report-kit
-    authority:
-      repository: producer
-      root: src/asago_scenario_generator/report_kit
-      lock: src/asago_scenario_generator/report_kit/CONTRACT.lock
-    mirrors:
-      - repository: orch
-        root: src/asago_orch/report_kit
-        lock: src/asago_orch/report_kit/CONTRACT.lock
-      - repository: consumer
-        root: src/asago_artifact_generator/report_kit
-        lock: src/asago_artifact_generator/report_kit/CONTRACT.lock
-
 # Gold data is a read-only scoring input. Only the score stage may reference it.
 gold_dir: data/gold
 

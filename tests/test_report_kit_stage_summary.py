@@ -4,16 +4,14 @@ from __future__ import annotations
 
 import copy
 import json
-from pathlib import Path
 from typing import Any
 
+import asago_report_kit as kit
 import pytest
+from asago_report_kit import KitError
 from jsonschema import Draft202012Validator
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import KitError
-
-SCHEMA_PATH = Path(kit.__file__).parent / "stage-summary-v1.schema.json"
+SCHEMA_PATH = kit.stage_summary_schema()
 
 EXAMPLE: dict[str, Any] = {
     "schema_version": "stage-summary-v1",

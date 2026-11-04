@@ -18,8 +18,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import asago_report_kit as kit
 import pytest
 import yaml
+from asago_report_kit import FootingError
 from reporting_support import (
     V1,
     V2,
@@ -31,8 +33,6 @@ from reporting_support import (
     write_component_tree,
 )
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import FootingError
 from asago_orch.reporting import (
     Backbone,
     ReportInputs,

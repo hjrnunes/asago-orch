@@ -29,8 +29,9 @@ from collections.abc import Mapping, Sequence
 from typing import Any
 from urllib.parse import quote
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import DiagramNode, Markup
+import asago_report_kit as kit
+from asago_report_kit import DiagramNode, Markup
+
 from asago_orch.reporting.attack_flow import flow_tree, scenario_branch
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.layers import AUTHOR, missing_layers

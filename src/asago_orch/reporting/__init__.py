@@ -1,6 +1,6 @@
 """Run reports: pages built from a run's records, for people to read.
 
-The package imports only the standard library, ``yaml``, ``asago_orch.report_kit``
+The package imports only the standard library, ``yaml``, ``asago_report_kit``
 and itself, so it can be lifted out of ``asago_orch`` later. The orchestrator
 imports it; it never imports the orchestrator.
 """

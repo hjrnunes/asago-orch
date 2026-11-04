@@ -34,8 +34,9 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import MapColumn, MapLink, MapNode, Markup
+import asago_report_kit as kit
+from asago_report_kit import MapColumn, MapLink, MapNode, Markup
+
 from asago_orch.reporting.attack_flow import flow_tree
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.layers import ADAPT, missing_layers

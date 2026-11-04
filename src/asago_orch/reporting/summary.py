@@ -32,8 +32,9 @@ from collections import Counter
 from collections.abc import Sequence
 from typing import Any
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import Markup, Segment
+import asago_report_kit as kit
+from asago_report_kit import Markup, Segment
+
 from asago_orch.reporting.layers import ADAPT, AUTHOR, missing_layers
 from asago_orch.reporting.model import Backbone, Scenario
 from asago_orch.reporting.readers import natural_key

@@ -36,7 +36,8 @@ import dataclasses
 from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
-from asago_orch.report_kit import DiagramNode
+from asago_report_kit import DiagramNode
+
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.readers import natural_key
 

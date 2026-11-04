@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
-KIT = Path(__file__).resolve().parents[1] / "src" / "asago_orch" / "report_kit"
-JS = (KIT / "kit.js").read_text(encoding="utf-8")
+import asago_report_kit
+
+JS = asago_report_kit.script()
 
 
 def test_the_script_stays_inside_its_size_budget() -> None:

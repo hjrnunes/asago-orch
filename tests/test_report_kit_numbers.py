@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
+import asago_report_kit as kit
 import pytest
-
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import KitError, Markup
+from asago_report_kit import KitError, Markup
 
 
 def test_a_metric_carries_its_stable_key_value_and_unit() -> None:

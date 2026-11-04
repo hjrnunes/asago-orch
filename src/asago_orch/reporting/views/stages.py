@@ -12,8 +12,8 @@ import re
 from collections.abc import Mapping
 from typing import Any
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import Markup
+import asago_report_kit as kit
+from asago_report_kit import Markup
 
 # The order a run takes its stages in; a stage it does not name follows by name.
 STAGE_ORDER = (

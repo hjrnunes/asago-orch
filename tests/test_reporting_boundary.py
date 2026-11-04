@@ -1,7 +1,7 @@
 """The reporting module's import boundary.
 
-The standard library, yaml, the report kit, the run-identity reader (itself
-standard library only) and the module itself.
+The standard library, yaml, the producer's report-kit member, the run-identity
+reader (itself standard library only) and the module itself.
 """
 
 from __future__ import annotations
@@ -12,16 +12,16 @@ from pathlib import Path
 
 REPORTING = Path(__file__).parents[1] / "src" / "asago_orch" / "reporting"
 ALLOWED_PACKAGES = (
-    ("asago_orch", "report_kit"),
-    ("asago_orch", "reporting"),
-    ("asago_orch", "run_identity"),
+    "asago_orch.reporting",
+    "asago_orch.run_identity",
+    "asago_report_kit",
 )
 
 
 def _allowed(module: str) -> bool:
-    parts = tuple(module.split("."))
-    return parts[0] in sys.stdlib_module_names | {"yaml"} or parts[:2] in (
-        ALLOWED_PACKAGES
+    return module.split(".")[0] in sys.stdlib_module_names | {"yaml"} or any(
+        module == package or module.startswith(f"{package}.")
+        for package in ALLOWED_PACKAGES
     )
 
 
@@ -40,7 +40,7 @@ def _imports_outside_the_boundary(path: Path) -> set[str]:
             if node.level > depth:
                 outside.add("." * node.level + (node.module or ""))
         elif isinstance(node, ast.ImportFrom) and node.module:
-            # ``from asago_orch import report_kit`` names the module in an alias.
+            # ``from asago_orch import reporting`` names the module in an alias.
             for alias in node.names:
                 if not (
                     _allowed(node.module) or _allowed(f"{node.module}.{alias.name}")

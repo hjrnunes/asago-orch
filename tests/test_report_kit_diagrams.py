@@ -13,9 +13,8 @@ import re
 from html.parser import HTMLParser
 from typing import Any
 
+import asago_report_kit as kit
 import pytest
-
-import asago_orch.report_kit as kit
 
 # A Mermaid label holds only letters, digits, spaces and "#<code point>;" codes.
 MERMAID_PLAIN = re.compile(r"(?:[A-Za-z0-9 ]|#\d+;)*")

@@ -21,8 +21,9 @@ import re
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import Column, Filter, Markup, Row
+import asago_report_kit as kit
+from asago_report_kit import Column, Filter, Markup, Row
+
 from asago_orch.reporting.layers import AUTHOR, missing_layers
 from asago_orch.reporting.model import Backbone, Harm, Hazard, Scenario
 from asago_orch.reporting.readers import natural_key

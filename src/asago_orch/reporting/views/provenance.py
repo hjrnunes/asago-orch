@@ -14,8 +14,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import Markup
+import asago_report_kit as kit
+from asago_report_kit import Markup
+
 from asago_orch.run_identity import recorded_target, recorded_use_case
 
 NOT_RECORDED = "not recorded"

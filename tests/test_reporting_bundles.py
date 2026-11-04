@@ -17,6 +17,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import asago_report_kit as kit
 import pytest
 from reporting_support import (
     GAP_REASON,
@@ -28,7 +29,6 @@ from reporting_support import (
     write_component_tree,
 )
 
-from asago_orch import report_kit as kit
 from asago_orch.reporting import load_backbone
 from asago_orch.reporting.engineering import render_engineering
 from asago_orch.reporting.model import Bundle, CapabilityGap
