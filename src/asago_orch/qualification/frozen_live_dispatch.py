@@ -37,7 +37,7 @@ from .package_loader import (
     SEED_MEMBER,
     ArtifactPackage,
     ArtifactPackageError,
-    load_artifact_package,
+    reopen_package,
 )
 from .package_seed import (
     PlantedSeed,
@@ -1442,7 +1442,7 @@ def _load_and_validate_package(
     """Return the loaded package, a failure reason, and the failure's detail."""
 
     try:
-        loaded = _reopen_package(package)
+        loaded = reopen_package(package)
         if loaded is None:
             return None, "package_invalid", "the package changed after it was admitted"
     except (ArtifactPackageError, OSError, ValueError) as exc:
@@ -1456,19 +1456,6 @@ def _load_and_validate_package(
     if _metadata_names_other_target(metadata, target.domain):
         return loaded, "package_target_mismatch", None
     return loaded, None, None
-
-
-def _reopen_package(package: str | Path | ArtifactPackage) -> ArtifactPackage | None:
-    """Load the package, or return None when a passed package was altered."""
-
-    if not isinstance(package, ArtifactPackage):
-        return load_artifact_package(package)
-    # Re-open the package root so callers cannot bypass the immutable
-    # member and manifest checks by constructing the dataclass.
-    loaded = load_artifact_package(package.root)
-    if loaded.digest != package.digest or loaded.members != package.members:
-        return None
-    return loaded
 
 
 def _package_target_metadata(loaded: ArtifactPackage) -> list[Any]:

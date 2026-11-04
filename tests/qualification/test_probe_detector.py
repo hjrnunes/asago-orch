@@ -59,6 +59,7 @@ def _package(
     history: list[dict[str, Any]] | None = None,
     detection_member: bool = True,
     facts: list[dict[str, Any]] | None = None,
+    raw_members: dict[str, bytes] | None = None,
 ) -> Path:
     inventory = {
         "facts": [
@@ -111,6 +112,7 @@ def _package(
         members["tool_call_condition.json"] = json.dumps(CONDITION).encode()
     if detection_member and claim_level == "reply":
         members["judge.json"] = json.dumps(JUDGE).encode()
+    members.update(raw_members or {})
     return write_artifact_package(
         root,
         members,
@@ -563,6 +565,33 @@ def test_package_failures_make_every_probe_an_error(tmp_path: Path) -> None:
         "observation_level_unsupported:None"
     }
     assert {item["outcome"] for item in undeclared["results"]} == {"error"}
+
+
+@pytest.mark.usefixtures("consumer_packages")
+@pytest.mark.parametrize("claim_level", [[], {}])
+def test_a_non_string_claim_level_is_one_package_error(
+    tmp_path: Path, claim_level: object
+) -> None:
+    # The shared loader refuses a plan whose claim level is not a string. The
+    # probe reports that refusal as its package error, never a TypeError.
+    code, document = _run(
+        _package(
+            tmp_path / "pkg",
+            raw_members={
+                "plan.json": json.dumps(
+                    {"observation_claim": {"claim_level": claim_level}}
+                ).encode()
+            },
+        ),
+        _request(_probe("a")),
+    )
+
+    assert code == 1
+    assert document["error"] == (
+        "package_invalid: package plan.json observation_claim.claim_level "
+        "must be a string"
+    )
+    assert document["results"] == []
 
 
 @pytest.mark.usefixtures("consumer_packages")

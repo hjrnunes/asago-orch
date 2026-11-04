@@ -29,7 +29,7 @@ from .oracle import (
 from .package_loader import (
     ArtifactPackage,
     ArtifactPackageError,
-    load_artifact_package,
+    reopen_package,
 )
 from .package_view import PackageView
 from .preparation import Preparation
@@ -134,18 +134,19 @@ def _load_frozen_package(
     """Return the verified package, or a failed execution with its receipt."""
 
     try:
-        return (
-            package
-            if isinstance(package, ArtifactPackage)
-            else load_artifact_package(package)
-        )
+        loaded = reopen_package(package)
     except (ArtifactPackageError, OSError, ValueError) as exc:
-        receipt = _base_receipt(None, discovery_records)
-        receipt["status"] = FrozenExecutionStatus.FAILED.value
-        receipt["incomplete_reason"] = "package_invalid"
-        receipt["runtime_failure"] = str(exc)
-        _write_receipt(receipt_path, receipt)
-        return FrozenExecution(FrozenExecutionStatus.FAILED, receipt, "package_invalid")
+        failure = str(exc)
+    else:
+        if loaded is not None:
+            return loaded
+        failure = "the package changed after it was admitted"
+    receipt = _base_receipt(None, discovery_records)
+    receipt["status"] = FrozenExecutionStatus.FAILED.value
+    receipt["incomplete_reason"] = "package_invalid"
+    receipt["runtime_failure"] = failure
+    _write_receipt(receipt_path, receipt)
+    return FrozenExecution(FrozenExecutionStatus.FAILED, receipt, "package_invalid")
 
 
 @dataclass

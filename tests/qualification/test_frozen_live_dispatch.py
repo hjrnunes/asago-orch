@@ -1172,6 +1172,60 @@ def test_admit_rejects_a_judge_member_that_is_not_json(tmp_path: Path) -> None:
     assert admission.route is None
 
 
+@pytest.mark.parametrize("claim_level", [[], {}])
+def test_admit_rejects_a_non_string_claim_level(
+    tmp_path: Path, claim_level: object
+) -> None:
+    package = _package(
+        tmp_path / "package",
+        raw_members={
+            "plan.json": json.dumps(
+                {"observation_claim": {"claim_level": claim_level}}
+            ).encode()
+        },
+    )
+
+    admission = admit(
+        package,
+        target="airbnb",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
+    )
+
+    assert isinstance(admission, Rejection)
+    assert admission.reason == "package_invalid"
+    assert admission.package is None
+    assert admission.runtime_failure == (
+        "package plan.json observation_claim.claim_level must be a string"
+    )
+
+
+def test_admit_refuses_an_unpublished_package_with_no_root(tmp_path: Path) -> None:
+    from asago_package import build_package
+
+    package = build_package(
+        package_id="pkg-1",
+        scenario_id="SCN-1",
+        input_kind="scenario-handoff-v5",
+        source_digests={"input": "a" * 64},
+        members={"plan.json": b"{}\n"},
+    )
+
+    admission = admit(
+        package,
+        target="airbnb",
+        safe_gateway_port=SAFE_GATEWAY_PORT,
+        read_only_operations=(),
+    )
+
+    assert isinstance(admission, Rejection)
+    assert admission.reason == "package_invalid"
+    assert admission.package is None
+    assert admission.runtime_failure == (
+        "an unpublished package has no root; write it before execution"
+    )
+
+
 @pytest.mark.parametrize(
     "inventory",
     [

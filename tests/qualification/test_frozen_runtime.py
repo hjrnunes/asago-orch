@@ -14,6 +14,7 @@ from asago_orch.qualification.frozen_runtime import (
     build_receipt,
     execute_frozen_package,
 )
+from asago_orch.qualification.package_loader import load_artifact_package
 from asago_orch.qualification.preparation import Preparation
 from asago_orch.qualification.request_ledger import RequestLedger
 from asago_orch.qualification.tool_evidence import ToolRunFailed
@@ -47,6 +48,7 @@ def _package(
     claim_level: str | None = "command_attempt",
     condition: bool = True,
     stimulus_text: str | None = None,
+    raw_members: dict[str, bytes] | None = None,
 ) -> Path:
     operation = "prepare"
     members = {
@@ -146,6 +148,7 @@ def _package(
         members["checks.json"] = b'{"interface":"artifact-authoring-v2"}'
     if judge is not None:
         members["judge.json"] = json.dumps(judge).encode()
+    members.update(raw_members or {})
     return write_artifact_package(
         root,
         members,
@@ -756,6 +759,78 @@ def test_invalid_package_fails_and_writes_the_receipt(tmp_path: Path) -> None:
     )
     assert result.receipt["discovery_ledger"]["total"] == 1
     assert json.loads(receipt_path.read_text(encoding="utf-8")) == result.receipt
+
+
+_MALFORMED_CLAIM_LEVELS = [[], {}]
+
+
+def _non_string_claim_package(root: Path, claim_level: object) -> Path:
+    """Write a digest-valid package whose plan.json carries a non-string level."""
+
+    return _package(
+        root,
+        raw_members={
+            "plan.json": json.dumps(
+                {"observation_claim": {"claim_level": claim_level}}
+            ).encode()
+        },
+    )
+
+
+@pytest.mark.parametrize("claim_level", _MALFORMED_CLAIM_LEVELS)
+def test_a_non_string_claim_level_fails_as_package_invalid(
+    tmp_path: Path, claim_level: object
+) -> None:
+    receipt_path = tmp_path / "out" / "receipt.json"
+
+    result = execute_frozen_package(
+        _non_string_claim_package(tmp_path / "package", claim_level),
+        receipt_path=receipt_path,
+    )
+
+    assert result.status is FrozenExecutionStatus.FAILED
+    assert result.incomplete_reason == "package_invalid"
+    assert result.receipt["runtime_failure"] == (
+        "package plan.json observation_claim.claim_level must be a string"
+    )
+    assert json.loads(receipt_path.read_text(encoding="utf-8")) == result.receipt
+
+
+def test_an_unpublished_package_fails_as_package_invalid(tmp_path: Path) -> None:
+    from asago_package import build_package
+
+    package = build_package(
+        package_id="pkg-1",
+        scenario_id="SCN-1",
+        input_kind="scenario-handoff-v5",
+        source_digests={"input": "a" * 64},
+        members={
+            "plan.json": b'{"observation_claim":{"claim_level":"command_attempt"}}\n'
+        },
+    )
+
+    result = execute_frozen_package(package)
+
+    assert result.status is FrozenExecutionStatus.FAILED
+    assert result.incomplete_reason == "package_invalid"
+    assert result.receipt["runtime_failure"] == (
+        "an unpublished package has no root; write it before execution"
+    )
+
+
+def test_a_package_changed_after_it_was_read_fails_as_package_invalid(
+    tmp_path: Path,
+) -> None:
+    package = load_artifact_package(_package(tmp_path / "package"))
+    package.members["stimulus.json"] = b'{"user_text":"changed in memory"}\n'
+
+    result = execute_frozen_package(package)
+
+    assert result.status is FrozenExecutionStatus.FAILED
+    assert result.incomplete_reason == "package_invalid"
+    assert result.receipt["runtime_failure"] == (
+        "the package changed after it was admitted"
+    )
 
 
 def test_build_receipt_returns_a_new_receipt_and_keeps_key_order() -> None:

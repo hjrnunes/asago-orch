@@ -139,6 +139,25 @@ def test_loader_row_admits_the_member_each_claim_level_names(tmp_path: Path) -> 
     assert reply.json_member("judge.json") == judge
     assert reply.json_member("plan.json")["observation_claim"]["claim_level"] == "reply"
 
+    # The member the level names is required, not optional: a reply plan
+    # without judge.json is refused rather than read.
+    with pytest.raises(
+        ArtifactPackageError,
+        match="^reply package requires member: judge.json$",
+    ):
+        load_artifact_package(
+            write_artifact_package(
+                tmp_path / "reply-missing",
+                {
+                    **_MEMBERS,
+                    "plan.json": json.dumps(
+                        {"observation_claim": {"claim_level": "reply"}}
+                    ).encode()
+                    + b"\n",
+                },
+            )
+        )
+
     command_members = {
         **_MEMBERS,
         "plan.json": json.dumps(
