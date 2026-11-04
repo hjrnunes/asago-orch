@@ -160,6 +160,6 @@ def test_the_probe_and_the_preparation_script_load_no_consumer_authoring() -> No
     # Both run in the consumer's interpreter and read its package contract
     # code (binding rules, preparation), never its authoring.
     forbidden = re.compile(r"asago_artifact_generator\.authoring|import\s+\S*authoring")
-    for name in ("probe_detector.py", "consumer_prepare.py"):
+    for name in ("oracle_test_detector.py", "consumer_prepare.py"):
         source = (ORCH_ROOT / "src" / "asago_orch" / "qualification" / name).read_text()
         assert not forbidden.search(source), name

@@ -350,10 +350,11 @@ reproduces it; the parity fixture `tests/qualification/fixtures/oracle_parity`
 and the golden request fixture `golden_probe_requests.json` pin it.
 
 **Probe to attempt.** A probe request item
-(`Probe.request()` in `score/probes.py`) has `tool_calls`, `assistant_messages`
-(always exactly one: the neutral message or a gold reply) and `user_text`
-(always null). `probe_attempt` renders the package's `stimulus.json` with the
-offline-resolved bindings (an unresolved slot keeps the authored text), then:
+(`OracleTest.request()` in `score/oracle_tests.py`) has `tool_calls`,
+`assistant_messages` (always exactly one: the neutral message or a gold reply)
+and `user_text` (always null). `probe_attempt` renders the package's
+`stimulus.json` with the offline-resolved bindings (an unresolved slot keeps
+the authored text), then:
 
 | Attempt part | Comes from |
 | --- | --- |

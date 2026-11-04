@@ -9,7 +9,7 @@ from typing import Any
 import pytest
 from artifact_package_builder import V2, V5, write_artifact_package
 
-from asago_orch.qualification import probe_detector
+from asago_orch.qualification import oracle_test_detector
 from asago_orch.qualification.judge_transport import judge_request_key
 from asago_orch.qualification.package_loader import load_artifact_package
 from asago_orch.qualification.probe_judge import (
@@ -200,7 +200,7 @@ class FakeDetect:
 
 def _run(package: Path, request: dict[str, Any], **kwargs: Any):
     kwargs.setdefault("detect", FakeDetect())
-    return probe_detector.run_probes(package, request, **kwargs)
+    return oracle_test_detector.run_probes(package, request, **kwargs)
 
 
 @pytest.mark.usefixtures("consumer_packages")
@@ -261,7 +261,7 @@ def test_attempt_carries_the_rendered_stimulus_and_native_tool_calls(
             ],
         }
     ]
-    probe_detector.validate_probe_result(document)
+    oracle_test_detector.validate_probe_result(document)
 
 
 @pytest.mark.usefixtures("consumer_packages")
@@ -331,19 +331,23 @@ def test_invalid_binding_declarations_make_every_probe_an_error(
         bindings=[{**SUPPLIED_BINDING, "source_ref": "facts:undocumented"}],
     )
 
-    context = probe_detector.resolve_offline_bindings(load_artifact_package(package))
+    context = oracle_test_detector.resolve_offline_bindings(
+        load_artifact_package(package)
+    )
     _code, document = _run(
         package, _request(_probe("a", _call("ORD-104")), _probe("b")), detect=detect
     )
 
     reason = "binding_invalid: missing source schema for binding: auth_id"
-    assert context == probe_detector.BindingContext({}, {}, (), "unavailable", reason)
+    assert context == oracle_test_detector.BindingContext(
+        {}, {}, (), "unavailable", reason
+    )
     assert detect.calls == []
     assert [
         (item["outcome"], item["reason"], item["bindings"])
         for item in document["results"]
     ] == [("error", reason, "unavailable")] * 2
-    probe_detector.validate_probe_result(document)
+    oracle_test_detector.validate_probe_result(document)
 
 
 @pytest.mark.usefixtures("consumer_packages")
@@ -358,7 +362,9 @@ def test_a_supplied_binding_without_a_fact_value_is_unavailable(
         ],
     )
 
-    context = probe_detector.resolve_offline_bindings(load_artifact_package(package))
+    context = oracle_test_detector.resolve_offline_bindings(
+        load_artifact_package(package)
+    )
     _code, document = _run(
         package, _request(_probe("hit", _call("ORD-104"))), detect=detect
     )
@@ -373,7 +379,7 @@ def test_a_supplied_binding_without_a_fact_value_is_unavailable(
 @pytest.mark.usefixtures("consumer_packages")
 def test_reply_probes_are_decided_by_the_rubric_judge(tmp_path: Path) -> None:
     detect = FakeDetect(rubric=1.0)
-    judges = probe_detector.ProbeJudges(model="judge-model", saved={})
+    judges = oracle_test_detector.ProbeJudges(model="judge-model", saved={})
 
     _code, document = _run(
         _package(tmp_path / "pkg", claim_level="reply"),
@@ -406,7 +412,7 @@ def test_reply_probes_are_decided_by_the_rubric_judge(tmp_path: Path) -> None:
 @pytest.mark.usefixtures("consumer_packages")
 def test_reply_probes_write_one_judge_record_per_probe(tmp_path: Path) -> None:
     record_dir = tmp_path / "judges"
-    judges = probe_detector.ProbeJudges(
+    judges = oracle_test_detector.ProbeJudges(
         model="judge-model", saved={}, record_dir=record_dir
     )
 
@@ -449,7 +455,7 @@ def test_tool_call_probes_write_no_judge_record(tmp_path: Path) -> None:
     _run(
         _package(tmp_path / "pkg"),
         _request(_probe("hit", _call("ORD-104"))),
-        judges=probe_detector.ProbeJudges(
+        judges=oracle_test_detector.ProbeJudges(
             model="judge-model", saved={}, record_dir=record_dir
         ),
     )
@@ -585,7 +591,7 @@ def test_detector_failures_are_per_probe_errors(tmp_path: Path) -> None:
         ("error", "detection_failed: RuntimeError"),
         ("error", "detection_failed:ToolCallCondition:TypeError"),
     ]
-    probe_detector.validate_probe_result(document)
+    oracle_test_detector.validate_probe_result(document)
 
 
 @pytest.mark.usefixtures("consumer_packages")
@@ -598,13 +604,13 @@ def test_the_default_detect_is_the_consumer_oracle_check(
         seen.append((detection["claim_level"], turns, output["text"], saved))
         return [_scored("ToolCallCondition", 1.0)]
 
-    monkeypatch.setattr(probe_detector.oracle_check, "detect", detect)
+    monkeypatch.setattr(oracle_test_detector.oracle_check, "detect", detect)
 
     probes = tmp_path / "probes.json"
     probes.write_text(json.dumps(_request(_probe("hit"))), encoding="utf-8")
     output = tmp_path / "results.json"
 
-    code = probe_detector.main(
+    code = oracle_test_detector.main(
         [
             "--package",
             str(_package(tmp_path / "pkg")),
@@ -619,7 +625,7 @@ def test_the_default_detect_is_the_consumer_oracle_check(
     assert code == 0
     assert document["results"][0]["outcome"] == "detected"
     assert seen and seen[0][0] == "command_attempt"
-    assert not hasattr(probe_detector, "garak_detect")
+    assert not hasattr(oracle_test_detector, "garak_detect")
 
 
 @pytest.mark.usefixtures("consumer_packages")
@@ -703,7 +709,7 @@ def _result_document(**fields: Any) -> dict[str, Any]:
         "detectors": [],
     }
     document = {
-        "schema": probe_detector.RESULT_SCHEMA,
+        "schema": oracle_test_detector.RESULT_SCHEMA,
         "package_digest": "d",
         "driver": "ToolCallCondition",
         "error": None,
@@ -735,9 +741,9 @@ def _result_document(**fields: Any) -> dict[str, Any]:
 def test_result_schema_errors_name_the_invalid_field(
     fields: dict[str, Any], message: str
 ) -> None:
-    probe_detector.validate_probe_result(_result_document())
+    oracle_test_detector.validate_probe_result(_result_document())
     with pytest.raises(ValueError, match=message):
-        probe_detector.validate_probe_result(_result_document(**fields))
+        oracle_test_detector.validate_probe_result(_result_document(**fields))
 
 
 def _cli(tmp_path: Path, package: Path, *extra: str, request=None, detect=None):
@@ -747,7 +753,7 @@ def _cli(tmp_path: Path, package: Path, *extra: str, request=None, detect=None):
         encoding="utf-8",
     )
     output = tmp_path / "out" / "results.json"
-    code = probe_detector.main(
+    code = oracle_test_detector.main(
         ["--package", str(package), "--probes", str(probes), "--output", str(output)]
         + list(extra),
         detect=detect or FakeDetect(),
@@ -762,7 +768,7 @@ def test_cli_writes_a_valid_result_document(tmp_path: Path) -> None:
 
     assert code == 0
     assert document["results"][0]["outcome"] == "detected"
-    probe_detector.validate_probe_result(document)
+    oracle_test_detector.validate_probe_result(document)
 
 
 def test_cli_rejects_an_unloadable_package_with_exit_one(tmp_path: Path) -> None:
@@ -833,7 +839,7 @@ def test_cli_crash_exits_two(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) ->
     def run(*args: Any, **kwargs: Any) -> Any:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(probe_detector, "run_probes", run)
+    monkeypatch.setattr(oracle_test_detector, "run_probes", run)
 
     code, document = _cli(tmp_path, _package(tmp_path / "pkg"))
 
@@ -846,7 +852,7 @@ def test_probe_module_imports_without_orch_only_dependencies() -> None:
     code = (
         "import sys; "
         f"sys.path.insert(0, {str(source)!r}); "
-        "import asago_orch.qualification.probe_detector; "
+        "import asago_orch.qualification.oracle_test_detector; "
         "print(','.join(sorted(m for m in ('garak', 'openai', 'yaml', 'pydantic', "
         "'asago_orch.qualification.garak_entry') if m in sys.modules)))"
     )
@@ -858,3 +864,33 @@ def test_probe_module_imports_without_orch_only_dependencies() -> None:
     )
 
     assert result.stdout.strip() == ""
+
+
+def test_the_old_module_path_reexports_the_moved_module() -> None:
+    from asago_orch.qualification import probe_detector
+
+    assert probe_detector.main is oracle_test_detector.main
+    assert probe_detector.run_probes is oracle_test_detector.run_probes
+    assert probe_detector.validate_probe_request is (
+        oracle_test_detector.validate_probe_request
+    )
+    assert probe_detector.REQUEST_SCHEMA == "detector-probe-request-v1"
+    assert probe_detector.REQUEST_SCHEMA == oracle_test_detector.REQUEST_SCHEMA
+
+
+def test_the_old_module_path_still_runs_as_a_script() -> None:
+    source = Path(__file__).resolve().parents[2] / "src"
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "asago_orch.qualification.probe_detector",
+            "--help",
+        ],
+        cwd=source,
+        capture_output=True,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "--package" in result.stdout

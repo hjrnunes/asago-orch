@@ -1239,6 +1239,16 @@ def test_reply_package_records_come_from_question_and_criteria_only(
 # Probes ----------------------------------------------------------------------
 
 
+def test_the_old_probe_module_reexports_the_oracle_test_module() -> None:
+    from asago_orch.score import oracle_tests, probes
+
+    assert probes.Probe is oracle_tests.OracleTest
+    assert probes.ProbePlan is oracle_tests.OracleTestPlan
+    assert probes.build_probes is oracle_tests.build_probes
+    assert probes.REQUEST_SCHEMA == "detector-probe-request-v1"
+    assert probes.REQUEST_SCHEMA == oracle_tests.REQUEST_SCHEMA
+
+
 def _tools() -> dict[str, ToolSpec]:
     discovered = load_discovered(None)
     for tool in TOOLS:
