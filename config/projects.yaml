@@ -572,6 +572,20 @@ contracts:
       root: contracts/midojo-delivery
       lock: contracts/midojo-delivery/CONTRACT.lock
 
+  # The consumer's Garak and MiDojo adapters write bundle.json, and orch runs
+  # the concrete bundle. The consumer owns the schema; orch keeps a copy and its
+  # contract test checks what the adapters write. Orch's run reader stays
+  # lenient: it also reads bundles recorded before v1 dropped older fields.
+  - id: tool-bundle
+    authority:
+      repository: consumer
+      root: contracts/tool-bundle
+      lock: contracts/tool-bundle/CONTRACT.lock
+    mirror:
+      repository: orch
+      root: contracts/tool-bundle
+      lock: contracts/tool-bundle/CONTRACT.lock
+
   # Discover writes runtime-context.json, and the consumer's loader reads it.
   # The consumer owns the schema; orch keeps a copy. The producer's parser
   # stays hand-written and is not a mirror.
