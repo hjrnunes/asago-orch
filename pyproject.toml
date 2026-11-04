@@ -9,6 +9,7 @@ description = "Run orchestration across the Asago scenario generator, artifact g
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "asago-contracts-core>=0.1,<0.2",
     "asago-handoff>=0.1,<0.2",
     "asago-package>=0.1,<0.2",
     "mcp>=1.9.0,<2",
@@ -29,6 +30,7 @@ dev = [
 ]
 
 [tool.uv.sources]
+asago-contracts-core = { path = "../asago-scenario-generator/packages/asago-contracts-core", editable = true }
 asago-handoff = { path = "../asago-scenario-generator/packages/asago-handoff", editable = true }
 asago-package = { path = "../asago-artifact-generator/packages/asago-package", editable = true }
 

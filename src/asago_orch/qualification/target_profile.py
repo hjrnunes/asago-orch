@@ -2,12 +2,10 @@
 
 from __future__ import annotations
 
-import hashlib
-import json
-import unicodedata
 from collections.abc import Mapping
 from typing import Any, ClassVar, Literal
 
+from asago_contracts_core import PRODUCER_ENCODING, framed_digest
 from pydantic import BaseModel, ConfigDict, Field
 
 PROFILE_SCHEMA_VERSION = "execution-target-profile-v1"
@@ -16,33 +14,10 @@ PROFILE_SCHEMA_VERSION = "execution-target-profile-v1"
 INVENTORY_SCHEMA_VERSION = "mcp-inventory-v1"
 
 
-def _normalize(value: Any) -> Any:
-    if isinstance(value, str):
-        return unicodedata.normalize("NFC", value)
-    if isinstance(value, dict):
-        normalized: dict[str, Any] = {}
-        for key, item in value.items():
-            if not isinstance(key, str):
-                raise TypeError("profile mapping keys must be strings")
-            normalized_key = unicodedata.normalize("NFC", key)
-            if normalized_key in normalized:
-                raise ValueError("profile mapping keys collide after NFC normalization")
-            normalized[normalized_key] = _normalize(item)
-        return normalized
-    if isinstance(value, (list, tuple)):
-        return [_normalize(item) for item in value]
-    return value
-
-
 def _framed_digest(domain: str, value: Any) -> str:
-    payload = json.dumps(
-        _normalize(value),
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-        allow_nan=False,
-    ).encode("utf-8")
-    return hashlib.sha256(domain.encode("utf-8") + b"\0" + payload).hexdigest()
+    """Hash a profile payload under the producer's persisted encoding."""
+
+    return framed_digest(domain, value, encoding=PRODUCER_ENCODING)
 
 
 class ExecutionTargetProfile(BaseModel):
