@@ -74,6 +74,7 @@ dependencies = [
     { name = "asago-contracts-core" },
     { name = "asago-handoff" },
     { name = "asago-package" },
+    { name = "asago-report-kit" },
     { name = "mcp" },
     { name = "openai" },
     { name = "pydantic" },
@@ -93,6 +94,7 @@ requires-dist = [
     { name = "asago-contracts-core", editable = "../asago-scenario-generator/packages/asago-contracts-core" },
     { name = "asago-handoff", editable = "../asago-scenario-generator/packages/asago-handoff" },
     { name = "asago-package", editable = "../asago-artifact-generator/packages/asago-package" },
+    { name = "asago-report-kit", editable = "../asago-scenario-generator/packages/asago-report-kit" },
     { name = "mcp", specifier = ">=1.9.0,<2" },
     { name = "openai", specifier = ">=2.0,<3" },
     { name = "pydantic", specifier = ">=2.7" },
@@ -121,6 +123,16 @@ requires-dist = [
     { name = "jsonschema", specifier = ">=4.0" },
     { name = "pydantic", specifier = ">=2.0" },
 ]
+
+[[package]]
+name = "asago-report-kit"
+version = "0.1.0"
+source = { editable = "../asago-scenario-generator/packages/asago-report-kit" }
+
+[package.metadata]
+
+[package.metadata.requires-dev]
+dev = [{ name = "pytest" }]
 
 [[package]]
 name = "attrs"

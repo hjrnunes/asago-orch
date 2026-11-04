@@ -5,10 +5,9 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import asago_report_kit as kit
 import pytest
-
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import KitError, Markup
+from asago_report_kit import KitError, Markup
 
 KIT_INIT = Path(kit.__file__)
 

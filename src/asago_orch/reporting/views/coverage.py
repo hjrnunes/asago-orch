@@ -22,8 +22,9 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import Markup
+import asago_report_kit as kit
+from asago_report_kit import Markup
+
 from asago_orch.reporting.model import Backbone, Risk
 from asago_orch.reporting.views.backbone import (
     HarmView,

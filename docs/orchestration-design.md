@@ -236,13 +236,12 @@ list of mirrors (`mirrors:`), or an empty list while no repository copies it
 yet. `doctor` reads the file list from the locks (the union of all of them, so
 a file one side adds and another lacks is reported) and checks each mirror's
 bytes and the digests recorded by every lock. The producer is the authority for
-`report-kit` (`src/asago_scenario_generator/report_kit/`), the report helpers,
-styles, script, and `stage-summary-v1` schema; orch mirrors it at
-`src/asago_orch/report_kit/` and the consumer at
-`src/asago_artifact_generator/report_kit/`. The
-producer owns `policy-coverage` (`policy-coverage.json`, which its generate
-report writes), and orch keeps the schemas of versions 1 and 2 in
-`contracts/policy-coverage/`. The producer
+the report kit, the report helpers, styles, script, and `stage-summary-v1`
+schema; it ships as the `asago-report-kit` workspace member
+(`asago_report_kit`), which orch and the consumer declare by name and resolve
+by path, so neither keeps a copy. The producer owns `policy-coverage`
+(`policy-coverage.json`, which its generate report writes), and orch keeps the
+schemas of versions 1 and 2 in `contracts/policy-coverage/`. The producer
 also owns `attack-flow` (the Attack Flow tree it writes per hazard under
 `report/attack-flow/`), mirrored in `contracts/attack-flow/`. The target
 manifest's authority (mini-agents) ships no lock, so the orch mirror's lock
@@ -918,7 +917,7 @@ nodes and edges. Rendering is deterministic (no clock, random, or environment
 value), and every result the pages show is labelled "Results from the current
 orchestration (preliminary)".
 
-The module imports only the standard library, `yaml`, `asago_orch.report_kit`,
+The module imports only the standard library, `yaml`, `asago_report_kit`,
 `asago_orch.run_identity` (the standard-library reader of the use case and
 target a run record names, which the run records share), and itself (`tests/test_reporting_boundary.py` checks this), so it can be
 lifted out of `asago_orch` later. The orchestrator imports it and it never

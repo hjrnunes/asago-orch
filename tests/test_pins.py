@@ -130,9 +130,6 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "model-profile:authority",
         "model-profile:mirror:consumer",
         "model-profile:mirror:orch",
-        "report-kit:authority",
-        "report-kit:mirror:orch",
-        "report-kit:mirror:consumer",
     }
     assert "interface_scripts" not in pins.to_document()
 

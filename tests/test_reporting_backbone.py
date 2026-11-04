@@ -15,6 +15,7 @@ import shutil
 from pathlib import Path
 from typing import Any
 
+import asago_report_kit
 import pytest
 import yaml
 from jsonschema import Draft202012Validator
@@ -725,7 +726,7 @@ def test_the_fixture_tree_validates_against_its_contracts(tmp_path: Path) -> Non
         _validate(inputs.generate / "policy-coverage.json", schema)
         _validate(
             inputs.author / "report" / "stage-summary.json",
-            REPO / "src" / "asago_orch" / "report_kit" / "stage-summary-v1.schema.json",
+            asago_report_kit.stage_summary_schema(),
         )
         _validate(
             inputs.execute / "SCN-001" / "execution-receipt.json",

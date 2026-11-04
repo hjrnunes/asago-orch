@@ -35,6 +35,7 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
+import asago_report_kit as kit
 import pytest
 from jsonschema import Draft202012Validator
 from reporting_heavy import (
@@ -54,7 +55,6 @@ from reporting_support import (
     write_component_tree,
 )
 
-from asago_orch import report_kit as kit
 from asago_orch.reporting import ReportInputs, load_backbone
 from asago_orch.reporting.engineering import render_engineering
 from asago_orch.reporting.render import ENGINEERING_FILE, SUMMARY_FILE, render_reports

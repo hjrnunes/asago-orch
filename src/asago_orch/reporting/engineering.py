@@ -20,8 +20,9 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import Markup
+import asago_report_kit as kit
+from asago_report_kit import Markup
+
 from asago_orch.reporting.layers import (
     ADAPT,
     ATTACK_FLOW,

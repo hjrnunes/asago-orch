@@ -8,10 +8,10 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import unquote
 
+import asago_report_kit as kit
 import pytest
 
 import asago_orch.reporting.run_index as run_index
-from asago_orch import report_kit as kit
 from asago_orch.reporting import write_run_index
 from asago_orch.run.run_index import stage_counts, write_index
 from asago_orch.run.status import item_tally

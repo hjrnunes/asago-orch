@@ -23,8 +23,9 @@ from collections import Counter
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import Drop, FunnelStep, Markup
+import asago_report_kit as kit
+from asago_report_kit import Drop, FunnelStep, Markup
+
 from asago_orch.reporting.layers import AUTHOR, missing_layers
 from asago_orch.reporting.model import Backbone, Scenario
 from asago_orch.reporting.results import UNNAMED_TOOL, RunResults

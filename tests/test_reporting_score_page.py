@@ -8,10 +8,10 @@ import json
 import re
 from typing import Any
 
+import asago_report_kit as kit
 import pytest
 from reporting_support import make_backbone, make_harm, make_hazard, scenario_ids
 
-from asago_orch import report_kit as kit
 from asago_orch.reporting import (
     Backbone,
     ReportError,

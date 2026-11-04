@@ -12,10 +12,10 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+import asago_report_kit as kit
 import pytest
 from reporting_support import V1, scenario_result, write_component_tree
 
-from asago_orch import report_kit as kit
 from asago_orch.reporting import Backbone, RunResults, load_backbone
 from asago_orch.reporting.model import (
     POLICY_COVERAGE_V1,

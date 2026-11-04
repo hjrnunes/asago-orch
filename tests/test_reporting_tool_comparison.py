@@ -22,9 +22,9 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
+import asago_report_kit as kit
 from reporting_support import write_component_tree, write_tool_execute
 
-from asago_orch import report_kit as kit
 from asago_orch.reporting import Backbone, ReportInputs, load_backbone, load_results
 from asago_orch.reporting.engineering import render_engineering
 from asago_orch.reporting.render import ENGINEERING_FILE

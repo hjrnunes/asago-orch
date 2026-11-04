@@ -7,12 +7,11 @@ The contrast checks compute the WCAG 2.2 ratio from the token values in
 from __future__ import annotations
 
 import re
-from pathlib import Path
 
+import asago_report_kit
 import pytest
 
-KIT = Path(__file__).resolve().parents[1] / "src" / "asago_orch" / "report_kit"
-CSS = (KIT / "kit.css").read_text(encoding="utf-8")
+CSS = asago_report_kit.stylesheet()
 
 LIGHT = re.compile(r":root\{color-scheme:light;([^}]*)\}")
 DARK_AUTO = re.compile(

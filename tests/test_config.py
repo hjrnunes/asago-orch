@@ -1299,7 +1299,6 @@ def test_contract_roots_point_into_the_configured_repositories(
         "policy-coverage": ("producer", "orch"),
         "attack-flow": ("producer", "orch"),
         "model-profile": ("producer", "consumer", "orch"),
-        "report-kit": ("producer", "orch", "consumer"),
     }
     for contract in config.contracts:
         for endpoint in (contract.authority, *contract.mirrors):

@@ -28,8 +28,9 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from typing import Any
 
-from asago_orch import report_kit as kit
-from asago_orch.report_kit import Markup, Segment, Turn
+import asago_report_kit as kit
+from asago_report_kit import Markup, Segment, Turn
+
 from asago_orch.reporting.model import Execution, Scenario
 from asago_orch.reporting.results import (
     EXECUTED,

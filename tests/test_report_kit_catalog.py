@@ -4,12 +4,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from asago_orch import report_kit as kit
+import asago_report_kit as kit
 
 CATALOG = Path(kit.__file__).parent / "catalog.html"
 REGENERATE = (
-    'uv run python -c "from asago_orch.report_kit import write_catalog; '
-    'write_catalog()"'
+    'uv run python -c "from asago_report_kit import write_catalog; write_catalog()"'
 )
 
 
