@@ -25,12 +25,12 @@ from asago_orch.qualification.tool_evidence import ToolRunFailed
 
 _CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "execution-receipt"
 SCHEMA = json.loads(
-    (_CONTRACT / "execution-receipt-v1.schema.json").read_text(encoding="utf-8")
+    (_CONTRACT / "execution-receipt-v1/schema.json").read_text(encoding="utf-8")
 )
 VALID_RECEIPT: dict[str, Any] = json.loads(
-    sorted((_CONTRACT / "execution-receipt-v1" / "valid").glob("*.json"))[0].read_text(
-        encoding="utf-8"
-    )
+    sorted((_CONTRACT / "execution-receipt-v1" / "cases" / "valid").glob("*.json"))[
+        0
+    ].read_text(encoding="utf-8")
 )
 _SLOT = re.compile(r"\{[A-Za-z_][A-Za-z0-9_]*\}")
 

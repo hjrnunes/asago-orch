@@ -68,7 +68,7 @@ CONTRACT = (
     Path(__file__).resolve().parents[1]
     / "contracts"
     / "execution-receipt"
-    / "execution-receipt-v1.schema.json"
+    / "execution-receipt-v1/schema.json"
 )
 TOOLS = ("garak", "midojo")
 # The keys of a comparison entry before the rule; a kept verdict adds none.

@@ -730,7 +730,7 @@ def test_the_fixture_tree_validates_against_its_contracts(tmp_path: Path) -> Non
         )
         _validate(
             inputs.execute / "SCN-001" / "execution-receipt.json",
-            CONTRACTS / "execution-receipt" / "execution-receipt-v1.schema.json",
+            CONTRACTS / "execution-receipt" / "execution-receipt-v1/schema.json",
         )
         for flow in (inputs.generate / "report" / "attack-flow").glob("*.json"):
             _validate(

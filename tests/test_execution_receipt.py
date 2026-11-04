@@ -29,7 +29,7 @@ from asago_orch.run.execution_receipt import (
 _SCHEMA = json.loads(
     (
         Path(__file__).resolve().parents[1]
-        / "contracts/execution-receipt/execution-receipt-v1.schema.json"
+        / "contracts/execution-receipt/execution-receipt-v1/schema.json"
     ).read_text(encoding="utf-8")
 )
 _DIGEST = "a" * 64

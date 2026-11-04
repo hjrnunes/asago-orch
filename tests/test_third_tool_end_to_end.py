@@ -101,7 +101,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 RECEIPT_SCHEMA = json.loads(
     (
         Path(__file__).resolve().parents[1]
-        / "contracts/execution-receipt/execution-receipt-v1.schema.json"
+        / "contracts/execution-receipt/execution-receipt-v1/schema.json"
     ).read_text(encoding="utf-8")
 )
 GAP_SCHEMA = json.loads(
