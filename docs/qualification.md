@@ -2199,9 +2199,9 @@ state-summary tool is never a carrier.
 
 Score uses this command for each package. The consumer's interpreter runs
 the orch module, with `PYTHONPATH=<orch>/src` in its environment, after a
-preflight (`score/consumer_preflight.py`) that imports the package library's
-`condition_eval` and `binding_rules`, the adapter core's
-`asago_bundle_core.bindings` and MiDojo's `rubric_judge`
+preflight (`score/consumer_preflight.py`) that imports the shared
+`asago_handoff.condition_eval`, the package library's `binding_rules`, the
+adapter core's `asago_bundle_core.bindings` and MiDojo's `rubric_judge`
 (`midojo_sdk.rubric_judge`, which the consumer's workspace installs) there and
 hashes those files:
 
@@ -2417,8 +2417,8 @@ The package contains these modules, excluding the package initializer:
   `mcp_child` (discover's MCP session),
   `child_protocol` (the launcher's private files, child environment and
   allowed-call check), `oracle_check`
-  (`asago_package`'s condition evaluator and MiDojo's rubric judge on one score
-  probe), and
+  (the shared `asago_handoff` condition evaluator and MiDojo's rubric judge on
+  one score probe), and
   the tool-neutral helpers `stimulus` (stimulus mode and user turns, the MCP tool block),
   `judge_transport` (judge environment names, the `urllib` chat transport and its single retry, the request key)
   and `model_limits`.

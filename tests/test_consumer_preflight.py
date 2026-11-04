@@ -22,9 +22,9 @@ def _interpreter(tmp_path: Path, body: str) -> Path:
     return path
 
 
-def test_the_evaluators_are_the_package_library_and_adapter_modules() -> None:
+def test_the_evaluators_are_the_shared_library_and_adapter_modules() -> None:
     assert EVALUATORS == (
-        "asago_package.condition_eval",
+        "asago_handoff.condition_eval",
         "midojo_sdk.rubric_judge",
         "asago_package.binding_rules",
         "asago_bundle_core.bindings",

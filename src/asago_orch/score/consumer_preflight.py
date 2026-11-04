@@ -2,15 +2,16 @@
 
 Score's probe child runs in the consumer's interpreter and checks each probe
 with the condition evaluator and MiDojo's rubric judge, after it resolves the
-package's bindings with the binding rules. The evaluator, the rules and the
-package values are the ``asago-package`` library member's, and the binding
-declarations are ``bundle-core``'s; ``preflight`` imports those modules in the
-consumer interpreter before any probe is planned, so an environment that lacks
-one fails the stage with a configuration error instead of a probe error per
-package. It also returns the sha256 of each module's file: the evaluators and
-the binding rules are what the score depends on, so their hashes go into the
-stage fingerprint. The library and the judge are files the consumer's workspace
-installs, not paths in the consumer's own tree, so a new ``asago-package`` or
+package's bindings with the binding rules. The evaluator is the shared
+``asago_handoff`` one, the rules and the package values are the ``asago-package``
+library member's, and the binding declarations are ``bundle-core``'s;
+``preflight`` imports those modules in the consumer interpreter before any probe
+is planned, so an environment that lacks one fails the stage with a configuration
+error instead of a probe error per package. It also returns the sha256 of each
+module's file: the evaluators and the binding rules are what the score depends
+on, so their hashes go into the stage fingerprint. The evaluator, the library
+and the judge are files the consumer's workspace installs, not paths in the
+consumer's own tree, so a new ``asago-handoff``, ``asago-package`` or
 ``midojo-sdk`` revision changes them.
 """
 
@@ -24,7 +25,7 @@ from asago_orch.config import ConfigError
 from asago_orch.qualification.child_protocol import child_environment
 
 EVALUATORS = (
-    "asago_package.condition_eval",
+    "asago_handoff.condition_eval",
     "midojo_sdk.rubric_judge",
     "asago_package.binding_rules",
     "asago_bundle_core.bindings",
