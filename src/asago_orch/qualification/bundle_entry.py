@@ -130,10 +130,16 @@ class BundleEntry:
         return ()
 
     def requires(self, package: Path) -> list[str]:
-        """Return the value names the package's template requires."""
+        """Return the value names the package's template requires.
+
+        ``tool-bundle-v2`` names them ``values_required``; a v1 template names them
+        ``requires``. Both read.
+        """
 
         manifest = read_manifest(self.compiled_template(package))
-        names = manifest.get("requires")
+        names = manifest.get("values_required")
+        if names is None:
+            names = manifest.get("requires")
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
             raise self.failure("compile", 0, "the template names no requires list")
         return names
@@ -307,7 +313,7 @@ def runs_tool_python(command: Sequence[str]) -> bool:
 
 
 def bundle_commands(manifest: Mapping[str, Any]) -> list[list[str]]:
-    """Return the commands a ``tool-bundle-v1`` manifest names.
+    """Return the commands a ``tool-bundle`` manifest names.
 
     The contract has two: ``entrypoint`` and, for a tool that serves first,
     ``serve.argv``. One that is not a list of strings is left out; the entry
