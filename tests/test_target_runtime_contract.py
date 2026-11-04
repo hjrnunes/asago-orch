@@ -29,6 +29,7 @@ from asago_orch.config import ProjectsConfig, load_config
 from asago_orch.declared_target import DeclaredTargetError, build_runtime_contract
 from asago_orch.runtime_contract import (
     PLANTED_ITEM,
+    RUNTIME_CONTRACT_VERSION,
     ProducerContractBuilder,
     RuntimeContractBuildError,
     render_runtime_contract,
@@ -38,7 +39,7 @@ from asago_orch.runtime_contract import (
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DATA = REPO_ROOT / "data" / "targets"
 RUNTIME_CONTRACT_SCHEMA = (
-    contract_dir("runtime-contract") / "artifact-runtime-contract-v2.schema.json"
+    contract_dir("runtime-contract") / RUNTIME_CONTRACT_VERSION / "schema.json"
 )
 TARGETS = (
     "klarna",

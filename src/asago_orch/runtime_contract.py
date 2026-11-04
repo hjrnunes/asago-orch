@@ -14,8 +14,8 @@ A live target keeps its contract in the file its ``target.yaml`` names; doctor
 and the tests check that file against the one the builder returns
 (:func:`runtime_contract_drift`). ``scripts/gen_runtime_contracts.py`` writes
 it. A declared target's contract is built when it loads.
-:func:`runtime_contract_violation` checks a contract against orch's mirror of
-the consumer-owned schema.
+:func:`runtime_contract_violation` reads a contract through the installed spec set
+``asago_package`` carries, then words a schema fault as a JSON pointer.
 """
 
 from __future__ import annotations
@@ -27,7 +27,14 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any, Protocol
 
+from asago_contracts_core import (
+    ENVELOPE_FIELD,
+    ContractEnvelopeError,
+    InvalidDocumentError,
+    UnknownFieldError,
+)
 from asago_package.contract_kit import contract_dir
+from asago_package.runtime_contract_spec import VERSION, read_runtime_contract
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
@@ -35,7 +42,7 @@ PLANTED_ITEM = "planted_item"
 # The carrier finds a policy document by words in its body, so planted text is
 # appended to the body; replacing the body could stop the carrier returning it.
 APPEND_CONTENT_KINDS = frozenset({"policy_document"})
-RUNTIME_CONTRACT_VERSION = "artifact-runtime-contract-v2"
+RUNTIME_CONTRACT_VERSION = VERSION
 _VIOLATION_MESSAGE_LIMIT = 200
 # Seconds the producer's interpreter may take to import and run the builder.
 BUILD_TIMEOUT_S = 60.0
@@ -162,23 +169,49 @@ def _contract_validator() -> Draft202012Validator:
     validates against the library's copy rather than a mirror of its own.
     """
 
-    path = contract_dir("runtime-contract") / f"{RUNTIME_CONTRACT_VERSION}.schema.json"
+    path = contract_dir("runtime-contract") / RUNTIME_CONTRACT_VERSION / "schema.json"
     return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
 
 
-def runtime_contract_violation(document: Any) -> str | None:
-    """Return the first schema violation of a runtime contract, or ``None``.
+def _payload(document: Any) -> Any:
+    """Return ``document`` without its envelope, which the schema does not declare."""
 
-    The text reads ``<json pointer> fails <keyword>: <message>``.
-    """
+    if not isinstance(document, Mapping) or not isinstance(
+        document.get(ENVELOPE_FIELD), Mapping
+    ):
+        return document
+    return {key: value for key, value in document.items() if key != ENVELOPE_FIELD}
 
-    error = best_match(_contract_validator().iter_errors(document))
+
+def _schema_violation(document: Any) -> str | None:
+    """Return the hand-wording of the first schema violation, or ``None``."""
+
+    error = best_match(_contract_validator().iter_errors(_payload(document)))
     if error is None:
         return None
     pointer = "/" + "/".join(str(part) for part in error.absolute_path)
     return (
         f"{pointer} fails {error.validator}: {error.message[:_VIOLATION_MESSAGE_LIMIT]}"
     )
+
+
+def runtime_contract_violation(document: Any) -> str | None:
+    """Return the first violation of a runtime contract, or ``None``.
+
+    The document is read through the installed spec set first, so an unsupported
+    version (which lists the supported ones), an unknown ``requires`` entry, a
+    mismatched ``spec_digest`` or a field outside the schema is refused with the
+    reader's own wording. A schema fault keeps this module's wording:
+    ``<json pointer> fails <keyword>: <message>``.
+    """
+
+    try:
+        read_runtime_contract(document)
+    except (InvalidDocumentError, UnknownFieldError) as error:
+        return _schema_violation(document) or str(error)
+    except ContractEnvelopeError as error:
+        return str(error)
+    return None
 
 
 def render_runtime_contract(contract: Mapping[str, Any]) -> str:

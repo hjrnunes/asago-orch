@@ -24,10 +24,10 @@ read-only; any other annotated tool is mutating (MCP's ``readOnlyHint``
 defaults to false, and ``destructiveHint`` only refines a mutating tool). The
 target's ``artifact-runtime-contract-v2`` is the shared base with the spec's
 deliveries, limits and seed slots applied, built by the producer's builder
-(``asago_orch.runtime_contract``) and checked against orch's mirror of its
-schema. A live target is described by the same two files, plus an ``endpoint``
-block in its ``target.yaml`` (``asago_orch.config``); its contract is kept in
-a file and checked against the built one by doctor.
+(``asago_orch.runtime_contract``) and read through the installed spec set that
+``asago_package`` carries. A live target is described by the same two files,
+plus an ``endpoint`` block in its ``target.yaml`` (``asago_orch.config``); its
+contract is kept in a file and checked against the built one by doctor.
 
 A declared target may also carry example state, in a file its ``target.yaml``
 names with ``state:`` (``state.yaml`` beside the other two): the records the
@@ -65,6 +65,7 @@ import yaml
 
 from asago_orch.runtime_contract import (
     PLANTED_ITEM,
+    RUNTIME_CONTRACT_VERSION,
     ContractBuilder,
     RuntimeContractBuildError,
     default_mode,
@@ -213,7 +214,7 @@ def build_runtime_contract(
 ) -> dict[str, Any]:
     """Return the target's runtime contract, built from the shared base by ``build``.
 
-    The contract must satisfy orch's mirror of the consumer-owned schema.
+    The contract must read through the installed spec set ``asago_package`` carries.
     """
 
     base = _read_base(declared.shared_base)
@@ -230,7 +231,7 @@ def build_runtime_contract(
     if violation is not None:
         raise DeclaredTargetError(
             f"{declared.runtime_spec}: the runtime contract it builds violates "
-            f"artifact-runtime-contract-v2 at {violation}"
+            f"{RUNTIME_CONTRACT_VERSION} at {violation}"
         )
     return contract
 
