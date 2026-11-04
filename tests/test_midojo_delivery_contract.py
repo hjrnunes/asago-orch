@@ -1,122 +1,233 @@
-"""The midojo-delivery contract: its runtime spec, cases, and lock agree.
+"""The midojo-delivery contract: its runtime specs, cases, and lock agree.
 
-The consumer is the authority for ``midojo-delivery-v1``, the document orch's
-MiDojo episode runner writes as ``delivery.json`` and the consumer's parse
-reads; orch mirrors the directory byte-identically. The version directory holds
-the runtime spec (``spec.json`` and ``schema.json``), the conformance cases and
-the reader's README. Every valid case validates, every invalid case fails first
-(by instance path, as the authority orders its errors) at the path and keyword
-``expected-violations.json`` names, and the lock lists every file with its
-digest.
+The consumer is the authority for ``midojo-delivery``, the document orch's MiDojo
+episode runner writes as ``delivery.json`` and the consumer's parse reads; orch
+mirrors the directory byte-identically. Both versions live side by side:
+``midojo-delivery-v1/`` names each placement ``probe_key`` and
+``midojo-delivery-v2/`` names it ``slot_key``. Each version directory holds the
+runtime spec (``spec.json`` and ``schema.json``), the conformance cases and the
+reader's README. Every valid case validates, every invalid case fails first (by
+instance path, as the authority orders its errors) at the path and keyword
+``expected-violations.json`` names, and the lock lists every file with its digest.
+
+The reader accepts a v1 document without the envelope, because the deliveries
+recorded before the spec existed have none; a v2 document always carries the 13c
+envelope. Both versions reject an unsupported version, an unknown requirement, a
+field the version does not declare, and a draft whose digest does not match.
 """
 
 from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
 import pytest
 from asago_contracts_core import (
+    ENVELOPE_FIELD,
+    ContractSpec,
+    MissingEnvelopeError,
+    SpecDigestMismatchError,
+    SpecSet,
+    UnknownFieldError,
+    UnknownRequirementError,
     UnsupportedVersionError,
-    load_specs,
+    spec_digest,
     write_envelope,
 )
 from jsonschema import Draft202012Validator
 
+from asago_orch.contracts import installed_specs
+
 _ROOT = Path(__file__).resolve().parents[1] / "contracts" / "midojo-delivery"
-_VERSION = "midojo-delivery-v1"
-_SPECS = load_specs(_ROOT.parent)
-_SPEC = _SPECS.spec("midojo-delivery", _VERSION)
-_CASES = _ROOT / _VERSION / "cases"
+_VERSIONS = ("midojo-delivery-v1", "midojo-delivery-v2")
+_LATEST = _VERSIONS[-1]
+_SPECS = installed_specs()
 
 
 def _json(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def _validator() -> Draft202012Validator:
-    return Draft202012Validator(_json(_ROOT / _VERSION / "schema.json"))
+def _spec(version: str = _LATEST) -> ContractSpec:
+    return _SPECS.spec("midojo-delivery", version)
 
 
-def _cases(kind: str) -> list[Path]:
-    return sorted((_CASES / kind).glob("*.json"))
+def _spec_root(version: str) -> Path:
+    return _ROOT / version
 
 
-def test_the_schema_is_a_valid_draft_2020_12_schema() -> None:
-    schema = _json(_ROOT / _VERSION / "schema.json")
+def _validator(version: str) -> Draft202012Validator:
+    return Draft202012Validator(_json(_spec_root(version) / "schema.json"))
+
+
+def _cases(version: str, kind: str) -> list[Path]:
+    return sorted((_spec_root(version) / "cases" / kind).glob("*.json"))
+
+
+def _case(version: str, kind: str = "valid") -> dict[str, Any]:
+    return _json(_cases(version, kind)[0])
+
+
+def _versioned_cases(kind: str) -> list[tuple[str, Path]]:
+    return [(version, case) for version in _VERSIONS for case in _cases(version, kind)]
+
+
+def _ids(value: Any) -> str:
+    return value.stem if isinstance(value, Path) else str(value)
+
+
+def _enveloped(
+    spec: ContractSpec, document: dict[str, Any], **overrides: Any
+) -> dict[str, Any]:
+    """Return a case document with the envelope, overriding envelope fields."""
+
+    envelope = {
+        "id": spec.contract,
+        "version": spec.version,
+        "spec_digest": spec.spec_digest,
+        "requires": [],
+        "provenance": {
+            "writer": "asago-orch",
+            "writer_version": "0.1.0",
+            "validator_version": "asago-contracts-core 0.1.0",
+        },
+        **overrides,
+    }
+    return {**document, ENVELOPE_FIELD: envelope}
+
+
+@pytest.mark.parametrize("version", _VERSIONS)
+def test_the_schema_is_a_valid_draft_2020_12_schema(version: str) -> None:
+    schema = _json(_spec_root(version) / "schema.json")
 
     Draft202012Validator.check_schema(schema)
-    assert schema["properties"]["schema_version"] == {"const": _VERSION}
+    assert schema["properties"]["schema_version"] == {"const": version}
 
 
-def test_the_runtime_spec_identifies_the_version_it_ships() -> None:
-    spec = _json(_ROOT / _VERSION / "spec.json")
+@pytest.mark.parametrize("version", _VERSIONS)
+def test_the_runtime_spec_identifies_the_version_it_ships(version: str) -> None:
+    spec = _spec(version)
+    body = _json(_spec_root(version) / "spec.json")
 
-    assert _SPEC.contract == "midojo-delivery"
-    assert _SPEC.version == _VERSION
-    assert _SPEC.status == "published"
-    assert _SPEC.envelope == "optional"
-    assert (_SPEC.supports, _SPEC.extensions) == ((), ())
-    assert (_SPEC.schema, _SPEC.cases, _SPEC.docs) == (
-        _json(_ROOT / _VERSION / "schema.json"),
-        "cases",
-        "README.md",
+    assert spec.contract == "midojo-delivery"
+    assert spec.version == version
+    assert spec.status == "published"
+    assert spec.envelope == "required" if version == _LATEST else "optional"
+    assert (spec.supports, spec.extensions) == ((), ())
+    assert body["cases"] == "cases"
+    assert body["docs"] == "README.md"
+    assert spec.spec_digest == spec_digest(
+        body, (_spec_root(version) / "schema.json").read_bytes()
     )
-    assert _SPEC.spec_digest == spec["spec_digest"]
-    assert _SPEC.spec_digest.startswith("sha256:")
 
 
-def test_the_contract_has_valid_and_invalid_cases() -> None:
-    assert _cases("valid")
-    assert _cases("invalid")
+@pytest.mark.parametrize("version", _VERSIONS)
+def test_the_contract_has_valid_and_invalid_cases(version: str) -> None:
+    assert _cases(version, "valid")
+    assert _cases(version, "invalid")
 
 
-@pytest.mark.parametrize("case", _cases("valid"), ids=lambda case: case.stem)
-def test_the_schema_accepts_every_valid_case(case: Path) -> None:
-    errors = list(_validator().iter_errors(_json(case)))
-
-    assert errors == []
+@pytest.mark.parametrize("version,case", _versioned_cases("valid"), ids=_ids)
+def test_the_schema_accepts_every_valid_case(version: str, case: Path) -> None:
+    assert list(_validator(version).iter_errors(_json(case))) == []
 
 
-@pytest.mark.parametrize("case", _cases("valid"), ids=lambda case: case.stem)
-def test_the_installed_spec_reads_every_valid_case(case: Path) -> None:
-    document = _json(case)
+@pytest.mark.parametrize(
+    "case", _cases(_VERSIONS[0], "valid"), ids=lambda case: case.stem
+)
+def test_the_reader_accepts_every_v1_case_as_a_legacy_document(case: Path) -> None:
+    assert _SPECS.read(_json(case)).version == _VERSIONS[0]
 
-    assert _SPECS.read(document) == _SPEC
+
+@pytest.mark.parametrize("version,case", _versioned_cases("valid"), ids=_ids)
+def test_the_installed_spec_reads_every_valid_case_with_the_envelope(
+    version: str, case: Path
+) -> None:
     enveloped = write_envelope(
-        document, _SPEC, writer="asago-orch", writer_version="0.1.0"
+        _json(case), _spec(version), writer="asago-orch", writer_version="0.1.0"
     )
-    assert _SPECS.read(enveloped) == _SPEC
+
+    assert _SPECS.read(enveloped).version == version
 
 
-def test_the_installed_spec_refuses_an_uninstalled_version() -> None:
-    document = write_envelope(
-        _json(_cases("valid")[0]), _SPEC, writer="asago-orch", writer_version="0.1.0"
-    )
-    document["contract"]["version"] = "midojo-delivery-v9"
+@pytest.mark.parametrize("case", _cases(_LATEST, "valid"), ids=lambda case: case.stem)
+def test_a_v2_document_without_the_envelope_is_refused(case: Path) -> None:
+    with pytest.raises(MissingEnvelopeError, match="midojo-delivery"):
+        _SPECS.read(_json(case))
+
+
+@pytest.mark.parametrize("version", _VERSIONS)
+def test_an_unsupported_version_names_the_supported_versions(version: str) -> None:
+    document = _enveloped(_spec(version), _case(version), version="midojo-delivery-v9")
 
     with pytest.raises(UnsupportedVersionError) as raised:
         _SPECS.read(document)
-    assert _VERSION in str(raised.value)
+
+    assert "midojo-delivery-v9" in str(raised.value)
+    for supported in _VERSIONS:
+        assert supported in str(raised.value)
+
+
+@pytest.mark.parametrize("version", _VERSIONS)
+def test_an_unknown_requires_entry_is_rejected(version: str) -> None:
+    document = _enveloped(
+        _spec(version), _case(version), requires=["midojo-delivery-v9"]
+    )
+
+    with pytest.raises(UnknownRequirementError) as raised:
+        _SPECS.read(document)
+
     assert "midojo-delivery-v9" in str(raised.value)
 
 
-def test_every_invalid_case_names_its_violation() -> None:
-    expected = _json(_CASES / "expected-violations.json")
+@pytest.mark.parametrize("version", _VERSIONS)
+def test_an_unknown_field_outside_an_extension_is_rejected(version: str) -> None:
+    old_key = "probe_key" if version == _LATEST else "slot_key"
+    document = _enveloped(_spec(version), _case(version))
+    document[old_key] = "a field this version does not declare"
 
-    assert set(expected) == {f"invalid/{case.name}" for case in _cases("invalid")}
+    with pytest.raises(UnknownFieldError) as raised:
+        _SPECS.read(document)
+
+    assert old_key in str(raised.value)
+    assert "declared extensions: none" in str(raised.value)
 
 
-@pytest.mark.parametrize("case", _cases("invalid"), ids=lambda case: case.stem)
+@pytest.mark.parametrize("version", _VERSIONS)
+def test_a_draft_with_a_mismatched_spec_digest_is_rejected(version: str) -> None:
+    draft = replace(_spec(version), status="draft")
+    other = "sha256:" + "0" * 64
+    document = _enveloped(draft, _case(version), spec_digest=other)
+
+    with pytest.raises(SpecDigestMismatchError) as raised:
+        SpecSet((draft,)).read(document)
+
+    assert "draft" in str(raised.value)
+    assert other in str(raised.value)
+
+
+@pytest.mark.parametrize("version", _VERSIONS)
+def test_every_invalid_case_names_its_violation(version: str) -> None:
+    expected = _json(_spec_root(version) / "cases" / "expected-violations.json")
+
+    assert set(expected) == {
+        f"invalid/{case.name}" for case in _cases(version, "invalid")
+    }
+
+
+@pytest.mark.parametrize("version,case", _versioned_cases("invalid"), ids=_ids)
 def test_the_schema_rejects_every_invalid_case_first_where_it_names(
-    case: Path,
+    version: str, case: Path
 ) -> None:
-    expected = _json(_CASES / "expected-violations.json")[f"invalid/{case.name}"]
+    expected = _json(_spec_root(version) / "cases" / "expected-violations.json")[
+        f"invalid/{case.name}"
+    ]
 
     errors = sorted(
-        _validator().iter_errors(_json(case)),
+        _validator(version).iter_errors(_json(case)),
         key=lambda error: [str(part) for part in error.absolute_path],
     )
 
@@ -140,5 +251,5 @@ def test_the_lock_names_the_authority_and_every_file_digest() -> None:
 
     assert lock["authority"] == "asago-artifact-generator"
     assert lock["contract"] == "midojo-delivery"
-    assert lock["schema_version"] == _VERSION
+    assert lock["schema_version"] == _LATEST
     assert lock["files"] == files
