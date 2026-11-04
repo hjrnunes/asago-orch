@@ -57,14 +57,14 @@ An outcome may give its payload's digest itself (``payload_sha256``: the
 SHA-256 of the placed text's exact UTF-8 bytes before any transformation,
 null when it emitted nothing or the tool cannot say), as a generated payload
 must. An emitted outcome that carries it is read as the receipt gives it
-(its ``instruction_index``, ``probe_key``, ``occurrence``, ``status``,
+(its ``instruction_index``, ``slot_key``, ``occurrence``, ``status``,
 ``transformation``, ``emitted`` and ``payload_sha256``), and a null one is
 unknown; an outcome without it reads the kept episode as above, so a receipt
 written before the field reads the same. When some outcome carries it and
 every emitted one does, the kept episode is not needed: without it, every
 call counts as one an instruction targets.
 
-A receipt without an episode block whose launcher record (``receipt.json``'s
+A receipt without an evaluation block whose launcher record (``receipt.json``'s
 ``seed``) says the target planted a seed was written before orch stopped
 seeding targets: its digest covers the turns and each seed item by slot,
 ``{"turns": <the turns>, "slots": <each distinct {slot, record, mode,
@@ -72,7 +72,7 @@ payload_sha256}>}``, read from the seed file that run wrote for the target
 (kept in the item's runtime state) when its digest is the record's. A seed
 record that does not let it say so is unknown. A receipt written now names a
 null ``delivery`` (the tool's interceptor places the seed), so it reads
-through its episode. An episode receipt's ``slot_digest`` is the same
+through its evaluation. An episode receipt's ``slot_digest`` is the same
 form over the payloads it emitted in their seed slots, so the comparison can
 tell identical text in the same slot as the same input whichever channel
 delivered it. An outcome that names its seed slot (``slot``: its ``id``,
@@ -115,7 +115,12 @@ from asago_orch.qualification.package_seed import (
     DELIVERED_BY_COMMAND,
     SEED_FILENAME,
 )
-from asago_orch.run.execution_receipt import NATIVE_DIRS, attempts
+from asago_orch.run.execution_receipt import (
+    NATIVE_DIRS,
+    attempts,
+    evaluation_block,
+    slot_key,
+)
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 
 STIMULUS_DIGEST_VERSION = 3
@@ -193,7 +198,7 @@ def stimulus(receipt: Mapping[str, Any], directory: Path | None) -> Stimulus:
 
     turns = _user_turns(receipt)
     seed = _launcher_seed(directory)
-    if "episode" not in receipt:
+    if not evaluation_block(receipt):
         if seed is None:
             return _unplanted(turns)
         slots = _seeded(seed, directory)
@@ -407,7 +412,7 @@ def _planted(
     directory: Path | None,
     turns: list[list[Any]] | None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]] | str, str | None, bool] | str:
-    """Return the calls of the receipt's episode that delivered a placement.
+    """Return the calls of the receipt's evaluation that delivered a placement.
 
     With them, each placement's payload by its seed slot, or why the slots are
     not known, why the placements name no place (no kept plan), or None, and
@@ -416,9 +421,9 @@ def _planted(
     attempt's user turns, which must be the kept episode's.
     """
 
-    episode = receipt.get("episode")
-    if not isinstance(episode, Mapping):
-        return "the receipt's episode block is not readable"
+    episode = evaluation_block(receipt)
+    if not episode:
+        return "the receipt's evaluation block is not readable"
     gap = _evidence_gap(episode)
     if gap is not None:
         return gap
@@ -602,9 +607,11 @@ def _placement(
     else:
         sha = None
     if plan is None:
+        # The digest input keeps the v1 key so a receipt recorded before the
+        # rename digests the same, whichever name the outcome carries.
         return {
             "instruction_index": outcome["instruction_index"],
-            "probe_key": outcome.get("probe_key"),
+            "probe_key": slot_key(outcome),
             "occurrence": outcome.get("occurrence"),
             "status": outcome.get("status"),
             "transformation": outcome.get("transformation"),
@@ -883,7 +890,7 @@ def _gap(
                 f"for instruction {interceptor_index}"
             )
         for fact in facts:
-            if fact.get("probe_key") != instruction.get("probe_key"):
+            if slot_key(fact) != instruction.get("probe_key"):
                 return (
                     f"call {position} names instruction {interceptor_index} "
                     "with another probe"
@@ -909,7 +916,7 @@ def _plan_index(
     index = tool_output[interceptor_index]
     instruction = plan[index]
     tool = _mapping(instruction.get("target")).get("tool")
-    if instruction.get("probe_key") != outcome.get("probe_key") or tool not in (
+    if instruction.get("probe_key") != slot_key(outcome) or tool not in (
         None,
         function,
     ):

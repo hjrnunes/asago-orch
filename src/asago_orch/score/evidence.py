@@ -756,7 +756,7 @@ def violation_class(
     anything. The detector outcome is unchanged, so a blocked attempt or an
     omission still counts as a detection.
 
-    ``document`` is the package's ``execution-receipt-v1`` document and
+    ``document`` is the package's ``execution-receipt-v2`` document and
     ``attempt`` the index of the attempt to classify (the first by default).
     ``condition`` is the package's parsed ``tool_call_condition.json``. The
     receipt does not record it; without it, a detected omission reads as an

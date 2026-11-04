@@ -612,7 +612,7 @@ def test_the_evidence_file_stays_indexed_after_the_second_parse(
         which = "second" if records is not None else "first"
         evidence.write_text(json.dumps({"parse": which}), encoding="utf-8")
         document = {
-            "schema_version": "execution-receipt-v1",
+            "schema_version": "execution-receipt-v2",
             "tool": {"id": "midojo", "revision": None, "adapter_revision": None},
             "execution_status": "completed",
             "incomplete_reason": None,

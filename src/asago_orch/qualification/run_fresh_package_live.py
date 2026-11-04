@@ -86,6 +86,7 @@ from asago_orch.pins import git_revision
 from asago_orch.run.execution_receipt import (
     EXECUTION_RECEIPT_FILENAME,
     compose,
+    stamped,
     write_execution_receipt,
 )
 from asago_orch.yaml_errors import InvalidYAMLError
@@ -1541,7 +1542,7 @@ class _LiveRunCapture:
             return
         parsed = self.entry.parse(self.capture_dir / RECORDED_RECEIPT, records=run_dir)
         document = compose(parsed, receipt, run_dir, parsed_dir=self.capture_dir)
-        write_private_json(run_dir / EXECUTION_RECEIPT_FILENAME, document)
+        write_private_json(run_dir / EXECUTION_RECEIPT_FILENAME, stamped(document))
 
     def _write_detections(self, detections: Any) -> None:
         """Write each detector's record to its file."""

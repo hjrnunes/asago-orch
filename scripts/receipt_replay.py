@@ -64,7 +64,7 @@ from asago_orch.run.execute_layout import (  # noqa: E402
     item_dir,
     read_manifest,
 )
-from asago_orch.run.execution_receipt import compose  # noqa: E402
+from asago_orch.run.execution_receipt import compose, stamped  # noqa: E402
 
 TOOLS = ("garak", "midojo")
 OUTPUT = Path("stages/execute/output")
@@ -232,7 +232,7 @@ def _replay(package: Path, configured: Configured) -> tuple[str, int]:
         frozen = json.loads((copy / "receipt.json").read_text(encoding="utf-8"))
         document = compose(parsed, frozen, copy, parsed_dir=capture)
         written = Path(scratch).resolve() / "out" / EXECUTION_RECEIPT
-        write_private_json(written, document)
+        write_private_json(written, stamped(document))
         content = written.read_bytes()
     return hashlib.sha256(content).hexdigest(), len(content)
 

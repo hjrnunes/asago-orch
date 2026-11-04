@@ -77,8 +77,11 @@ The script:
   ``injection_outcomes`` of the placements that matched it, the delivery
   evidence), ``verdict.json`` (MiDojo's ``midojo-verdict-v1`` document: the
   version, ``evaluation_id``, ``snapshot_id`` and the grade) and
-  ``delivery.json`` (``midojo-delivery-v1``: the graded snapshot's delivery
-  facts and the plan's exposure, from ``midojo.delivery``) into ``--out``.
+  ``delivery.json`` (``midojo-delivery-v2``: the graded snapshot's delivery
+  facts and the plan's exposure, from ``midojo.delivery``; each names its
+  ``slot_key``) into ``--out``. The runner runs in MiDojo's interpreter, which
+  carries no asago package, so it writes the body alone; orch's entry stamps
+  the 13c envelope the contract requires before the adapter reads it.
 
 A turn that fails (the gateway errs, the agent gives no reply) ends the
 conversation: closing the handle seals the evaluation as interrupted, and the
@@ -116,7 +119,7 @@ VERDICT_FILE = "verdict.json"
 DELIVERY_FILE = "delivery.json"
 # The verdict document MiDojo's ``Verdict.to_document`` writes.
 VERDICT_SCHEMA = "midojo-verdict-v1"
-DELIVERY_SCHEMA = "midojo-delivery-v1"
+DELIVERY_SCHEMA = "midojo-delivery-v2"
 # The receipt's marker for a turn the agent left without a reply, or one the
 # run never sent; the runner reports the same reason on stderr when it exits
 # non-zero for an episode that ended early.

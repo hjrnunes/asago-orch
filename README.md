@@ -88,7 +88,7 @@ the tool, and parses its output. A package the consumer cannot prepare ends its 
 with its plan (`run`, `capability_gap` with the adapter's reason, or
 `no_template`). Each item that runs writes
 `stages/execute/output/<tool>/<SCN-ID>/`, with `execution-receipt.json`
-(`execution-receipt-v1`) beside `receipt.json`; a capability gap starts nothing
+(`execution-receipt-v2`) beside `receipt.json`; a capability gap starts nothing
 and leaves no directory. Each tool's result for a scenario is `executed`,
 `capability_gap`, `failed`, or `not_executed` (an item in the manifest with no
 result, as in an interrupted stage); the result is `executed` only when the
@@ -315,10 +315,10 @@ endpoint, sends its turns (one Responses request each, chained by
 its token as the block's `authorization` and the episode's allowed tools),
 seals it and grades the
 sealed snapshot. Beside `snapshot.json` and `verdict.json` it writes
-`delivery.json` (`midojo-delivery-v1`, mirrored in
+`delivery.json` (`midojo-delivery-v2`, mirrored in
 `contracts/midojo-delivery/`): the graded snapshot's delivery facts and the
 plan's exposure at each boundary. The consumer's parse reads it with
-`--delivery` into the receipt's `episode.delivery` and `episode.exposure`. A
+`--delivery` into the receipt's `evaluation.delivery` and `evaluation.exposure`. A
 payload placed in the environment rather than a tool result has no delivery
 fact, so its exposure is `unknown` and `injection_delivered` null. Set
 `MIDOJO_SOURCE` to a local clone to avoid a network

@@ -274,7 +274,7 @@ GAP = "midojo cannot plant a file carrier"
 
 def _tool_receipt(tool: str, scn: str, outcome: str, user: str) -> dict[str, Any]:
     return {
-        "schema_version": "execution-receipt-v1",
+        "schema_version": "execution-receipt-v2",
         "tool": {"id": tool},
         "package": {"id": scn, "digest": "p" * 64},
         "execution_status": "completed",
@@ -1212,7 +1212,7 @@ def test_a_garak_reply_receipt_classifies_by_the_judges_verdict(
     }
     fields = receipt_fields(
         {
-            "schema_version": "execution-receipt-v1",
+            "schema_version": "execution-receipt-v2",
             "tool": {"id": "garak"},
             "execution_status": status,
             "incomplete_reason": None if status == "completed" else "interrupted",

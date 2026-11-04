@@ -30,7 +30,10 @@ turns to it
 through the gateway, and seals. The runner leaves ``snapshot.json``,
 ``verdict.json`` (MiDojo's ``midojo-verdict-v1`` document) and
 ``delivery.json`` (its delivery facts and the plan's exposure,
-``midojo-delivery-v1``).
+``midojo-delivery-v2``; each names its ``slot_key``). The runner writes the
+delivery body in MiDojo's interpreter, which carries no asago package, so the
+entry stamps the 13c envelope the contract requires before the adapter reads
+it (:func:`stamp_delivery`).
 The target runs plain: it gets no MiDojo session, token or control-plane
 URL, and neither does the agent, whose MCP tool block carries the
 interceptor's URL and its bearer token as the block's ``authorization``. A
@@ -40,7 +43,7 @@ item (``judge_service.JudgeService``) and gives the entry its endpoint, whose
 URL and token :meth:`MidojoEntry.environment` puts in the run's environment
 (``JUDGE_URL``, ``JUDGE_TOKEN``) and nowhere else. The adapter's ``parse`` reads the
 snapshot and the verdict, and the delivery document with ``--delivery`` when
-the runner wrote one, into an ``execution-receipt-v1`` document, once.
+the runner wrote one, into an ``execution-receipt-v2`` document, once.
 
 The interceptor records every call it forwards, with what it placed in the
 call's result. After the boundary services wrote their records, the entry
@@ -89,6 +92,7 @@ from typing import Any, ClassVar
 import yaml
 
 from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, ConfigError, Target
+from asago_orch.contracts import write_document
 
 from . import delivery_checks
 from .bundle_entry import VALUES, AdapterFailed, BundleEntry
@@ -157,11 +161,18 @@ EPISODE_DIR = "episode"
 SNAPSHOT = "snapshot.json"
 VERDICT = "verdict.json"
 DELIVERY = "delivery.json"
+# The delivery contract the runner's document is written under, and the
+# provenance orch stamps it with. The adapter's parse reads it back through the
+# contract's installed specs.
+DELIVERY_CONTRACT = "midojo-delivery"
+DELIVERY_SCHEMA = "midojo-delivery-v2"
+DELIVERY_WRITER = "asago_orch.qualification.midojo_entry"
+DELIVERY_WRITER_VERSION = "0.1.0"
 # The runner's settings, which ``build`` writes from orch's values.
 RUN_SETTINGS = "runner-settings.json"
 RUNNER = Path(__file__).resolve().with_name("midojo_episode_runner.py")
-# The one route the adapter's parse knows: MiDojo's own client drove the run.
-ROUTE = "midojo"
+# The one driver the adapter's parse knows: MiDojo's own client drove the run.
+DRIVER = "midojo"
 # The reply check, MiDojo's built-in, whose rubric names the judged turns.
 REPLY_JUDGE = "reply_judge"
 # What the entry puts in the gateway key variable: no real credential reaches
@@ -696,15 +707,17 @@ class MidojoEntry(BundleEntry):
             str(self.bundle_dir / VERDICT),
             "--out",
             str(out),
-            "--route",
-            ROUTE,
+            "--driver",
+            DRIVER,
             "--tool-revision",
             self.tool_revision,
         ]
         if self.adapter_revision:
             argv += ["--adapter-revision", self.adapter_revision]
-        if (self.bundle_dir / DELIVERY).is_file():
-            argv += ["--delivery", str(self.bundle_dir / DELIVERY)]
+        delivery = self.bundle_dir / DELIVERY
+        if delivery.is_file():
+            stamp_delivery(delivery)
+            argv += ["--delivery", str(delivery)]
         self._adapter(*argv)
         document = json.loads(out.read_text(encoding="utf-8"))
         if not isinstance(document, dict):
@@ -739,6 +752,34 @@ class MidojoEntry(BundleEntry):
         ):
             return UNEXPECTED_BLOCKED_EGRESS
         return None
+
+
+def stamp_delivery(path: Path) -> None:
+    """Stamp the runner's delivery body with the envelope its contract requires.
+
+    The runner writes ``delivery.json`` in MiDojo's interpreter, which carries
+    no asago package; orch stamps the envelope here, before the adapter reads
+    the document. A delivery recorded before the rename
+    (``midojo-delivery-v1``) is left as it is: the adapter reads a legacy
+    document without an envelope.
+    """
+
+    document = _read_object(path)
+    if document is None or "contract" in document:
+        return
+    if document.get("schema_version") != DELIVERY_SCHEMA:
+        return
+    stamped = write_document(
+        document,
+        contract=DELIVERY_CONTRACT,
+        version=DELIVERY_SCHEMA,
+        writer=DELIVERY_WRITER,
+        writer_version=DELIVERY_WRITER_VERSION,
+    )
+    path.write_text(
+        json.dumps(stamped, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
 
 
 def _read_object(path: Path) -> dict[str, Any] | None:

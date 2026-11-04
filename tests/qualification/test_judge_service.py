@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
+from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
 from test_launcher_midojo import _Spy
 from test_run_fresh_package_live import (
@@ -49,7 +50,7 @@ from asago_orch.run.receipts import classify
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = json.loads(
-    (ROOT / "contracts/execution-receipt/execution-receipt-v1/schema.json").read_text()
+    (ROOT / "contracts/execution-receipt/execution-receipt-v2/schema.json").read_text()
 )
 
 # The consumer prepares each package, as it does for a run.
@@ -587,7 +588,7 @@ def test_a_judge_service_that_fails_to_start_leaves_an_incomplete_receipt(
     assert receipt["judge_service"]["status"] == "not_listening"
     assert "exited 1 before it listened" in receipt["judge_service"]["error"]
     document = json.loads((run_dir / "execution-receipt.json").read_text())
-    assert list(Draft202012Validator(SCHEMA).iter_errors(document)) == []
+    assert list(Draft202012Validator(SCHEMA).iter_errors(schema_body(document))) == []
     assert document["execution_status"] == "incomplete"
     assert document["runtime_status"] == "not_started"
     assert document["incomplete_reason"] == "judge_service_unavailable"

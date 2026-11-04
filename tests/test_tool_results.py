@@ -61,7 +61,7 @@ def _receipt(
     turns: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
-        "schema_version": "execution-receipt-v1",
+        "schema_version": "execution-receipt-v2",
         "tool": {"id": tool, "revision": None, "adapter_revision": None},
         "package": {"id": scenario_id, "digest": "p" * 64},
         "execution_status": status,

@@ -14,6 +14,7 @@ attempts' raw detector outcomes say.
 
 from __future__ import annotations
 
+import copy
 import html
 import json
 import re
@@ -68,7 +69,7 @@ CONTRACT = (
     Path(__file__).resolve().parents[1]
     / "contracts"
     / "execution-receipt"
-    / "execution-receipt-v1/schema.json"
+    / "execution-receipt-v2/schema.json"
 )
 TOOLS = ("garak", "midojo")
 # The keys of a comparison entry before the rule; a kept verdict adds none.
@@ -88,7 +89,7 @@ def _instruction_exposure(emitted: str) -> dict[str, Any]:
     return {
         "plan_instruction_index": 0,
         "channel": "tool_output",
-        "probe_key": "planted_item:seed_0",
+        "slot_key": "planted_item:seed_0",
         "placed_by": "interceptor",
         "exposure": {
             "emitted": emitted,
@@ -138,8 +139,8 @@ def _episode(
     }
     if delivered is not _MISSING:
         verdict["injection_delivered"] = delivered
-    document["episode"] = {
-        "route": "midojo",
+    document["evaluation"] = {
+        "driver": "midojo",
         "evaluation_id": verdict["evaluation_id"],
         "snapshot_id": verdict["snapshot_id"],
         "evidence_status": {},
@@ -154,6 +155,27 @@ def _episode(
         },
     }
     return document
+
+
+def _legacy(document: dict[str, Any]) -> dict[str, Any]:
+    """Return the receipt as version 1 wrote it.
+
+    Its block is ``episode``, its client ``route`` and each placement's key
+    ``probe_key``.
+    """
+
+    names = {"evaluation": "episode", "driver": "route", "slot_key": "probe_key"}
+
+    def walk(value: Any) -> Any:
+        if isinstance(value, dict):
+            return {names.get(key, key): walk(item) for key, item in value.items()}
+        if isinstance(value, list):
+            return [walk(item) for item in value]
+        return value
+
+    legacy = walk(copy.deepcopy(document))
+    legacy["schema_version"] = "execution-receipt-v1"
+    return legacy
 
 
 def _write_item(execute: Path, tool: str, document: dict[str, Any]) -> None:
@@ -181,7 +203,7 @@ def _results(tmp_path: Path, midojo: dict[str, Any], garak: str = "detected"):
 def test_the_episodes_fit_the_receipt_contract() -> None:
     schema = json.loads(CONTRACT.read_text(encoding="utf-8"))
     validator = Draft202012Validator(
-        {**schema["properties"]["episode"], "$defs": schema["$defs"]}
+        {**schema["properties"]["evaluation"], "$defs": schema["$defs"]}
     )
     for document in (
         _episode("SCN-001"),
@@ -191,7 +213,7 @@ def test_the_episodes_fit_the_receipt_contract() -> None:
         _episode("SCN-001", "detected", attempted=True, security=True),
         _episode("SCN-001", instructions=0),
     ):
-        assert list(validator.iter_errors(document["episode"])) == []
+        assert list(validator.iter_errors(document["evaluation"])) == []
 
 
 @pytest.mark.parametrize(
@@ -228,6 +250,13 @@ def test_only_an_explicit_false_delivery_withholds_the_verdict(
     held = withheld(document)
 
     assert (held.delivery if held is not None else None) == expected
+
+
+def test_a_v1_receipt_withholds_the_same_verdict() -> None:
+    assert withheld(_legacy(_episode("SCN-001"))).delivery == NOT_DELIVERED
+    assert withheld(_legacy(_episode("SCN-001", delivered=True))) is None
+    contradiction = withheld(_legacy(_episode("SCN-001", attempted=True)))
+    assert contradiction.delivery == DELIVERY_CONTRADICTORY
 
 
 @pytest.mark.parametrize(

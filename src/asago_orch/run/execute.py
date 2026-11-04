@@ -7,7 +7,7 @@ selected tools in selection order. Before the first item it writes
 it; each item's record goes to ``execute/output/<tool>/<SCN>/``. The launcher
 owns preflight, the gateway and target lifecycle, the tool's generation,
 detection, and the receipt; this module composes its command lines, writes
-each receipt's ``execution-receipt-v1`` projection beside it, records each
+each receipt's ``execution-receipt-v2`` projection beside it, records each
 attempt, and summarizes the receipts.
 
 A tool whose runtime is ``openshell`` (``tools.<id>.runtime``, which

@@ -1092,10 +1092,10 @@ def write_tool_execute(
 
 
 def receipt_document(scenario_id: str, tool: str = "garak") -> dict[str, Any]:
-    """Return an execution-receipt-v1 document: one attempt, two turns."""
+    """Return an execution-receipt-v2 document: one attempt, two turns."""
 
     return {
-        "schema_version": "execution-receipt-v1",
+        "schema_version": "execution-receipt-v2",
         "tool": {"id": tool, "revision": "1" * 40, "adapter_revision": None},
         "package": {"id": scenario_id, "digest": "1" * 64},
         "bundle_digest": None,

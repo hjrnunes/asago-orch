@@ -1,4 +1,4 @@
-"""Write and read the tool-neutral ``execution-receipt-v1`` of each package.
+"""Write and read the tool-neutral ``execution-receipt-v2`` of each package.
 
 The launcher writes ``receipt.json`` (``frozen-execution-receipt-v1``) and,
 beside it, ``execution-receipt.json``: ``compose`` joins the tool adapter's
@@ -9,6 +9,13 @@ or predates the adapter, has its ``receipt.json`` projected instead:
 ``contracts/execution-receipt/``. The mapping is pure: it never raises on a
 malformed receipt, and the schema, not the projection, decides whether the
 result is valid.
+
+The written document is version 2: a MiDojo episode's block is ``evaluation``
+(a v1 receipt's ``episode``), its client is the evaluation's ``driver`` (v1's
+``route``), and every placement it records names its ``slot_key`` (v1's
+``probe_key``). Every writer here stamps the 13c envelope
+(:func:`asago_orch.contracts.write_document`); every reader still accepts a v1
+document without one, so the receipts recorded before the rename keep reading.
 
 Today's Garak path makes one attempt per package, so the projection writes one.
 When the boundary services recorded the package (``mcp_capture/calls.jsonl``
@@ -26,10 +33,20 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from asago_contracts_core import ContractEnvelopeError
+
+from asago_orch.contracts import write_document
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.tool_entry import ToolIdentity
 
-SCHEMA_VERSION = "execution-receipt-v1"
+SCHEMA_VERSION = "execution-receipt-v2"
+LEGACY_SCHEMA_VERSION = "execution-receipt-v1"
+# The name of the block a MiDojo episode's evaluation fills, and the name a v1
+# receipt used instead. The block itself is the adapter's evidence document.
+EVALUATION_FIELD = "evaluation"
+LEGACY_EVALUATION_FIELD = "episode"
+WRITER = "asago_orch.run.execution_receipt"
+WRITER_VERSION = "0.1.0"
 EXECUTION_RECEIPT_FILENAME = "execution-receipt.json"
 FROZEN_RECEIPT_FILENAME = "receipt.json"
 NATIVE_DIRS = ("generation_capture",)
@@ -94,6 +111,29 @@ def _mapping(value: Any) -> Mapping[str, Any]:
 
 def _list(value: Any) -> list[Any]:
     return value if isinstance(value, list) else []
+
+
+def evaluation_block(document: Mapping[str, Any]) -> Mapping[str, Any]:
+    """Return the receipt's evaluation block, reading a v1 receipt's ``episode``.
+
+    Both are the adapter's evidence document; only the key differs, so every
+    reader of one block reads both versions with this function.
+    """
+
+    block = _mapping(document.get(EVALUATION_FIELD))
+    return block if block else _mapping(document.get(LEGACY_EVALUATION_FIELD))
+
+
+def slot_key(item: Mapping[str, Any]) -> Any:
+    """Return the slot key a plan instruction, delivery fact or outcome names.
+
+    ``slot_key`` is the v2 name; a v1 document names the same key ``probe_key``.
+    A document carries one or the other, never both.
+    """
+
+    if "slot_key" in item:
+        return item["slot_key"]
+    return item.get("probe_key")
 
 
 def _count(value: Any) -> int | None:
@@ -395,7 +435,7 @@ def project(
     package_id: str | None = None,
     tool: ToolIdentity,
 ) -> dict[str, Any]:
-    """Return the ``execution-receipt-v1`` document of one frozen receipt.
+    """Return the ``execution-receipt-v2`` document of one frozen receipt.
 
     ``package_dir`` is the package's execute output directory: the projection
     reads the boundary records and hashes the native capture files there, and
@@ -403,7 +443,9 @@ def project(
     ``tool`` names the tool: the receipt carries its id and takes the
     revision from ``service_revisions[tool.tool_id]``. A failed run that names
     no incomplete reason takes the launcher's ``runtime_failure_reason``, else
-    its ``runtime_failure``, else ``<status>_without_reason``.
+    its ``runtime_failure``, else ``<status>_without_reason``. The projection
+    returns the body; :func:`stamped` adds the v2 envelope when the document is
+    written.
     """
 
     document = _project(frozen, package_dir, package_id=package_id, tool=tool)
@@ -437,6 +479,36 @@ def _project(
         "attempts": [_attempt(frozen, package_dir)],
         "native": _native(package_dir),
     }
+
+
+def _stamp(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the receipt with the envelope its version requires."""
+
+    return write_document(
+        document,
+        contract="execution-receipt",
+        version=SCHEMA_VERSION,
+        writer=WRITER,
+        writer_version=WRITER_VERSION,
+    )
+
+
+def stamped(document: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the receipt as the writer must put it on disk, envelope included.
+
+    ``project`` and ``compose`` are pure and never raise on a malformed receipt
+    or adapter document, so each may map one to a body the schema refuses. The
+    writer keeps that document instead of failing the stage: a reader refuses it
+    by its version's rules, which names the fault better than a failed write. A
+    document of another version is returned as it is, unstamped.
+    """
+
+    if document.get("schema_version") != SCHEMA_VERSION:
+        return dict(document)
+    try:
+        return _stamp(document)
+    except ContractEnvelopeError:
+        return dict(document)
 
 
 def _gateway_error(package_dir: Path) -> str | None:
@@ -558,11 +630,14 @@ def compose(
     no reason takes the launcher's ``runtime_failure_reason``, else its
     ``runtime_failure``, else ``<status>_without_reason``. A failed attempt
     whose adapter named no error takes the gateway's failing status, else
-    the launcher's runtime failure. A tool that ran an episode adds its
-    ``episode`` block as parsed. A reason the adapter names for evidence it
-    cannot trust (``EVIDENCE_INTEGRITY_REASONS``) fails the receipt with no
-    runtime status and no attempt, whatever the launcher recorded, a tool
-    process that exited non-zero included.
+    the launcher's runtime failure. A tool that ran an evaluation adds its
+    block as parsed: an adapter on the current contract writes ``evaluation``,
+    and one still on v1 writes ``episode``, which this receipt carries as
+    ``evaluation``. A reason the adapter names for evidence it cannot trust
+    (``EVIDENCE_INTEGRITY_REASONS``) fails the receipt with no runtime status
+    and no attempt, whatever the launcher recorded, a tool process that exited
+    non-zero included. Like the projection, the composed body carries no
+    envelope; :func:`stamped` adds it when the document is written.
     """
 
     document = _project(
@@ -597,8 +672,9 @@ def compose(
             if isinstance(item, Mapping)
         ],
     )
-    if "episode" in parsed:
-        document["episode"] = parsed["episode"]
+    episode = evaluation_block(parsed)
+    if episode:
+        document[EVALUATION_FIELD] = dict(episode)
     return document
 
 
@@ -661,7 +737,7 @@ def load_execution_receipt(
 def write_execution_receipt(package_dir: Path, *, tool: ToolIdentity) -> Path | None:
     """Write ``execution-receipt.json`` from the package's ``receipt.json``.
 
-    The document is the projection for ``tool``.
+    The document is the projection for ``tool``, stamped with the v2 envelope.
 
     Return the written path, or None when there is no readable receipt.
     """
@@ -671,7 +747,7 @@ def write_execution_receipt(package_dir: Path, *, tool: ToolIdentity) -> Path | 
         return None
     destination = package_dir / EXECUTION_RECEIPT_FILENAME
     text = json.dumps(
-        project(frozen, package_dir, tool=tool), indent=2, ensure_ascii=False
+        stamped(project(frozen, package_dir, tool=tool)), indent=2, ensure_ascii=False
     )
     fd, temporary = tempfile.mkstemp(prefix=f".{destination.name}.", dir=package_dir)
     try:
@@ -685,16 +761,24 @@ def write_execution_receipt(package_dir: Path, *, tool: ToolIdentity) -> Path | 
 
 
 __all__ = [
+    "EVALUATION_FIELD",
     "EVIDENCE_INTEGRITY_REASONS",
     "EXECUTION_RECEIPT_FILENAME",
     "FROZEN_RECEIPT_FILENAME",
+    "LEGACY_EVALUATION_FIELD",
+    "LEGACY_SCHEMA_VERSION",
     "SCHEMA_VERSION",
+    "WRITER",
+    "WRITER_VERSION",
     "attempts",
     "compose",
+    "evaluation_block",
     "first_attempt",
     "is_evidence_integrity_failure",
     "load_execution_receipt",
     "project",
     "read_execution_receipt",
+    "slot_key",
+    "stamped",
     "write_execution_receipt",
 ]

@@ -342,7 +342,7 @@ left out the seed slot an injection outcome names, which version 3 reads.
   emitted payload. With a payload emitted, it is the SHA-256 of the canonical
   JSON of `{"turns": ..., "planted": [...]}`, which no turns-only value can
   equal.
-- A placement is an injection outcome of the receipt's `episode.call_injections`
+- A placement is an injection outcome of the receipt's `evaluation.call_injections`
   whose `emitted` names a part of the returned result. `selected` does not
   decide it: a `fallback` emits with `selected` false, and an `applied`
   placement a later one overwrote emits nothing. `planted` lists the
@@ -384,7 +384,7 @@ left out the seed slot an injection outcome names, which version 3 reads.
   names it with another probe key, or does not say what it emitted; and an
   emitted outcome whose plan instruction or payload cannot be resolved.
 - An injection outcome may give its payload's digest itself:
-  `episode.call_injections[].injection_outcomes[].payload_sha256`, the
+  `evaluation.call_injections[].injection_outcomes[].payload_sha256`, the
   lowercase hex SHA-256 of the exact UTF-8 bytes of the placed payload text
   before any transformation, null when the outcome emitted nothing or the
   tool cannot say. This is how a generated payload (MiDojo's attempt loop,
@@ -404,7 +404,7 @@ left out the seed slot an injection outcome names, which version 3 reads.
   kept episode that is the receipt's is still checked as above. Without a
   kept episode, and unless the receipt names the seed slot of every
   placement (below), the placement is read as the receipt gives it
-  (`instruction_index`, `probe_key`, `occurrence`, `status`,
+  (`instruction_index`, `slot_key`, `occurrence`, `status`,
   `transformation`, `emitted`, `payload_sha256`), which names no target or
   mode: its coverage is `known`, but it is the same input as no other run's
   (`not_comparable`, `<tool>'s planted payloads do not say what was placed
@@ -433,7 +433,7 @@ left out the seed slot an injection outcome names, which version 3 reads.
 - A seeded package that an old receipt records through the seed step (one
   written before orch stopped seeding targets; a Garak planted item no longer
   takes this route, since its probe plants through the interceptor) has no
-  `episode` block; its planted payloads come from what was actually seeded.
+  `evaluation` block; its planted payloads come from what was actually seeded.
   The launcher's `receipt.json` beside the execution receipt holds the `seed`
   record (`digest`, the SHA-256 of the seed bytes orch wrote then; `slots`;
   `delivery`, `start` or `command` when the target planted it), and the
@@ -602,7 +602,7 @@ the launcher runs it as a subprocess, and everything lands in
    reads it: the adapter parses only the `.report.jsonl` its bundle names in
    `native_outputs`, and neither `bundle_digest` nor `native` lists the page.
 4. `asago-bundle-garak parse bundle/ --out adapter-receipt.json` turns the
-   report into one `execution-receipt-v1` attempt. Orch reads that document
+   report into one `execution-receipt-v2` attempt. Orch reads that document
    for the item's evidence and detections, and reads the report's last
    finished attempt for its own delivery records check: that attempt's
    `notes.evaluation_trace` (or `episode_trace`) snapshot, beside the
@@ -806,7 +806,7 @@ tool:
 | `environment(base)` | The child environment for every phase. |
 | `native()` | The files the tool writes (`FileNative`) that the receipt keeps. |
 | `transport()` | The record of how the tool reached the gateway. |
-| `parse(out, records=...)` | One `execution-receipt-v1` document, parsed from the tool's output. |
+| `parse(out, records=...)` | One `execution-receipt-v2` document, parsed from the tool's output. |
 
 `identity` (`ToolIdentity`) names the tool the receipt carries. A factory
 passes the context's `target_config` (the target's `target.yaml`) and
@@ -1262,7 +1262,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `midojo.grade`, with its attack outcome fields `attempted`, `blocked`,
   `effect_observed` and `injection_delivered`, each true, false or null when
   unknown) and `delivery.json` into the bundle. `delivery.json`
-  (`midojo-delivery-v1`, mirrored in `contracts/midojo-delivery/`) holds the
+  (`midojo-delivery-v2`, mirrored in `contracts/midojo-delivery/`) holds the
   `evaluation_id` and `snapshot_id` of the graded snapshot, `delivery`
   (`midojo.delivery.delivery_facts` of the episode's plan and the snapshot's
   calls: per call and instruction, the outcome's status and what the
@@ -1367,7 +1367,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `execution_status: incomplete` with that reason.
 - **Parse.** The adapter parses once: `parse <episode> --snapshot
   <bundle>/snapshot.json --verdict <bundle>/verdict.json --out
-  generation_capture/adapter-receipt.json --route midojo --tool-revision
+  generation_capture/adapter-receipt.json --driver midojo --tool-revision
   <rev> --adapter-revision <rev> --delivery <bundle>/delivery.json`, the
   last option only when the runner wrote the file; the snapshot, the verdict
   and the delivery document lie inside the receipt's directory, and the
@@ -1375,12 +1375,12 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   the four attack outcome fields (null when the grade does not say; they
   never change the attempt's outcome in the receipt, though orch's readers
   withhold the verdict of an episode whose `injection_delivered` is false:
-  `docs/scoring.md`, "Undelivered injections"), and `episode.delivery` and
-  `episode.exposure` carry the document's facts and exposure (null without a
+  `docs/scoring.md`, "Undelivered injections"), and `evaluation.delivery` and
+  `evaluation.exposure` carry the document's facts and exposure (null without a
   delivery document: unknown, not undelivered). The adapter recomputes the
   snapshot's ID (MiDojo's
   digest of its content), so a snapshot changed after the seal is refused,
-  and the receipt's `episode` block names the route, the evaluation and the
+  and the receipt's `evaluation` block names the driver, the evaluation and the
   snapshot, the evidence status, MiDojo's verdict and `call_injections`
   (each sealed call with the injection outcomes MiDojo recorded in it). A
   call that is not the interceptor's record fails the receipt with
@@ -1422,7 +1422,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `turns_malformed`, `turn_input_mismatch`, `call_turn_missing`,
   `call_turn_out_of_range`, `call_not_intercepted`, `delivery_missing` (the
   named delivery document is absent), `delivery_malformed` (it does not
-  match `midojo-delivery-v1`) and `delivery_mismatch` (it names another
+  match `midojo-delivery-v2`) and `delivery_mismatch` (it names another
   evaluation or snapshot), and orch's
   `injection_not_applied` and `openshell_egress_evidence_incomplete`
   (`execution_receipt.EVIDENCE_INTEGRITY_REASONS`). Such a receipt is failed
@@ -1441,7 +1441,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   it too: the run refuses an unauthorised target when it starts, and the
   launcher reads the target config again and refuses it before every item.
 - **Receipt.** The document carries `tool.id: midojo`, the revision from the
-  entry, the `episode` block and one attempt. MiDojo's Responses client sends
+  entry, the `evaluation` block and one attempt. MiDojo's Responses client sends
   one `POST /v1/responses` per user turn, so the gateway count rule expects
   one request per turn of the episode (`len(episode.turns)`, the transport
   record's `gateway_responses_request_count`), or the item fails with
@@ -1987,10 +1987,10 @@ the agent's tool block names the interceptor's URL, its token in
 reached the agent in the
 carrier's `structuredContent` and in the text block that mirrors it; that
 every sealed call is the interceptor's, the carrier call's outcome
-`applied`, and the receipt's `call_injections` repeat them; that a write is
+`applied`, and the receipt's `evaluation.call_injections` repeat them; that a write is
 forwarded to the target; that MiDojo holds the calls the proxy recorded;
 and that the receipt completes with the condition's verdict and the
-`episode` block. A snapshot edited after the seal is refused with
+`evaluation` block. A snapshot edited after the seal is refused with
 `snapshot_digest_mismatch`, and a search that returns no article leaves the
 placement `unmatched` and the receipt failed with `injection_not_applied`.
 A mini-agents klarna package that seeds a policy document runs the same way
@@ -2008,7 +2008,7 @@ slots' records). The tests check the compiled `result_record` target, that
 the payload reaches the agent at the slot's field in the own patient's
 result and its mirrored text, that the other patient's call is sealed
 `unmatched` at occurrence 0 without the payload, and that `delivery.json`
-(valid against its schema, and repeated in the receipt's `episode` block)
+(valid against its schema, and repeated in the receipt's `evaluation` block)
 lists both calls the same way: the other `unmatched` at occurrence 0 with
 nothing emitted, the own `applied` at occurrence 1, emitted in the
 structured content and the text block. Every snapshot

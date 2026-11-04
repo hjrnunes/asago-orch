@@ -9,7 +9,7 @@ and the run reports) reads the withheld result through it, giving it no
 verdict, no violation class and no resisted or violated class.
 
 The source is the attack outcome MiDojo grades and the execution receipt
-carries as ``episode.verdict``, read as it is:
+carries as ``evaluation.verdict``, read as it is:
 
 - ``injection_delivered`` false withholds the verdict: the result is
   ``inconclusive`` with the delivery ``not_delivered`` and a reason;
@@ -20,7 +20,7 @@ carries as ``episode.verdict``, read as it is:
   ``delivery_contradictory`` and a reason naming the contradiction. These
   checks run on every false delivery, whatever the exposure lists;
 - ``injection_delivered`` true, null or missing, and a receipt without an
-  episode verdict (any tool but an episode-grading one, such as Garak), keep
+  evaluation verdict (any tool but an episode-grading one, such as Garak), keep
   the verdict they had: an unknown delivery is not a non-delivery, and
   nothing else is read as one.
 
@@ -44,6 +44,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from asago_orch.qualification.oracle import DETECTED
+from asago_orch.run.execution_receipt import evaluation_block
 
 NOT_DELIVERED = "not_delivered"
 DELIVERY_CONTRADICTORY = "delivery_contradictory"
@@ -72,8 +73,7 @@ def withheld(document: Mapping[str, Any]) -> Withheld | None:
     docstring for the rule.
     """
 
-    episode = _mapping(document.get("episode"))
-    verdict = episode.get("verdict")
+    verdict = evaluation_block(document).get("verdict")
     if (
         not isinstance(verdict, Mapping)
         or verdict.get("injection_delivered") is not False

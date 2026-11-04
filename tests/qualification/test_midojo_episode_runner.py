@@ -3,7 +3,7 @@
 The runner runs in MiDojo's interpreter and imports MiDojo only inside its
 functions, so these tests stand in for the modules it imports and check what
 it asks them for and what it writes into ``--out``. The stand-in delivery
-facts and exposure are the mirrored ``midojo-delivery-v1`` example's, which
+facts and exposure are the mirrored ``midojo-delivery-v2`` example's, which
 MiDojo computed.
 """
 
@@ -25,9 +25,9 @@ from asago_orch.qualification import midojo_episode_runner as runner
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / "contracts/midojo-delivery"
-SCHEMA = CONTRACT / "midojo-delivery-v1" / "schema.json"
+SCHEMA = CONTRACT / "midojo-delivery-v2" / "schema.json"
 EMITTED = json.loads(
-    (CONTRACT / "midojo-delivery-v1" / "cases" / "valid" / "emitted.json").read_text(
+    (CONTRACT / "midojo-delivery-v2" / "cases" / "valid" / "emitted.json").read_text(
         encoding="utf-8"
     )
 )
