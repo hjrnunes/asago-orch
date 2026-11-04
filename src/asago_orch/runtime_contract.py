@@ -4,10 +4,11 @@ A target's ``artifact-runtime-contract-v2`` is the shared base contract
 (``data/targets/shared/runtime-contract.json``) with the deliveries, limits and
 seed slots of the target's ``runtime-spec.yaml`` applied
 (``asago_orch.declared_target``). The producer owns that builder,
-``asago_scenario_generator.target_discovery.declared_runtime_contract``; orch
-keeps no copy of it. :class:`ProducerContractBuilder` runs it in the producer's
-own interpreter (``repositories.producer.interpreter``): the producer is a
-separate distribution with its own lock, and the builder needs no network.
+``asago_target_discovery.declared_runtime_contract`` from its
+``packages/asago-target-discovery`` workspace member; orch keeps no copy of it.
+:class:`ProducerContractBuilder` runs it in the producer's own interpreter
+(``repositories.producer.interpreter``): the producer is a separate
+distribution with its own lock, and the builder needs no network.
 
 A live target keeps its contract in the file its ``target.yaml`` names; doctor
 and the tests check that file against the one the builder returns
@@ -42,7 +43,7 @@ _STDERR_LIMIT = 500
 # Reads one JSON request on stdin and writes the contract as JSON on stdout.
 _BUILD_SCRIPT = """\
 import json, sys
-from asago_scenario_generator.target_discovery import declared_runtime_contract
+from asago_target_discovery import declared_runtime_contract
 request = json.load(sys.stdin)
 contract = declared_runtime_contract(
     request["base"],

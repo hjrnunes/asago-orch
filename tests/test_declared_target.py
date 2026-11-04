@@ -448,7 +448,8 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
     "seed slot with an unknown mode": (
         "runtime-spec.yaml",
         lambda data: _edit_spec(data, lambda spec: _slot(1)(spec).update(mode="merge")),
-        "violates artifact-runtime-contract-v2 at /seed_slots/1/mode",
+        "violates artifact-runtime-contract-v2: at seed_slots.1.mode: 'merge' is "
+        "not one of ['replace', 'append']",
     ),
     "seed slot mode that is a YAML date": (
         "runtime-spec.yaml",
@@ -498,12 +499,15 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         lambda data: _edit_spec(
             data, lambda spec: spec.update(delivery=["sequential_user_turns"])
         ),
-        "violates artifact-runtime-contract-v2 at /delivery",
+        "violates artifact-runtime-contract-v2: at delivery: "
+        "['sequential_user_turns', 'planted_item'] does not contain items matching "
+        "the given schema",
     ),
     "limit that is not positive": (
         "runtime-spec.yaml",
         lambda data: _edit_spec(data, lambda spec: spec["limits"].update(max_turns=0)),
-        "violates artifact-runtime-contract-v2 at /limits/max_turns",
+        "violates artifact-runtime-contract-v2: at limits.max_turns: 0 is less "
+        "than the minimum of 1",
     ),
     "limit that is a YAML date": (
         "runtime-spec.yaml",
