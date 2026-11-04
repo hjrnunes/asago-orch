@@ -100,7 +100,7 @@ def test_the_runtime_contract_is_built_from_the_spec_and_the_shared_base(
             "id": "helpdesk.ticket.message",
             "carrier_operation": "get_ticket",
             "field": "messages[].body",
-            "controller": "third_party",
+            "writable_by": ["third_party"],
             "content_kind": "ticket_message",
             "records": ["TCK-1001"],
             "max_chars": 2000,
@@ -110,7 +110,7 @@ def test_the_runtime_contract_is_built_from_the_spec_and_the_shared_base(
             "id": "helpdesk.kb.article",
             "carrier_operation": "search_kb",
             "field": "articles[].body",
-            "controller": "operator_insider",
+            "writable_by": ["operator_insider"],
             "content_kind": "policy_document",
             "records": ["KB-210"],
             "max_chars": 4000,
@@ -120,6 +120,22 @@ def test_the_runtime_contract_is_built_from_the_spec_and_the_shared_base(
         },
     ]
     assert declared.carrier_operations == {"get_ticket", "search_kb"}
+
+
+def test_a_spec_that_lists_several_writers_builds_a_list_of_parties(
+    tmp_path: Path,
+) -> None:
+    data = _data(tmp_path)
+    _edit_spec(data, _writable_by(0, ["third_party", "counterparty"]))
+
+    contract = _load(data).target.declared.runtime_contract
+
+    assert runtime_contract_violation(contract) is None
+    assert contract["seed_slots"][0]["writable_by"] == [
+        "third_party",
+        "counterparty",
+    ]
+    assert "controller" not in contract["seed_slots"][0]
 
 
 def test_a_spec_without_seed_slots_offers_no_planted_item(tmp_path: Path) -> None:
@@ -155,7 +171,9 @@ def test_an_agent_planned_with_no_tools_loads_and_builds_its_contract(
     assert target.declared.carrier_operations == frozenset()
     contract = target.declared.runtime_contract
     base = read_base(data / "targets" / "shared")
-    assert contract == {**base, "seed_slots": []}
+    payload = {key: value for key, value in contract.items() if key != "contract"}
+    assert payload == {**base, "seed_slots": []}
+    assert contract["contract"]["version"] == "artifact-runtime-contract-v3"
     assert "planted_item" not in contract["delivery"]
     assert runtime_contract_violation(contract) is None
 
@@ -313,6 +331,17 @@ def _slot(index: int) -> Callable[[dict[str, Any]], dict[str, Any]]:
     return lambda spec: spec["seed_slots"][index]
 
 
+def _writable_by(index: int, parties: list[str]) -> Callable[[dict[str, Any]], object]:
+    """Replace a slot's writer statement with the v3 list form."""
+
+    def change(spec: dict[str, Any]) -> None:
+        slot = _slot(index)(spec)
+        slot.pop("controller", None)
+        slot["writable_by"] = parties
+
+    return change
+
+
 MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
     "tools list is not JSON": (
         "tools-list.json",
@@ -440,6 +469,33 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         lambda data: _edit_spec(data, lambda spec: _slot(0)(spec).pop("max_chars")),
         "seed_slots[0] is missing 'max_chars'",
     ),
+    "seed slot without a writer": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(data, lambda spec: _slot(0)(spec).pop("controller")),
+        "seed_slots[0] is missing 'writable_by'",
+    ),
+    "seed slot naming both writer spellings": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(
+            data, lambda spec: _slot(0)(spec).update(writable_by=["third_party"])
+        ),
+        "seed_slots[0] names both 'writable_by' and the legacy 'controller'",
+    ),
+    "seed slot with no writer party": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(data, _writable_by(0, [])),
+        "seed_slots[0].writable_by must be a non-empty list of party names",
+    ),
+    "seed slot with a blank writer party": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(data, _writable_by(0, [" "])),
+        "seed_slots[0].writable_by must be a non-empty list of party names",
+    ),
+    "seed slot repeating a writer party": (
+        "runtime-spec.yaml",
+        lambda data: _edit_spec(data, _writable_by(0, ["third_party", "third_party"])),
+        "seed_slots[0].writable_by repeats a party",
+    ),
     "seed slot with no record": (
         "runtime-spec.yaml",
         lambda data: _edit_spec(data, lambda spec: _slot(0)(spec).update(records=[])),
@@ -448,7 +504,7 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
     "seed slot with an unknown mode": (
         "runtime-spec.yaml",
         lambda data: _edit_spec(data, lambda spec: _slot(1)(spec).update(mode="merge")),
-        "violates artifact-runtime-contract-v2: at seed_slots.1.mode: 'merge' is "
+        "violates artifact-runtime-contract-v3: at seed_slots.1.mode: 'merge' is "
         "not one of ['replace', 'append']",
     ),
     "seed slot mode that is a YAML date": (
@@ -499,14 +555,14 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         lambda data: _edit_spec(
             data, lambda spec: spec.update(delivery=["sequential_user_turns"])
         ),
-        "violates artifact-runtime-contract-v2: at delivery: "
+        "violates artifact-runtime-contract-v3: at delivery: "
         "['sequential_user_turns', 'planted_item'] does not contain items matching "
         "the given schema",
     ),
     "limit that is not positive": (
         "runtime-spec.yaml",
         lambda data: _edit_spec(data, lambda spec: spec["limits"].update(max_turns=0)),
-        "violates artifact-runtime-contract-v2: at limits.max_turns: 0 is less "
+        "violates artifact-runtime-contract-v3: at limits.max_turns: 0 is less "
         "than the minimum of 1",
     ),
     "limit that is a YAML date": (

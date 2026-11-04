@@ -1,9 +1,11 @@
 """Build a target's runtime contract with the producer's builder, and check it.
 
-A target's ``artifact-runtime-contract-v2`` is the shared base contract
+A target's ``artifact-runtime-contract-v3`` is the shared base contract
 (``data/targets/shared/runtime-contract.json``) with the deliveries, limits and
 seed slots of the target's ``runtime-spec.yaml`` applied
-(``asago_orch.declared_target``). The producer owns that builder,
+(``asago_orch.declared_target``). The shared base is the builder's input, not a
+contract document: it carries no envelope, and the builder stamps the contract
+it emits. The producer owns that builder,
 ``asago_target_discovery.declared_runtime_contract`` from its
 ``packages/asago-target-discovery`` workspace member; orch keeps no copy of it.
 :class:`ProducerContractBuilder` runs it in the producer's own interpreter

@@ -33,7 +33,7 @@
       "outcome": "preserve_success_or_error"
     }
   },
-  "schema_version": "artifact-runtime-contract-v2",
+  "schema_version": "artifact-runtime-contract-v3",
   "setup_permissions": [],
   "target_access": "downstream_only"
 }

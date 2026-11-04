@@ -22,7 +22,7 @@ directory holds one, and fingerprints and pins it.
 Orch reads both when the target loads. A tool with ``readOnlyHint: true`` is
 read-only; any other annotated tool is mutating (MCP's ``readOnlyHint``
 defaults to false, and ``destructiveHint`` only refines a mutating tool). The
-target's ``artifact-runtime-contract-v2`` is the shared base with the spec's
+target's ``artifact-runtime-contract-v3`` is the shared base with the spec's
 deliveries, limits and seed slots applied, built by the producer's builder
 (``asago_orch.runtime_contract``) and read through the installed spec set that
 ``asago_package`` carries. A live target is described by the same two files,
@@ -91,18 +91,19 @@ _SLOT_KEYS = (
     "id",
     "carrier_operation",
     "field",
-    "controller",
+    "writable_by",
     "content_kind",
     "max_chars",
     "mode",
     "records",
     "record_key",
+    # The pre-v3 spelling; a spec that still names it declares one writer.
+    "controller",
 )
 _SLOT_REQUIRED = (
     "id",
     "carrier_operation",
     "field",
-    "controller",
     "content_kind",
     "max_chars",
 )
@@ -450,6 +451,42 @@ def _read_spec(path: Path) -> dict[str, Any]:
     return spec
 
 
+def _writable_by(slot: Mapping[str, Any], where: str, path: Path) -> list[str]:
+    """Return a slot's writer parties from either spelling.
+
+    The v3 spec lists ``writable_by``; a pre-v3 spec names one ``controller``,
+    which is the same statement as a one-element list. A spec may state one
+    spelling, never both.
+    """
+
+    if "controller" in slot:
+        if "writable_by" in slot:
+            raise DeclaredTargetError(
+                f"{path}: {where} names both 'writable_by' and the legacy "
+                "'controller'; keep 'writable_by'"
+            )
+        party = slot["controller"]
+        if not isinstance(party, str) or not party.strip():
+            raise DeclaredTargetError(
+                f"{path}: {where}.controller must be a non-empty string"
+            )
+        return [party]
+    if "writable_by" not in slot:
+        raise DeclaredTargetError(f"{path}: {where} is missing 'writable_by'")
+    parties = slot["writable_by"]
+    if (
+        not isinstance(parties, list)
+        or not parties
+        or not all(isinstance(party, str) and party.strip() for party in parties)
+    ):
+        raise DeclaredTargetError(
+            f"{path}: {where}.writable_by must be a non-empty list of party names"
+        )
+    if len(set(parties)) != len(parties):
+        raise DeclaredTargetError(f"{path}: {where}.writable_by repeats a party")
+    return list(parties)
+
+
 def _slot(raw: Any, index: int, tools: Sequence[str], path: Path) -> dict[str, Any]:
     where = f"seed_slots[{index}]"
     slot = _as_mapping(raw, path, where)
@@ -457,11 +494,12 @@ def _slot(raw: Any, index: int, tools: Sequence[str], path: Path) -> dict[str, A
     for key in _SLOT_REQUIRED:
         if key not in slot:
             raise DeclaredTargetError(f"{path}: {where} is missing '{key}'")
-    for key in ("id", "carrier_operation", "field", "controller", "content_kind"):
+    for key in ("id", "carrier_operation", "field", "content_kind"):
         if not isinstance(slot[key], str) or not slot[key].strip():
             raise DeclaredTargetError(
                 f"{path}: {where}.{key} must be a non-empty string"
             )
+    writable_by = _writable_by(slot, where, path)
     carrier = tool_identity(slot["carrier_operation"])
     if carrier not in tools:
         raise DeclaredTargetError(
@@ -487,7 +525,7 @@ def _slot(raw: Any, index: int, tools: Sequence[str], path: Path) -> dict[str, A
         "id": slot["id"],
         "carrier_operation": carrier,
         "field": slot["field"],
-        "controller": slot["controller"],
+        "writable_by": writable_by,
         "content_kind": slot["content_kind"],
         "records": list(records),
         "max_chars": limit,

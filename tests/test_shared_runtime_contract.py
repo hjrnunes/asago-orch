@@ -16,8 +16,14 @@ def _contract() -> dict:
     return json.loads(_SHARED.read_text(encoding="utf-8"))
 
 
-def test_the_shared_runtime_contract_is_version_two() -> None:
-    assert _contract()["schema_version"] == "artifact-runtime-contract-v2"
+def test_the_shared_runtime_contract_is_version_three() -> None:
+    assert _contract()["schema_version"] == "artifact-runtime-contract-v3"
+
+
+def test_the_shared_base_carries_no_envelope() -> None:
+    """The shared base is the builder's input; the builder stamps the envelope."""
+
+    assert "contract" not in _contract()
 
 
 def test_it_lists_the_deliveries_orch_executes_and_no_planted_item() -> None:
@@ -72,6 +78,7 @@ def test_every_shipped_target_extends_the_shared_contract(target: str) -> None:
     )
 
     assert spec["runtime_contract"] == "runtime-contract.json"
-    assert {k: v for k, v in own.items() if k not in {"delivery", "seed_slots"}} == {
-        k: v for k, v in _contract().items() if k != "delivery"
-    }
+    assert {
+        k: v for k, v in own.items() if k not in {"delivery", "contract", "seed_slots"}
+    } == {k: v for k, v in _contract().items() if k != "delivery"}
+    assert own["contract"]["version"] == "artifact-runtime-contract-v3"
