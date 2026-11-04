@@ -32,6 +32,28 @@ def load_artifact_package(path: str | Path) -> ArtifactPackage:
     return load_package(path)
 
 
+def reopen_package(package: str | Path | ArtifactPackage) -> ArtifactPackage | None:
+    """Load a package again through the shared loader before using it.
+
+    A path loads like :func:`load_artifact_package`. A loaded package reloads
+    from its root, so a caller cannot bypass the layout, member and digest
+    checks by passing a dataclass; a package that never wrote a root refuses,
+    because it has no layout for the loader to verify. The reopened value is
+    ``None`` when the package on disk no longer matches the value that was read.
+    """
+
+    if not isinstance(package, ArtifactPackage):
+        return load_artifact_package(package)
+    if package.root is None:
+        raise ArtifactPackageError(
+            "an unpublished package has no root; write it before execution"
+        )
+    reopened = load_artifact_package(package.root)
+    if reopened.digest != package.digest or reopened.members != package.members:
+        return None
+    return reopened
+
+
 __all__ = [
     "JUDGE_MEMBER",
     "PACKAGE_SCHEMA_VERSION",
@@ -40,6 +62,7 @@ __all__ = [
     "ArtifactPackage",
     "ArtifactPackageError",
     "load_artifact_package",
+    "reopen_package",
     "secret_metadata_paths",
     "validate_artifact_package_contract",
 ]

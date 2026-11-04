@@ -108,6 +108,7 @@ def _package(
     authoring_status: str = "accepted",
     claim_level: str | None = "command_attempt",
     setup_permissions: list[str] | None = None,
+    raw_members: dict[str, bytes] | None = None,
 ) -> Path:
     setup = list(setup or [])
     if operations is None:
@@ -150,6 +151,7 @@ def _package(
         members["seed.json"] = json.dumps(seed).encode()
     if claim_level == "command_attempt":
         members["tool_call_condition.json"] = json.dumps(_CONDITION).encode()
+    members.update(raw_members or {})
     return write_artifact_package(
         root,
         members,
@@ -661,6 +663,28 @@ def test_preflight_admits_the_package_through_admit(
         }
     ]
     assert validation.route.target_port == request.target_port
+
+
+@pytest.mark.parametrize("claim_level", [[], {}])
+def test_preflight_rejects_a_non_string_claim_level(
+    tmp_path: Path, claim_level: object
+) -> None:
+    package = _package(
+        tmp_path / "package",
+        raw_members={
+            "plan.json": json.dumps(
+                {"observation_claim": {"claim_level": claim_level}}
+            ).encode()
+        },
+    )
+    request = fresh._pre_service_request(
+        _arguments(tmp_path, target="airbnb", package=package), model=_MODEL
+    )
+
+    with pytest.raises(fresh.PreflightRejected) as caught:
+        fresh.validate_pre_service(request)
+
+    assert caught.value.reason == "package_invalid"
 
 
 @pytest.mark.parametrize(

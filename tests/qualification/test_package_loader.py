@@ -20,6 +20,7 @@ from artifact_package_builder import V4, V5, V5_AUTHORING, write_artifact_packag
 from asago_orch.qualification.package_loader import (
     ArtifactPackageError,
     load_artifact_package,
+    reopen_package,
 )
 
 ORCH_ROOT = Path(__file__).resolve().parents[2]
@@ -132,6 +133,62 @@ def test_loader_refuses_a_v4_package_naming_the_version(tmp_path: Path) -> None:
         match="^unsupported artifact package schema version: artifact-package-v4$",
     ):
         load_artifact_package(root)
+
+
+def _in_memory_package():
+    """Build an unpublished package, as the consumer's writer does before writing."""
+
+    from asago_package import build_package
+
+    return build_package(
+        package_id="pkg-1",
+        scenario_id="SCN-1",
+        input_kind="scenario-handoff-v5",
+        source_digests={"input": "a" * 64},
+        members=_MEMBERS,
+        authoring=V5_AUTHORING,
+    )
+
+
+def test_reopen_package_loads_a_path_through_the_shared_loader(tmp_path: Path) -> None:
+    root = _write_package(tmp_path / "package")
+
+    reopened = reopen_package(root)
+
+    assert reopened is not None
+    assert reopened.root == root.resolve()
+    assert reopened.members == _MEMBERS
+
+
+def test_reopen_package_returns_the_package_its_root_still_holds(
+    tmp_path: Path,
+) -> None:
+    package = load_artifact_package(_write_package(tmp_path / "package"))
+
+    reopened = reopen_package(package)
+
+    assert reopened is not None
+    assert reopened.digest == package.digest
+    assert reopened.members == package.members
+
+
+def test_reopen_package_refuses_an_unpublished_package_with_no_root() -> None:
+    # The writer's in-memory value never passed the layout and member checks,
+    # and it has no root to reload, so execution refuses it.
+    with pytest.raises(
+        ArtifactPackageError,
+        match="^an unpublished package has no root; write it before execution$",
+    ):
+        reopen_package(_in_memory_package())
+
+
+def test_reopen_package_returns_none_when_the_package_changed_after_it_was_read(
+    tmp_path: Path,
+) -> None:
+    package = load_artifact_package(_write_package(tmp_path / "package"))
+    package.members["stimulus.json"] = b'{"user_text":"changed in memory"}\n'
+
+    assert reopen_package(package) is None
 
 
 def test_frozen_runtime_sources_do_not_import_consumer_authoring() -> None:

@@ -47,7 +47,6 @@ def test_absent_members_take_the_runtime_defaults(tmp_path: Path) -> None:
     [
         ({"observation_claim": {"claim_level": "reply"}}, "reply"),
         ({"observation_claim": {"claim_level": ""}}, ""),
-        ({"observation_claim": {"claim_level": 5}}, None),
         ({"observation_claim": "reply"}, None),
         (["reply"], None),
     ],
@@ -57,6 +56,18 @@ def test_claim_level_is_the_plan_string_or_none(
 ) -> None:
     # A reply claim needs judge.json, so every case carries one.
     assert _view(tmp_path / "p", plan=plan, judge={}).claim_level == expected
+
+
+def test_a_present_claim_level_that_is_not_a_string_is_a_refusal(
+    tmp_path: Path,
+) -> None:
+    # The view falls back to None only when the level is absent. A present
+    # level that is not a string is refused at the loader, so no view reads it.
+    with pytest.raises(
+        ArtifactPackageError,
+        match="^package plan.json observation_claim.claim_level must be a string$",
+    ):
+        _view(tmp_path / "p", plan={"observation_claim": {"claim_level": 5}}, judge={})
 
 
 def test_runtime_contract_prefers_inputs_then_plan_then_manifest(
