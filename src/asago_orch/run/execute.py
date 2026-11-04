@@ -1214,7 +1214,7 @@ def _require_interpreter_for_slot(
 def _slot_source(tool: Tool, plan: _ItemPlan) -> str | None:
     """Return what holds an item's ``{tool_python}`` command, or None.
 
-    With adapt, the template's ``tool-bundle-v1`` commands decide, by the rule
+    With adapt, the template's ``tool-bundle`` commands decide, by the rule
     ``fill_tool_python`` applies; a MiDojo episode always runs in MiDojo's
     interpreter. Without adapt the launcher compiles each
     template, so the tool's registration says whether that command runs the

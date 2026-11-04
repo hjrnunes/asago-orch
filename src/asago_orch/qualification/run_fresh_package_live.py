@@ -1426,7 +1426,7 @@ class _LiveRunCapture:
         """Fail the run before the tool starts when the bundle is another package's.
 
         The ``package_digest`` the concrete bundle names (its
-        ``tool-bundle-v1`` manifest, or a MiDojo injection spec's
+        ``tool-bundle`` manifest, or a MiDojo injection spec's
         ``injection-spec.json``, through the entry's ``bundled_package_digest``)
         must be the digest of
         the package the launcher loaded and verified; a template compiled

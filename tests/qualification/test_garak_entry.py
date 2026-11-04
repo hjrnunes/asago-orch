@@ -1003,6 +1003,31 @@ def test_a_template_without_a_requires_list_is_an_adapter_failure(
         entry.requires(Path("/pkg"))
 
 
+@pytest.mark.parametrize(
+    ("field", "name"),
+    [("requires", "tool-bundle-v1"), ("values_required", "tool-bundle-v2")],
+)
+def test_a_template_names_its_value_list_under_either_field(
+    tmp_path: Path,
+    field: str,
+    name: str,
+) -> None:
+    template = tmp_path / name
+    template.mkdir()
+    (template / "bundle.json").write_text(json.dumps({field: ["model", "mcp_url"]}))
+    entry = GarakEntry(
+        adapter=Path("a"),
+        tool_python=Path("p"),
+        tool_revision="r",
+        adapter_revision=None,
+        work=tmp_path,
+        runner=_Runner(),
+        template=template,
+    )
+
+    assert entry.requires(Path("/pkg")) == ["model", "mcp_url"]
+
+
 # The consumer adapter's IPI template: the planted-package mode of this tool.
 IPI_TEMPLATE = "garak-ipi-episode"
 IPI_ENTRYPOINT = [

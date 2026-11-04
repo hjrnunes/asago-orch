@@ -183,6 +183,16 @@ def test_a_garak_bundle_labels_the_probe_and_the_detector_from_its_plugins() -> 
     assert "Revision >=968cc224" in text
 
 
+def test_a_v2_manifest_states_its_conversation_mode() -> None:
+    files = garak_bundle_files("SCN-004", reply=True, sequential=True)
+    manifest = files["bundle.json"]
+    manifest["conversation_mode"] = manifest.pop("delivery")
+
+    text = _visible(bundle_panel(Bundle("garak", "SCN-004", files)))
+
+    assert "Delivery sequential" in text
+
+
 def test_a_garak_tool_call_bundle_shows_the_condition_as_a_sentence() -> None:
     panel = bundle_panel(_garak("SCN-001", reply=False, sequential=False))
     text = _visible(panel)

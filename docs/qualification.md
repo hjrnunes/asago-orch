@@ -172,7 +172,7 @@ differs (`package_digest_mismatch`, before any service starts), and
 `package_digest_verified: true`. A manifest that names no digest adds no flag;
 the package loader then rejects the package. After the entry builds the
 bundle, and before the tool runs, the launcher compares the `package_digest`
-the bundle names (`bundle.json`, required by `tool-bundle-v1`, or a MiDojo
+the bundle names (`bundle.json`, required by `tool-bundle`, or a MiDojo
 injection spec's `injection-spec.json`, or a pre-rename `episode.json`,
 through the entry's `bundled_package_digest`) with
 the package's digest. A bundle compiled from another package, or from an earlier
