@@ -25,9 +25,11 @@ from asago_orch.qualification import midojo_episode_runner as runner
 
 ROOT = Path(__file__).resolve().parents[2]
 CONTRACT = ROOT / "contracts/midojo-delivery"
-SCHEMA = CONTRACT / "midojo-delivery-v1.schema.json"
+SCHEMA = CONTRACT / "midojo-delivery-v1" / "schema.json"
 EMITTED = json.loads(
-    (CONTRACT / "midojo-delivery-v1/valid/emitted.json").read_text(encoding="utf-8")
+    (CONTRACT / "midojo-delivery-v1" / "cases" / "valid" / "emitted.json").read_text(
+        encoding="utf-8"
+    )
 )
 # The candidates orch reserves for an unmanaged item's interceptor, in range.
 INTERCEPTOR_PORTS = [18301, 18302, 18303]
