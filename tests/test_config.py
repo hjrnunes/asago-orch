@@ -1295,6 +1295,7 @@ def test_contract_roots_point_into_the_configured_repositories(
         "tool-call-condition": ("producer", "consumer"),
         "execution-receipt": ("consumer", "orch"),
         "midojo-delivery": ("consumer", "orch"),
+        "tool-bundle": ("consumer", "orch"),
         "runtime-context": ("consumer", "orch"),
         "policy-coverage": ("producer", "orch"),
         "attack-flow": ("producer", "orch"),

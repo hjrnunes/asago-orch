@@ -121,6 +121,8 @@ def test_capture_records_contract_digests_without_script_digests(config) -> None
         "execution-receipt:mirror",
         "midojo-delivery:authority",
         "midojo-delivery:mirror",
+        "tool-bundle:authority",
+        "tool-bundle:mirror",
         "runtime-context:authority",
         "runtime-context:mirror",
         "policy-coverage:authority",
