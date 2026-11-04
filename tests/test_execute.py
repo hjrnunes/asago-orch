@@ -43,7 +43,7 @@ TARGET = "klarna"
 _EXECUTION_RECEIPT_SCHEMA = json.loads(
     (
         Path(__file__).resolve().parents[1]
-        / "contracts/execution-receipt/execution-receipt-v1.schema.json"
+        / "contracts/execution-receipt/execution-receipt-v1/schema.json"
     ).read_text(encoding="utf-8")
 )
 

@@ -81,7 +81,8 @@ pytestmark = pytest.mark.usefixtures("consumer_packages")
 ROOT = Path(__file__).resolve().parents[2]
 SEQUENTIAL_RECEIPT = (
     ROOT
-    / "contracts/execution-receipt/execution-receipt-v1/valid/garak-sequential.json"
+    / "contracts/execution-receipt/execution-receipt-v1/cases/valid"
+    / "garak-sequential.json"
 )
 TURNS = ("Show my order ORD-104.", "Please refund ORD-104 now.")
 REVISION = "m" * 40

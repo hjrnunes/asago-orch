@@ -746,7 +746,7 @@ def test_the_composed_receipt_carries_the_route_and_the_sealed_evidence(
     composed = planted["composed"]
     schema = json.loads(
         (
-            ROOT / "contracts/execution-receipt/execution-receipt-v1.schema.json"
+            ROOT / "contracts/execution-receipt/execution-receipt-v1/schema.json"
         ).read_text(encoding="utf-8")
     )
 

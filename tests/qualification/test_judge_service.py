@@ -49,7 +49,7 @@ from asago_orch.run.receipts import classify
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = json.loads(
-    (ROOT / "contracts/execution-receipt/execution-receipt-v1.schema.json").read_text()
+    (ROOT / "contracts/execution-receipt/execution-receipt-v1/schema.json").read_text()
 )
 
 # The consumer prepares each package, as it does for a run.
