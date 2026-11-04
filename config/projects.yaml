@@ -144,9 +144,12 @@ tools:
     # that run as `release_lost` while the sealed verdict and capture stand.
     # 2adf4194 retires the tool-call-condition v1 detector assets: the fork's
     # tests read the v2 vectors only, and the detectors themselves do not change.
+    # 7b80e4d2 refreshes Garak's byte copy of MiDojo's inconclusive vectors after
+    # MiDojo renamed an outcome's `probe_key` to `slot_key`; the probes,
+    # detectors and generator do not change.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: 2adf419410540e53d87b950708a45f178370559e
+    revision: 7b80e4d2af0c26e544aefef282b6df5485c01bb3
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -176,9 +179,17 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 9e1f90f, which retires the tool-call-condition v1
-    # fixtures: the harness tests read the v2 vectors only, and neither the
-    # control plane nor the runner changes.
+    # the fork's asago/main at 24b0b23: an outcome's `probe_key` is `slot_key`
+    # in the sealed result, the delivery fact, the exposure item and the SDK's
+    # `InjectionOutcome`, while a reader still accepts `probe_key` from a v1
+    # record. `midojo-delivery-v2` and `execution-receipt-v2` name `slot_key`.
+    # The pinned interpreter serves the vectors again after the rename, and
+    # Garak's copy moved with them (7b80e4d2).
+    #
+    # Before it, at 162233f: c6ca89b moved the Garak-ported rubric judge into
+    # `midojo_sdk.rubric_judge` (stdlib only, the same PROMPT_VERSION and the same
+    # request and verdict bytes), and 162233f pinned the console goldens to a
+    # fixed height. Neither changes a delivery record or a receipt.
     #
     # Before it, at 6198645 (the head after M5b's held-request fix): a
     # request held at a binding's `/b/<id>/mcp` before `bound` answers 401, never
@@ -426,10 +437,12 @@ tools:
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
     # effect, and names every route's effect outcome for every case; 9e1f90f
-    # retires the tool-call-condition v1 fixtures; 162233f moves the
+    # retires the tool-call-condition v1 fixtures; c6ca89b moves the
     # Garak-ported rubric judge into `midojo_sdk.rubric_judge`, stdlib only,
-    # with the same PROMPT_VERSION and the same request and verdict bytes).
-    revision: 162233f0910e5566c48d285a4b2401a2bdc5387c
+    # with the same PROMPT_VERSION and the same request and verdict bytes;
+    # 162233f pins the console goldens to a fixed height; 24b0b23 renames an
+    # outcome's `probe_key` to `slot_key` and keeps a reader for the old key).
+    revision: 24b0b239aa1a534c2e6da8d1134d0f0a8900add3
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
