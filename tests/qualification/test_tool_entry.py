@@ -117,7 +117,7 @@ def test_a_conforming_entry_passes_the_helper(tmp_path: Path) -> None:
     )
 
     assert isinstance(entry, ToolEntry)
-    assert _check(entry, tmp_path)["schema_version"] == "execution-receipt-v1"
+    assert _check(entry, tmp_path)["schema_version"] == "execution-receipt-v2"
 
 
 @pytest.mark.parametrize(
@@ -142,7 +142,7 @@ def test_a_conforming_entry_passes_the_helper(tmp_path: Path) -> None:
         ),
         (_Entry(files=()), "native"),
         (_Entry(files=(tool_entry.FileNative(()),)), "native"),
-        (_Entry(receipt={"schema_version": "execution-receipt-v1"}), "schema"),
+        (_Entry(receipt={"schema_version": "execution-receipt-v2"}), "schema"),
         (_Entry(value_names="model"), "requires"),
         (_Entry(value_names=["model", 3]), "requires"),
         (_Entry(value_names=["model", "model"]), "requires"),

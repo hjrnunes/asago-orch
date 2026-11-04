@@ -3,7 +3,7 @@
 The consumer's adapter for a tool (``asago-bundle-<tool>``) compiles a package
 into a bundle template, instantiates the template into a concrete bundle for
 one run against the target, and parses what the tool left into an
-``execution-receipt-v1`` document. A tool's entry subclasses ``BundleEntry``
+``execution-receipt-v2`` document. A tool's entry subclasses ``BundleEntry``
 to add its phases, environment and native files; orch reads only the receipt
 document, never a tool's own format.
 

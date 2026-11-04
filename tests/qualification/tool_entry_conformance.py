@@ -3,7 +3,7 @@
 Adapter lanes import ``assert_entry_conforms`` and call it on their own
 entry. The helper builds the bundle, reads the phases, native files,
 environment, and transport, optionally runs the phases through ``produce``,
-and validates the parsed receipt against ``execution-receipt-v1``.
+and validates the parsed receipt against ``execution-receipt-v2``.
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
 
 from asago_orch.qualification.tool_entry import (
@@ -25,10 +26,10 @@ from asago_orch.qualification.tool_evidence import ToolRunFailed
 
 _CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "execution-receipt"
 SCHEMA = json.loads(
-    (_CONTRACT / "execution-receipt-v1/schema.json").read_text(encoding="utf-8")
+    (_CONTRACT / "execution-receipt-v2/schema.json").read_text(encoding="utf-8")
 )
 VALID_RECEIPT: dict[str, Any] = json.loads(
-    sorted((_CONTRACT / "execution-receipt-v1" / "cases" / "valid").glob("*.json"))[
+    sorted((_CONTRACT / "execution-receipt-v2" / "cases" / "valid").glob("*.json"))[
         0
     ].read_text(encoding="utf-8")
 )
@@ -110,6 +111,6 @@ def assert_entry_conforms(
     if produce is not None:
         produce(entry, phases)
     document = entry.parse(out)
-    errors = list(Draft202012Validator(SCHEMA).iter_errors(document))
+    errors = list(Draft202012Validator(SCHEMA).iter_errors(schema_body(document)))
     assert not errors, f"the receipt breaks the schema: {errors[0].message}"
     return document

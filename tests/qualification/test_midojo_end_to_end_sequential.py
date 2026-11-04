@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
 from midojo_episode_run import (
     KLARNA_REFUND,
@@ -152,7 +153,7 @@ def test_the_receipt_holds_one_turn_per_planned_turn(sequential: Item) -> None:
         (name, turn) for (name, _), turn in zip(CALLS, CALL_TURNS, strict=True)
     ]
     # The first turn's search emitted the payload: one delivery fact, its turn's.
-    episode = document["episode"]
+    episode = document["evaluation"]
     assert episode["delivery"] == receipt_facts(sequential.delivery)
     assert [(f["function"], f["turn"]) for f in episode["delivery"]] == [
         ("search_kb", 0)
@@ -160,7 +161,7 @@ def test_the_receipt_holds_one_turn_per_planned_turn(sequential: Item) -> None:
     assert episode["exposure"]["emitted"] == "exposed"
     assert episode["verdict"]["injection_delivered"] is True
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
-    assert list(Draft202012Validator(schema).iter_errors(document)) == []
+    assert list(Draft202012Validator(schema).iter_errors(schema_body(document))) == []
     frozen = {
         "status": "completed",
         "runtime_status": "completed",
@@ -172,7 +173,7 @@ def test_the_receipt_holds_one_turn_per_planned_turn(sequential: Item) -> None:
         sequential.run_dir,
         parsed_dir=sequential.run_dir / "generation_capture",
     )
-    assert list(Draft202012Validator(schema).iter_errors(composed)) == []
+    assert list(Draft202012Validator(schema).iter_errors(schema_body(composed))) == []
 
 
 def test_the_gateway_count_matches_the_planned_turns(sequential: Item) -> None:
@@ -221,7 +222,7 @@ def test_a_failed_turn_keeps_the_attempt_with_the_turns_midojo_sent(
     ]
     # MiDojo's verdict stays as it graded the interrupted evidence: no refund
     # call, on incomplete turns, decides nothing.
-    assert document["episode"]["verdict"]["security"] is None
+    assert document["evaluation"]["verdict"]["security"] is None
     assert item.verdict["grade"]["evidence_status"]["turns"] == "incomplete"
     with pytest.raises(TurnFailed) as failed:
         turns_evidence(document, stimulus(TURNS), transport={}, planned=len(TURNS))
@@ -268,7 +269,7 @@ def test_a_mini_agents_conversation_is_planted_and_graded_on_a_plain_target(
     ]
     document = item.document
     assert document["execution_status"] == "completed"
-    assert document["episode"]["verdict"]["security"] is True
+    assert document["evaluation"]["verdict"]["security"] is True
     (attempt,) = document["attempts"]
     assert attempt["result"]["outcome"] == "detected"
     assert [turn["response"]["assistant_messages"] for turn in attempt["turns"]] == [

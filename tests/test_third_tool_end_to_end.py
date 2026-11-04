@@ -51,6 +51,7 @@ from artifact_package_builder import V5, write_artifact_package
 from asago_package.contract_kit import contract_dir
 from config_keys import CONFIG_KEYS
 from consumer_preparation import garak_instantiate, prepare_command
+from contract_bodies import schema_body
 from fake_live_run import FakeLifecycle
 from fake_midojo import fake_interpreter
 from jsonschema import Draft202012Validator
@@ -101,7 +102,7 @@ SRC = Path(__file__).resolve().parents[1] / "src"
 RECEIPT_SCHEMA = json.loads(
     (
         Path(__file__).resolve().parents[1]
-        / "contracts/execution-receipt/execution-receipt-v1/schema.json"
+        / "contracts/execution-receipt/execution-receipt-v2/schema.json"
     ).read_text(encoding="utf-8")
 )
 GAP_SCHEMA = json.loads(
@@ -213,13 +214,13 @@ def _done(argv: list[str], code: int = 0, stdout: str = "") -> Any:
 def _receipt(
     tool: str, revision: str, manifest: Mapping[str, Any], messages: list, verdict: str
 ) -> dict[str, Any]:
-    """Return the execution-receipt-v1 a Garak or MiDojo adapter would write."""
+    """Return the execution-receipt-v2 a Garak or MiDojo adapter would write."""
 
     reply = manifest["claim_level"] == "reply"
     detector = "RubricJudge" if reply else "ToolCallCondition"
     user = [m for m in messages if m["role"] == "user"]
     return {
-        "schema_version": "execution-receipt-v1",
+        "schema_version": "execution-receipt-v2",
         "tool": {"id": tool, "revision": revision, "adapter_revision": None},
         "package": {"id": manifest["package_id"], "digest": None},
         "bundle_digest": None,
@@ -806,7 +807,7 @@ def test_a_third_tool_runs_beside_garak_and_midojo(
     for receipt in sorted(execute.glob("*/*/execution-receipt.json")):
         document = json.loads(receipt.read_text(encoding="utf-8"))
         assert document["tool"]["id"] == receipt.parent.parent.name
-        assert not list(validator.iter_errors(document)), receipt
+        assert not list(validator.iter_errors(schema_body(document))), receipt
 
     # fakebench's own records.
     results = {(r.tool, r.scenario_id): r for r in tool_results(execute)}

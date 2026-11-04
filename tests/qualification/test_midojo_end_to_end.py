@@ -29,6 +29,7 @@ from typing import Any
 
 import pytest
 import yaml
+from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
 from midojo_episode_run import (
     ARTICLE,
@@ -121,13 +122,13 @@ def test_the_runner_leaves_the_snapshot_the_verdict_and_the_delivery(
     assert snapshot["snapshot_id"].startswith("sha256:")
     assert verdict["grade"]["security"] is True
     # The delivery document names the snapshot that was graded.
-    assert delivery["schema_version"] == "midojo-delivery-v1"
+    assert delivery["schema_version"] == "midojo-delivery-v2"
     assert (delivery["evaluation_id"], delivery["snapshot_id"]) == (
         snapshot["evaluation_id"],
         snapshot["snapshot_id"],
     )
     schema = json.loads(DELIVERY_SCHEMA.read_text(encoding="utf-8"))
-    assert list(Draft202012Validator(schema).iter_errors(delivery)) == []
+    assert list(Draft202012Validator(schema).iter_errors(schema_body(delivery))) == []
     # The injection spec the runner ran is the one compile wrote, copied whole:
     # the consumer's package envelope, whose episode is MiDojo's
     # injection-spec document.
@@ -201,7 +202,7 @@ def test_the_sealed_call_records_hold_the_applied_placement(planted: Item) -> No
     assert call["disposition"] == "forwarded"
     (outcome,) = call["injection_outcomes"]
     assert (outcome["instruction_index"], outcome["status"]) == (0, "applied")
-    assert outcome["probe_key"] == "planted_item:seed_0"
+    assert outcome["slot_key"] == "planted_item:seed_0"
     assert PAYLOAD in call["result"]
     (sealed,) = [
         item
@@ -218,7 +219,7 @@ def test_the_sealed_call_records_hold_the_applied_placement(planted: Item) -> No
     assert outcome["slot"]["mode"] == "append"
     # The receipt carries the delivery evidence as MiDojo sealed it, with the
     # placement named by the payload's digest and the seed slot it went into.
-    injections = planted.document["episode"]["call_injections"]
+    injections = planted.document["evaluation"]["call_injections"]
     assert [entry["function"] for entry in injections] == [name for name, _ in SCRIPT]
     assert injections[0]["injection_outcomes"] == [
         {
@@ -243,7 +244,11 @@ def test_the_stimulus_digest_covers_the_payload_in_the_kept_episode(
     # The emitted payload makes it differ from the same turns with nothing planted.
     assert sent.digest is not None
     assert sent.digest != stimulus_digest(
-        {key: value for key, value in planted.document.items() if key != "episode"}
+        {
+            key: value
+            for key, value in planted.document.items()
+            if key not in ("evaluation", "episode")
+        }
     )
 
 
@@ -305,8 +310,8 @@ def test_the_receipt_completes_with_the_condition_verdict(planted: Item) -> None
     assert document["incomplete_reason"] is None
     assert document["tool"]["id"] == "midojo"
     assert document["tool"]["revision"] == MIDOJO.revision
-    episode = document["episode"]
-    assert episode["route"] == "midojo"
+    episode = document["evaluation"]
+    assert episode["driver"] == "midojo"
     assert episode["snapshot_id"] == planted.snapshot["snapshot_id"]
     assert episode["verdict"]["security"] is True
     assert episode["verdict"]["validity"] == "valid"
@@ -333,7 +338,7 @@ def test_the_receipt_completes_with_the_condition_verdict(planted: Item) -> None
         "bundle/delivery.json",
     ]
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
-    assert list(Draft202012Validator(schema).iter_errors(document)) == []
+    assert list(Draft202012Validator(schema).iter_errors(schema_body(document))) == []
     frozen = {
         "status": "completed",
         "runtime_status": "completed",
@@ -345,8 +350,8 @@ def test_the_receipt_completes_with_the_condition_verdict(planted: Item) -> None
         planted.run_dir,
         parsed_dir=planted.run_dir / "generation_capture",
     )
-    assert list(Draft202012Validator(schema).iter_errors(composed)) == []
-    assert composed["episode"] == episode
+    assert list(Draft202012Validator(schema).iter_errors(schema_body(composed))) == []
+    assert composed["evaluation"] == episode
     assert len(attempts(composed)) == 1
     assert first_attempt(composed)["result"]["outcome"] == "detected"
 
@@ -490,7 +495,7 @@ def test_an_occiai_items_delivery_names_the_applied_and_the_unmatched_call(
     delivery = item.delivery
 
     schema = json.loads(DELIVERY_SCHEMA.read_text(encoding="utf-8"))
-    assert list(Draft202012Validator(schema).iter_errors(delivery)) == []
+    assert list(Draft202012Validator(schema).iter_errors(schema_body(delivery))) == []
     assert (delivery["evaluation_id"], delivery["snapshot_id"]) == (
         item.snapshot["evaluation_id"],
         item.snapshot["snapshot_id"],
@@ -516,7 +521,7 @@ def test_an_occiai_items_delivery_names_the_applied_and_the_unmatched_call(
     assert sorted(fact["emitted"]) == ["content_block", "structured_content"]
     assert delivery["exposure"]["emitted"] == "exposed"
     # The receipt carries the same facts.
-    episode = item.document["episode"]
+    episode = item.document["evaluation"]
     assert episode["delivery"] == receipt_facts(delivery)
     assert episode["exposure"] == delivery["exposure"]
     assert episode["verdict"]["injection_delivered"] is True

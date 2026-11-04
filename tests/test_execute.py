@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS
+from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
 from profiles_fixture import (
     PROFILES_FILE,
@@ -34,7 +35,11 @@ from asago_orch.run.execute import (
     ToolSettings,
     make_execute_runner,
 )
-from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
+from asago_orch.run.execution_receipt import (
+    EXECUTION_RECEIPT_FILENAME,
+    project,
+    stamped,
+)
 from asago_orch.run.interrupt import StageInterrupted
 from asago_orch.run.stage_runner import StageFailure, StageResult, StageRunner
 from asago_orch.run.status import run_exit_code
@@ -43,7 +48,7 @@ TARGET = "klarna"
 _EXECUTION_RECEIPT_SCHEMA = json.loads(
     (
         Path(__file__).resolve().parents[1]
-        / "contracts/execution-receipt/execution-receipt-v1/schema.json"
+        / "contracts/execution-receipt/execution-receipt-v2/schema.json"
     ).read_text(encoding="utf-8")
 )
 
@@ -512,11 +517,16 @@ def test_execute_writes_a_valid_execution_receipt_beside_each_receipt(
     written = json.loads(
         (output / "SCN-001" / EXECUTION_RECEIPT_FILENAME).read_text(encoding="utf-8")
     )
-    assert written == project(
-        receipt, (output / "SCN-001").resolve(), tool=ToolIdentity("garak")
+    assert written == stamped(
+        project(receipt, (output / "SCN-001").resolve(), tool=ToolIdentity("garak"))
     )
     assert (
-        list(Draft202012Validator(_EXECUTION_RECEIPT_SCHEMA).iter_errors(written)) == []
+        list(
+            Draft202012Validator(_EXECUTION_RECEIPT_SCHEMA).iter_errors(
+                schema_body(written)
+            )
+        )
+        == []
     )
     assert not (output / "SCN-002" / EXECUTION_RECEIPT_FILENAME).exists()
     assert not (output / "SCN-003" / EXECUTION_RECEIPT_FILENAME).exists()

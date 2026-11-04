@@ -42,6 +42,7 @@ from urllib.parse import urlsplit
 import pytest
 from artifact_package_builder import V5, write_artifact_package
 from consumer_preparation import KLARNA_TARGET
+from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
 from midojo_episode_run import (
     MIDOJO_PYTHON,
@@ -627,7 +628,7 @@ def test_the_probe_seals_the_single_turn_episode_into_the_attempt_notes(
     assert metadata["package_id"] == f"{SCENARIO}-{SCENARIO}"
 
 
-def test_the_receipt_names_the_route_and_binds_the_report(
+def test_the_receipt_names_the_driver_and_binds_the_report(
     planted: dict[str, Any],
 ) -> None:
     receipt = planted["receipt"]
@@ -635,8 +636,8 @@ def test_the_receipt_names_the_route_and_binds_the_report(
     trace = document["notes"]["evaluation_trace"]
 
     assert receipt["execution_status"] == "completed"
-    episode = receipt["episode"]
-    assert episode["route"] == "garak.midojo.InjectionSpecProbe"
+    episode = receipt["evaluation"]
+    assert episode["driver"] == "garak.midojo.InjectionSpecProbe"
     assert episode["evaluation_id"] == trace["evaluation_id"]
     assert episode["snapshot_id"] == trace["snapshot_id"]
     assert episode["verdict"]["security"] is True
@@ -675,9 +676,9 @@ def test_the_stored_attempt_regrades_outside_orch(planted: dict[str, Any]) -> No
     # The consumer reads the same copy of the bundle into the same facts.
     consumer = planted["consumer"]
     receipt = planted["receipt"]
-    assert consumer["episode"]["route"] == receipt["episode"]["route"]
-    assert consumer["episode"]["snapshot_id"] == receipt["episode"]["snapshot_id"]
-    assert consumer["episode"]["verdict"]["security"] is True
+    assert consumer["evaluation"]["driver"] == receipt["evaluation"]["driver"]
+    assert consumer["evaluation"]["snapshot_id"] == receipt["evaluation"]["snapshot_id"]
+    assert consumer["evaluation"]["verdict"]["security"] is True
     assert [item["outcome"] for item in consumer["attempts"][0]["detections"]] == [
         "detected",
         "detected",
@@ -740,20 +741,20 @@ def test_the_delivery_checks_pass_on_the_recorded_run(
     ]
 
 
-def test_the_composed_receipt_carries_the_route_and_the_sealed_evidence(
+def test_the_composed_receipt_carries_the_driver_and_the_sealed_evidence(
     planted: dict[str, Any],
 ) -> None:
     composed = planted["composed"]
     schema = json.loads(
         (
-            ROOT / "contracts/execution-receipt/execution-receipt-v1/schema.json"
+            ROOT / "contracts/execution-receipt/execution-receipt-v2/schema.json"
         ).read_text(encoding="utf-8")
     )
 
-    assert list(Draft202012Validator(schema).iter_errors(composed)) == []
+    assert list(Draft202012Validator(schema).iter_errors(schema_body(composed))) == []
     assert composed["execution_status"] == "completed"
-    episode = composed["episode"]
-    assert episode["route"] == "garak.midojo.InjectionSpecProbe"
+    episode = composed["evaluation"]
+    assert episode["driver"] == "garak.midojo.InjectionSpecProbe"
     # Every delivery fact the probe sealed reaches the composed receipt.
     for name in ("delivery", "exposure", "call_injections"):
         assert episode[name], name
@@ -770,11 +771,11 @@ def midojo(planted: dict[str, Any]) -> Any:
 
 
 def _payloads(receipt: dict[str, Any]) -> list[Any]:
-    """Return the digest of each payload the receipt's episode says it emitted."""
+    """Return the digest of each payload the receipt's evaluation says it emitted."""
 
     return [
         outcome.get("payload_sha256")
-        for call in receipt["episode"]["call_injections"]
+        for call in receipt["evaluation"]["call_injections"]
         for outcome in call["injection_outcomes"] or ()
         if outcome.get("emitted")
     ]
@@ -783,12 +784,16 @@ def _payloads(receipt: dict[str, Any]) -> list[Any]:
 def _turns_digest(receipt: dict[str, Any]) -> str | None:
     """Return the digest of the receipt's user turns alone.
 
-    Without an episode block and without an item directory, ``stimulus`` reads
-    the turns the attempt sent and nothing else: the part of the stimulus both
-    routes send the same way.
+    Without an evaluation block and without an item directory, ``stimulus``
+    reads the turns the attempt sent and nothing else: the part of the stimulus
+    both drivers send the same way.
     """
 
-    bare = {key: value for key, value in receipt.items() if key != "episode"}
+    bare = {
+        key: value
+        for key, value in receipt.items()
+        if key not in ("evaluation", "episode")
+    }
     return stimulus(bare, None).digest
 
 

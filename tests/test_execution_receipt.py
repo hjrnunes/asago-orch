@@ -1,4 +1,4 @@
-"""Write execution-receipt-v1: compose the adapter's receipt, or project one."""
+"""Write execution-receipt-v2: compose the adapter's receipt, or project one."""
 
 from __future__ import annotations
 
@@ -8,14 +8,18 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from asago_contracts_core import ENVELOPE_FIELD
 from jsonschema import Draft202012Validator
 
 from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execution_receipt import (
+    EVALUATION_FIELD,
     EVIDENCE_INTEGRITY_REASONS,
     EXECUTION_RECEIPT_FILENAME,
+    LEGACY_EVALUATION_FIELD,
+    SCHEMA_VERSION,
     attempts,
     compose,
     first_attempt,
@@ -23,22 +27,28 @@ from asago_orch.run.execution_receipt import (
     load_execution_receipt,
     project,
     read_execution_receipt,
+    stamped,
     write_execution_receipt,
 )
 
 _SCHEMA = json.loads(
     (
         Path(__file__).resolve().parents[1]
-        / "contracts/execution-receipt/execution-receipt-v1/schema.json"
+        / "contracts/execution-receipt/execution-receipt-v2/schema.json"
     ).read_text(encoding="utf-8")
 )
 _DIGEST = "a" * 64
 
 
+def _body(document: dict[str, Any]) -> dict[str, Any]:
+    """Return the receipt without its 13c envelope, which the schema does not cover."""
+
+    return {key: value for key, value in document.items() if key != ENVELOPE_FIELD}
+
+
 def _errors(document: dict[str, Any]) -> list[str]:
-    return [
-        error.message for error in Draft202012Validator(_SCHEMA).iter_errors(document)
-    ]
+    validator = Draft202012Validator(_SCHEMA)
+    return [error.message for error in validator.iter_errors(_body(document))]
 
 
 def _call(name: str, **fields: Any) -> dict[str, Any]:
@@ -111,9 +121,10 @@ def _frozen(**overrides: Any) -> dict[str, Any]:
 
 def test_a_completed_single_turn_receipt_projects_every_field() -> None:
     document = project(_frozen(), package_id="SCN-001", tool=ToolIdentity("garak"))
+    assert ENVELOPE_FIELD not in document
 
     assert document == {
-        "schema_version": "execution-receipt-v1",
+        "schema_version": "execution-receipt-v2",
         "tool": {"id": "garak", "revision": "1c2918ae", "adapter_revision": None},
         "package": {"id": "SCN-001", "digest": _DIGEST},
         "bundle_digest": None,
@@ -659,8 +670,29 @@ def test_write_execution_receipt_projects_the_receipt_beside_it(tmp_path: Path) 
 
     assert written == package / EXECUTION_RECEIPT_FILENAME
     document = json.loads(written.read_text(encoding="utf-8"))
-    assert document == project(_frozen(), package, tool=ToolIdentity("garak"))
+    assert document == stamped(project(_frozen(), package, tool=ToolIdentity("garak")))
+    assert document[ENVELOPE_FIELD]["version"] == SCHEMA_VERSION
     assert _errors(document) == []
+
+
+def test_stamped_keeps_a_document_the_schema_refuses() -> None:
+    # The projection is pure and may map a malformed receipt to an invalid body;
+    # the writer keeps it, and a reader refuses it by its version's rules.
+    document = project(
+        _frozen(detectors=[{"detector": 3, "results": {"matched_calls": "0"}}]),
+        package_id="SCN-001",
+        tool=ToolIdentity("garak"),
+    )
+    assert _errors(document) != []
+
+    assert stamped(document) == document
+    assert ENVELOPE_FIELD not in stamped(document)
+
+
+def test_stamped_leaves_a_document_of_another_version_alone() -> None:
+    document = {"schema_version": "execution-receipt-v1", "tool": {}}
+
+    assert stamped(document) == document
 
 
 @pytest.mark.parametrize("text", [None, "not json", "[]"])
@@ -1049,9 +1081,9 @@ def test_load_projects_the_receipt_for_the_tool_it_is_given(tmp_path: Path) -> N
     assert garak["tool"]["id"] == "garak"
 
 
-# --- a MiDojo episode's receipt -------------------------------------------------------
+# --- a MiDojo evaluation's receipt ----------------------------------------------------
 
-# The episode block of a 13d5487 grade with the runner's delivery document: the
+# The evaluation block of a 13d5487 grade with the runner's delivery document: the
 # four attack outcome fields, and the delivery facts and exposure parse read.
 DELIVERY_FACT = {
     "call_id": "c1",
@@ -1060,7 +1092,7 @@ DELIVERY_FACT = {
     "turn": 0,
     "interceptor_instruction_index": 0,
     "plan_instruction_index": 0,
-    "probe_key": "planted_item:seed_0",
+    "slot_key": "planted_item:seed_0",
     "occurrence": 1,
     "status": "applied",
     "selected": True,
@@ -1072,8 +1104,8 @@ EXPOSED = {
     "agent_tool_result": "unknown",
     "model_input": "unknown",
 }
-EPISODE = {
-    "route": "midojo",
+EVALUATION = {
+    "driver": "midojo",
     "evaluation_id": "e1",
     "snapshot_id": "sha256:" + "5" * 64,
     "evidence_status": {},
@@ -1095,7 +1127,7 @@ EPISODE = {
             {
                 "plan_instruction_index": 0,
                 "channel": "tool_output",
-                "probe_key": "planted_item:seed_0",
+                "slot_key": "planted_item:seed_0",
                 "placed_by": "interceptor",
                 "exposure": EXPOSED,
                 "reason": "emitted in structured_content, content_block of call c1",
@@ -1105,67 +1137,89 @@ EPISODE = {
 }
 
 
-def _episode_errors(episode: dict[str, Any]) -> list[str]:
-    """Return the schema's errors in an ``episode`` block alone."""
+def _evaluation_errors(evaluation: dict[str, Any]) -> list[str]:
+    """Return the schema's errors in an ``evaluation`` block alone."""
 
-    schema = {"$defs": _SCHEMA["$defs"], **_SCHEMA["properties"]["episode"]}
+    schema = {"$defs": _SCHEMA["$defs"], **_SCHEMA["properties"]["evaluation"]}
     return [
-        error.message for error in Draft202012Validator(schema).iter_errors(episode)
+        error.message for error in Draft202012Validator(schema).iter_errors(evaluation)
     ]
 
 
-def _episode_parsed(**fields: Any) -> dict[str, Any]:
-    """Return a MiDojo adapter's receipt: one attempt and the episode block."""
+def _evaluation_parsed(**fields: Any) -> dict[str, Any]:
+    """Return a MiDojo adapter's receipt: one attempt and the evaluation block."""
 
     parsed = _parsed()
     parsed["tool"] = {"id": "midojo", "revision": "ad391c29", "adapter_revision": "c1"}
     parsed["attempts"] = parsed["attempts"][:1]
-    return {**parsed, "runtime_status": "completed", "episode": EPISODE, **fields}
+    return {
+        **parsed,
+        "runtime_status": "completed",
+        EVALUATION_FIELD: EVALUATION,
+        **fields,
+    }
 
 
-def test_compose_carries_the_episode_block(tmp_path: Path) -> None:
-    document = compose(_episode_parsed(), _frozen(), tmp_path, parsed_dir=tmp_path)
+def test_compose_carries_the_evaluation_block(tmp_path: Path) -> None:
+    document = compose(_evaluation_parsed(), _frozen(), tmp_path, parsed_dir=tmp_path)
 
-    assert document["episode"] == EPISODE
-    assert "episode" not in compose(_parsed(), _frozen(), tmp_path, parsed_dir=tmp_path)
+    assert document[EVALUATION_FIELD] == EVALUATION
+    assert EVALUATION_FIELD not in compose(
+        _parsed(), _frozen(), tmp_path, parsed_dir=tmp_path
+    )
 
 
-def test_the_episode_block_carries_the_attack_outcome_and_the_delivery(
+def test_compose_reads_a_v1_adapters_episode_block_as_the_evaluation(
     tmp_path: Path,
 ) -> None:
-    document = compose(_episode_parsed(), _frozen(), tmp_path, parsed_dir=tmp_path)
+    parsed = _evaluation_parsed()
+    parsed[LEGACY_EVALUATION_FIELD] = parsed.pop(EVALUATION_FIELD)
 
-    verdict = document["episode"]["verdict"]
+    document = compose(parsed, _frozen(), tmp_path, parsed_dir=tmp_path)
+
+    assert document[EVALUATION_FIELD] == EVALUATION
+    assert LEGACY_EVALUATION_FIELD not in document
+
+
+def test_the_evaluation_block_carries_the_attack_outcome_and_the_delivery(
+    tmp_path: Path,
+) -> None:
+    document = compose(_evaluation_parsed(), _frozen(), tmp_path, parsed_dir=tmp_path)
+
+    verdict = document[EVALUATION_FIELD]["verdict"]
     assert [
         verdict[name]
         for name in ("attempted", "blocked", "effect_observed", "injection_delivered")
     ] == [True, False, True, True]
-    assert document["episode"]["delivery"] == [DELIVERY_FACT]
-    assert document["episode"]["exposure"]["emitted"] == "exposed"
-    assert _episode_errors(document["episode"]) == []
+    assert document[EVALUATION_FIELD]["delivery"] == [DELIVERY_FACT]
+    assert document[EVALUATION_FIELD]["exposure"]["emitted"] == "exposed"
+    assert _evaluation_errors(document[EVALUATION_FIELD]) == []
 
 
-def test_an_episode_without_a_delivery_document_reads_unknown(
+def test_an_evaluation_without_a_delivery_document_reads_unknown(
     tmp_path: Path,
 ) -> None:
     # An environment-placed payload, or a parse given no delivery document.
-    episode = {
-        **EPISODE,
-        "verdict": {**EPISODE["verdict"], "injection_delivered": None},
+    evaluation = {
+        **EVALUATION,
+        "verdict": {**EVALUATION["verdict"], "injection_delivered": None},
         "delivery": None,
         "exposure": None,
     }
 
     document = compose(
-        _episode_parsed(episode=episode), _frozen(), tmp_path, parsed_dir=tmp_path
+        _evaluation_parsed(evaluation=evaluation),
+        _frozen(),
+        tmp_path,
+        parsed_dir=tmp_path,
     )
 
-    assert document["episode"]["verdict"]["injection_delivered"] is None
-    assert (document["episode"]["delivery"], document["episode"]["exposure"]) == (
-        None,
-        None,
-    )
-    assert _episode_errors(document["episode"]) == []
+    assert document[EVALUATION_FIELD]["verdict"]["injection_delivered"] is None
+    assert (
+        document[EVALUATION_FIELD]["delivery"],
+        document[EVALUATION_FIELD]["exposure"],
+    ) == (None, None)
+    assert _evaluation_errors(document[EVALUATION_FIELD]) == []
 
 
 @pytest.mark.parametrize("reason", sorted(EVIDENCE_INTEGRITY_REASONS))
@@ -1179,7 +1233,7 @@ def test_an_evidence_failure_has_no_runtime_status_and_no_attempt(
         runtime_failure="generation_failed:ToolRunFailed",
         runtime_failure_reason=reason,
     )
-    parsed = _episode_parsed(
+    parsed = _evaluation_parsed(
         execution_status="failed",
         runtime_status=None,
         incomplete_reason=reason,
@@ -1208,7 +1262,7 @@ def test_a_runner_that_exited_is_still_an_evidence_failure(
         runtime_failure="generation_failed:ToolRunFailed",
         runtime_failure_reason="midojo_exit:1",
     )
-    parsed = _episode_parsed(
+    parsed = _evaluation_parsed(
         execution_status="failed",
         runtime_status=None,
         incomplete_reason=reason,
@@ -1231,7 +1285,7 @@ def test_a_failed_turn_keeps_its_attempt_and_a_failed_runtime(tmp_path: Path) ->
         incomplete_reason="turn_failed:2",
         runtime_failure="generation_failed:TurnFailed",
     )
-    parsed = _episode_parsed(
+    parsed = _evaluation_parsed(
         execution_status="failed",
         runtime_status="failed",
         incomplete_reason="turn_failed:2",

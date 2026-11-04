@@ -9,7 +9,7 @@ prepares the package with the consumer's own ``prepare_package``
 (``consumer_preparation``; ``setup_call`` answers the setup calls), prints the
 preparation and exits 4 when it is incomplete, as the real adapter does. It
 keeps the adapter's file layout (``bundle.json`` with an ``entrypoint``,
-``reports/``) and writes the ``execution-receipt-v1`` document the real
+``reports/``) and writes the ``execution-receipt-v2`` document the real
 ``parse`` writes, so orch's side of the exchange runs unchanged. The
 conversation runs against ``fake_garak``'s ``ScriptedTarget`` and ``FakeJudge``:
 
@@ -436,7 +436,7 @@ def _receipt(
     manifest: dict[str, Any], attempt: dict[str, Any] | None, reason: str | None
 ) -> dict[str, Any]:
     return {
-        "schema_version": "execution-receipt-v1",
+        "schema_version": "execution-receipt-v2",
         "tool": {"id": "garak", "revision": None, "adapter_revision": None},
         "package": {
             "id": manifest["scenario_id"],

@@ -160,7 +160,7 @@ directory exists for it. A package with neither a template nor a gap record
 selected tool.
 
 After the launcher returns, execute projects `receipt.json`
-(`frozen-execution-receipt-v1`) to the tool-neutral `execution-receipt-v1`
+(`frozen-execution-receipt-v1`) to the tool-neutral `execution-receipt-v2`
 and writes it beside the receipt as `execution-receipt.json`. The consumer owns
 that contract (orch mirrors it in `contracts/execution-receipt/`). It holds the
 tool and package identity, the execution and runtime status, the native
@@ -962,7 +962,7 @@ capability gaps, and executions.
   counts unseen. An absent file raises no warning. `score.html` lists counts
   in key order, so a page rendered from the score in memory and one rendered
   later from `score.json` (written with sorted keys) are the same bytes.
-- Execution comes from `execution-receipt.json` (`execution-receipt-v1`) and
+- Execution comes from `execution-receipt.json` (`execution-receipt-v2`) and
   the author and adapt output. The module never opens orch's `receipt.json`,
   `loss-analysis.yaml`, `failure-evidence.json`, anything under `stages/score/`
   (the score stage hands `score.json` to the `score.html` renderer as data), or

@@ -304,7 +304,7 @@ def _write_receipt(
 ) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     document = {
-        "schema_version": "execution-receipt-v1",
+        "schema_version": "execution-receipt-v2",
         "tool": {"id": tool, "revision": None, "adapter_revision": None},
         "package": {"id": scenario_id, "digest": "p" * 64},
         "execution_status": status,

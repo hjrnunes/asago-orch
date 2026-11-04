@@ -692,7 +692,7 @@ def test_parse_runs_the_adapter_once_on_the_sealed_files(tmp_path: Path) -> None
             str(bundle / "verdict.json"),
             "--out",
             str(out),
-            "--route",
+            "--driver",
             "midojo",
             "--tool-revision",
             REVISION,

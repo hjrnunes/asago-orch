@@ -52,7 +52,7 @@ class FakeParse:
         argv = [str(arg) for arg in argv]
         self.argv.append(argv)
         assert argv[1] == "parse", argv
-        return self._midojo(argv) if "--route" in argv else self._garak(argv)
+        return self._midojo(argv) if "--driver" in argv else self._garak(argv)
 
     def _garak(self, argv: list[str]) -> Any:
         bundle = Path(argv[2])
@@ -88,7 +88,7 @@ class FakeParse:
         out = Path(argv[argv.index("--out") + 1])
         option = {argv[i]: argv[i + 1] for i in range(3, len(argv) - 1, 2)}
         document = {
-            "schema_version": "execution-receipt-v1",
+            "schema_version": "execution-receipt-v2",
             "bundle_digest": "b" * 64,
             "execution_status": "completed",
             "attempts": [
@@ -99,7 +99,7 @@ class FakeParse:
                     "scenario": scenario,
                 }
             ],
-            "episode": {"route": option.get("--route")},
+            "evaluation": {"driver": option.get("--driver")},
             "tool": {
                 "id": "midojo",
                 "revision": option["--tool-revision"],
@@ -130,7 +130,7 @@ def _package(
     capture = package / "generation_capture"
     (capture / "bundle/reports").mkdir(parents=True)
     report = {
-        "schema_version": "execution-receipt-v1",
+        "schema_version": "execution-receipt-v2",
         "bundle_digest": "b" * 64,
         "execution_status": "completed",
         "attempts": [
@@ -694,9 +694,9 @@ def test_a_midojo_package_is_replayed_through_the_midojo_entry(
         "unparsed": 0,
         "missing": 0,
     }
-    calls = [argv for argv in replay.parse.argv if "--route" in argv]
+    calls = [argv for argv in replay.parse.argv if "--driver" in argv]
     assert len(calls) == 2  # once for record, once for check
     assert all(argv[0].endswith("asago-bundle-midojo") for argv in calls)
-    assert calls[0][calls[0].index("--route") + 1] == "midojo"
+    assert calls[0][calls[0].index("--driver") + 1] == "midojo"
     assert calls[0][calls[0].index("--tool-revision") + 1] == "rev-2"
     assert _tree(replay.runs) == before
