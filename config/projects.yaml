@@ -184,7 +184,17 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at adb4c0d: the pre-rename `episode` modules,
+    # the fork's asago/main at d5677d3: the two host-facing keyword arguments
+    # keep their pre-rename names as deprecated forwarding aliases for one
+    # cycle, so `open_evaluation(episode=...)` warns and forwards to
+    # `injection_spec=` and `MidojoInjectionSpecTarget(episode_for_payload=...)`
+    # warns and forwards to `injection_spec_for_payload=`; passing both names,
+    # or neither, raises `TypeError`. `MidojoEpisodeTarget`, `open_episode`, the
+    # pre-rename `episode` modules and `episode_aliases` stay removed. The
+    # handle guide names `LiveEvaluationLimitError`'s reason
+    # `live-evaluation-limit`.
+    #
+    # Before it, at adb4c0d: the pre-rename `episode` modules,
     # classes and aliases are gone, so `midojo.injection_spec`,
     # `midojo.evaluation_handle` and `DEFAULT_EVALUATION_NAME` are the only
     # paths; readers of recorded data stay indefinitely (`midojo-episode-v1`
@@ -455,7 +465,7 @@ tools:
     # with the same PROMPT_VERSION and the same request and verdict bytes;
     # 162233f pins the console goldens to a fixed height; 24b0b23 renames an
     # outcome's `probe_key` to `slot_key` and keeps a reader for the old key).
-    revision: adb4c0d620cb006898091123b509d239c3fecad9
+    revision: d5677d358db7cabff0980f6e110e4b18abb468c6
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
