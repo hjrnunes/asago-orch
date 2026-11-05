@@ -162,7 +162,8 @@ selected tool.
 After the launcher returns, execute projects `receipt.json`
 (`frozen-execution-receipt-v1`) to the tool-neutral `execution-receipt-v2`
 and writes it beside the receipt as `execution-receipt.json`. The consumer owns
-that contract (orch mirrors it in `contracts/execution-receipt/`). It holds the
+that contract, and its `asago_bundle_core` ships the spec orch writes through.
+It holds the
 tool and package identity, the execution and runtime status, the native
 capture files with their digests, and one entry in `attempts` per attempt:
 the generation request count, the per-turn requests and replies (`turns`), the
@@ -230,12 +231,13 @@ the artifact-package, execution-receipt, and runtime-context contracts.
 ## Configuration and pins
 
 `config/projects.yaml` declares repositories, interpreters, tools, stage
-owners, commands, stage reads, and, for each shared contract, the authority
-and mirror roots and their locks. A contract names one mirror (`mirror:`), a
-list of mirrors (`mirrors:`), or an empty list while no repository copies it
-yet. `doctor` reads the file list from the locks (the union of all of them, so
-a file one side adds and another lacks is reported) and checks each mirror's
-bytes and the digests recorded by every lock. The producer is the authority for
+owners, commands, stage reads, and, for each shared contract orch copies, the
+authority and mirror roots and their locks. An entry names one mirror
+(`mirror:`) or a list of mirrors (`mirrors:`), and an empty list while no
+repository copies the contract yet; a contract an installed package ships has
+no entry at all. `doctor` reads the file list from the locks (the union of all
+of them, so a file one side adds and another lacks is reported) and checks each
+mirror's bytes and the digests recorded by every lock. The producer is the authority for
 the report kit, the report helpers, styles, script, and `stage-summary-v1`
 schema; it ships as the `asago-report-kit` workspace member
 (`asago_report_kit`), which orch and the consumer declare by name and resolve
@@ -247,8 +249,12 @@ also owns `attack-flow` (the Attack Flow tree it writes per hazard under
 manifest's authority (mini-agents) ships no lock, so the orch mirror's lock
 names its files and doctor takes each authority digest from the file itself.
 Consumer-owned `artifact-package`, `capability-gap` and `runtime-contract` live
-in the consumer's `asago-package` library, which orch installs and reads
-through; orch keeps no mirror of them. `path_env`
+in the consumer's `asago-package` library, and `execution-receipt` and
+`tool-bundle` in `asago-bundle-core`; `midojo-delivery` lives in
+`asago-injection-spec`. Orch installs those libraries and reads and stamps
+through them, so it keeps no mirror of them and no `contracts:` entry names
+them. The shared core ships `scenario-handoff` to the consumer, and orch keeps
+no copy of it either. `path_env`
 entries and the optional gitignored `config/projects.local.yaml` support local
 checkout layouts.
 
