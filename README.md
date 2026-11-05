@@ -315,8 +315,8 @@ endpoint, sends its turns (one Responses request each, chained by
 its token as the block's `authorization` and the episode's allowed tools),
 seals it and grades the
 sealed snapshot. Beside `snapshot.json` and `verdict.json` it writes
-`delivery.json` (`midojo-delivery-v2`, mirrored in
-`contracts/midojo-delivery/`): the graded snapshot's delivery facts and the
+`delivery.json` (`midojo-delivery-v2`, whose spec the consumer's
+`asago_injection_spec` ships): the graded snapshot's delivery facts and the
 plan's exposure at each boundary. The consumer's parse reads it with
 `--delivery` into the receipt's `evaluation.delivery` and `evaluation.exposure`. A
 payload placed in the environment rather than a tool result has no delivery

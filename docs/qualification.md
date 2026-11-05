@@ -1262,7 +1262,8 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `midojo.grade`, with its attack outcome fields `attempted`, `blocked`,
   `effect_observed` and `injection_delivered`, each true, false or null when
   unknown) and `delivery.json` into the bundle. `delivery.json`
-  (`midojo-delivery-v2`, mirrored in `contracts/midojo-delivery/`) holds the
+  (`midojo-delivery-v2`, whose spec the consumer's `asago_injection_spec`
+  ships) holds the
   `evaluation_id` and `snapshot_id` of the graded snapshot, `delivery`
   (`midojo.delivery.delivery_facts` of the episode's plan and the snapshot's
   calls: per call and instruction, the outcome's status and what the
@@ -2484,11 +2485,12 @@ The library verifies its own `artifact-package` contract lock before accepting
 a package, so orch keeps no mirror and doctor checks none. The consumer is also
 the authority for the `runtime-contract` and `capability-gap` contracts, which
 `asago_package` carries; orch loads their schemas from the library. The
-consumer is the authority for the `runtime-context`, `execution-receipt` and
-`midojo-delivery` contracts; orch mirrors them at `contracts/runtime-context/`,
-`contracts/execution-receipt/` and `contracts/midojo-delivery/`, and doctor
-checks the three mirrors the same
-way. The producer-owned target-profile contract
+consumer is the authority for the `runtime-context` contract; orch mirrors it at
+`contracts/runtime-context/`, and doctor checks that mirror the same
+way. The consumer also owns `execution-receipt` and `midojo-delivery`: its
+`asago_bundle_core` ships the first and its `asago_injection_spec` the second,
+and orch writes both through those libraries, so it keeps no copy and no
+`contracts:` entry names them. The producer-owned target-profile contract
 continues to be checked through the configured producer and consumer
 authority/mirror pair. The mini-agents own each live target's declaration:
 `data/targets/<id>/tools-list.json` and `runtime-spec.yaml` are byte-identical
