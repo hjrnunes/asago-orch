@@ -523,20 +523,16 @@ tools:
 # ({garak: N, midojo: M}); a scalar is refused.
 default_tools: [garak]
 
-# Shared contracts. Each endpoint names the contract's root directory in its
-# repository and the lock inside it. Doctor compares every file that either
-# lock lists, byte for byte and against both recorded digests.
+# Shared contracts. Each entry names the authority and the copy orch keeps in
+# `contracts/`; doctor compares every file both locks list, byte for byte and
+# against the recorded digest. A contract an installed package ships (or that
+# orch only passes through) has no entry: `asago_bundle_core` ships
+# `execution-receipt` and `tool-bundle`, `asago_injection_spec` ships
+# `midojo-delivery`, and the shared core ships `scenario-handoff`.
 contracts:
-  - id: scenario-handoff
-    authority:
-      repository: producer
-      root: data/contracts/scenario-handoff
-      lock: data/contracts/scenario-handoff/CONTRACT.lock
-    mirror:
-      repository: consumer
-      root: contracts/scenario-handoff
-      lock: contracts/scenario-handoff/CONTRACT.lock
-
+  # The producer owns the target-profile contract, and the consumer's
+  # target-input loader reads profiles through its copy; no package ships it,
+  # and orch reads no target profile.
   - id: target-profile
     authority:
       repository: producer
@@ -547,8 +543,9 @@ contracts:
       root: contracts/target-profile
       lock: contracts/target-profile/CONTRACT.lock
 
-  # Garak's tool-call condition language. Orch evaluates no condition, so it
-  # keeps no copy; the consumer embeds conditions in packages.
+  # Garak's tool-call condition language. The consumer embeds conditions in
+  # packages, orch evaluates none, and both forks read the plain schema and
+  # cases.
   - id: tool-call-condition
     authority:
       repository: producer
@@ -559,49 +556,9 @@ contracts:
       root: contracts/tool-call-condition
       lock: contracts/tool-call-condition/CONTRACT.lock
 
-  # Execute writes execution-receipt.json, and the consumer's Garak and MiDojo
-  # parsers write the same document. The consumer owns the schema; orch keeps
-  # a copy.
-  - id: execution-receipt
-    authority:
-      repository: consumer
-      root: contracts/execution-receipt
-      lock: contracts/execution-receipt/CONTRACT.lock
-    mirror:
-      repository: orch
-      root: contracts/execution-receipt
-      lock: contracts/execution-receipt/CONTRACT.lock
-
-  # MiDojo's episode runner writes delivery.json beside the sealed snapshot,
-  # and the consumer's MiDojo parse reads it (--delivery). The consumer owns
-  # the schema; orch keeps a copy and its tests check what the runner writes.
-  - id: midojo-delivery
-    authority:
-      repository: consumer
-      root: contracts/midojo-delivery
-      lock: contracts/midojo-delivery/CONTRACT.lock
-    mirror:
-      repository: orch
-      root: contracts/midojo-delivery
-      lock: contracts/midojo-delivery/CONTRACT.lock
-
-  # The consumer's Garak and MiDojo adapters write bundle.json, and orch runs
-  # the concrete bundle. The consumer owns the schema; orch keeps a copy and its
-  # contract test checks what the adapters write. Orch's run reader stays
-  # lenient: it also reads bundles recorded before v1 dropped older fields.
-  - id: tool-bundle
-    authority:
-      repository: consumer
-      root: contracts/tool-bundle
-      lock: contracts/tool-bundle/CONTRACT.lock
-    mirror:
-      repository: orch
-      root: contracts/tool-bundle
-      lock: contracts/tool-bundle/CONTRACT.lock
-
-  # Discover writes runtime-context.json, and the consumer's loader reads it.
-  # The consumer owns the schema; orch keeps a copy. The producer's parser
-  # stays hand-written and is not a mirror.
+  # Discover writes runtime-context.json and checks it against the producer's
+  # schema before it publishes. The consumer owns the schema and no package
+  # ships it, so orch keeps the copy its writer validates.
   - id: runtime-context
     authority:
       repository: consumer
@@ -613,8 +570,8 @@ contracts:
       lock: contracts/runtime-context/CONTRACT.lock
 
   # The producer writes policy-coverage.json beside its generate report. Orch
-  # keeps a copy of the schemas (v1 and v2), and its reporting module reads the
-  # file to build the run reports.
+  # reads the file to build the run reports and validates the documents it
+  # writes in its tests; no package ships the schemas (v1 and v2).
   - id: policy-coverage
     authority:
       repository: producer
@@ -626,8 +583,8 @@ contracts:
       lock: contracts/policy-coverage/CONTRACT.lock
 
   # The producer writes one Attack Flow tree per hazard under
-  # generate/output/report/attack-flow/. Orch keeps a copy of the schema; the
-  # contract's stages declare no outputs.
+  # generate/output/report/attack-flow/. Orch validates the flows its reports
+  # write in its tests; no package ships the schema.
   - id: attack-flow
     authority:
       repository: producer
@@ -640,7 +597,7 @@ contracts:
 
   # The producer owns the model-profile file's field table and the cases that
   # say how each reader treats a profile. The consumer and orch each run the
-  # cases against their own reader.
+  # cases against their own reader; no package ships the contract.
   - id: model-profile
     authority:
       repository: producer
