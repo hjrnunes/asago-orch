@@ -43,7 +43,7 @@ def test_shipped_config_resolves(config: ProjectsConfig) -> None:
 
 
 def test_shipped_config_carries_the_qualification_keys(config: ProjectsConfig) -> None:
-    assert config.default_profile == "gemma4-oc"
+    assert config.default_profile == "gemma4-oc-65k"
     assert config.safe_gateway_port == 8321
     assert config.gateway_config_name == "ogx-config.yaml"
     assert config.generation_model == "gemma-4-26b-a4b-it"

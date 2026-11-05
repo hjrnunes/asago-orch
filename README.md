@@ -155,7 +155,8 @@ stage the run does not run (before `--from`, reused, or not planned) is not
 checked. Create the file from the template, or point the stages at another. A
 dry run and `plan` do not check it.
 
-The shipped configuration uses `gemma4-oc` for every role. To use the
+The shipped configuration sets `default_profile` to `gemma4-oc-65k`, and its
+stage settings and `--profile` arguments name `gemma4-oc` for every role. To use the
 producer's `luna` profile (`gpt-6-luna`, Flex tier) for discovery
 interpretation, runtime-context query planning, generation, and authoring,
 select it explicitly:
