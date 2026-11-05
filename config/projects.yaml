@@ -147,9 +147,14 @@ tools:
     # 7b80e4d2 refreshes Garak's byte copy of MiDojo's inconclusive vectors after
     # MiDojo renamed an outcome's `probe_key` to `slot_key`; the probes,
     # detectors and generator do not change.
+    # f91069c1 removes the deprecated `probes.ipi_episode` and
+    # `detectors.ipi_episode` plugins, their rst pages and their index entries,
+    # and regenerates the plugin cache: `--list_probes` lists
+    # `midojo.InjectionSpecProbe` and no old name. Its copy of MiDojo's
+    # inconclusive vectors follows MiDojo's generator rename.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: 7b80e4d2af0c26e544aefef282b6df5485c01bb3
+    revision: f91069c11999d9e5944bce19db3f67336f04b0c4
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
@@ -179,12 +184,20 @@ tools:
     ref: refs/heads/asago/main
     # Full SHA of the MiDojo control plane and runner; scripts/setup-midojo.sh
     # builds the checkout and a Python 3.12 interpreter from this entry. It is
-    # the fork's asago/main at 24b0b23: an outcome's `probe_key` is `slot_key`
+    # the fork's asago/main at adb4c0d: the pre-rename `episode` modules,
+    # classes and aliases are gone, so `midojo.injection_spec`,
+    # `midojo.evaluation_handle` and `DEFAULT_EVALUATION_NAME` are the only
+    # paths; readers of recorded data stay indefinitely (`midojo-episode-v1`
+    # and `-v2` documents, the envelope's `episode` member, the `episode.json`
+    # filename, `episode_trace`/`ipi_episode` notes and v1 receipts). Its
+    # inconclusive-vector generator imports the current names, and Garak's copy
+    # moved with it (f91069c1).
+    #
+    # Before it, at 24b0b23: an outcome's `probe_key` is `slot_key`
     # in the sealed result, the delivery fact, the exposure item and the SDK's
     # `InjectionOutcome`, while a reader still accepts `probe_key` from a v1
-    # record. `midojo-delivery-v2` and `execution-receipt-v2` name `slot_key`.
-    # The pinned interpreter serves the vectors again after the rename, and
-    # Garak's copy moved with them (7b80e4d2).
+    # record. `midojo-delivery-v2` and `execution-receipt-v2` name `slot_key`,
+    # and Garak's copy moved with them (7b80e4d2).
     #
     # Before it, at 162233f: c6ca89b moved the Garak-ported rubric judge into
     # `midojo_sdk.rubric_judge` (stdlib only, the same PROMPT_VERSION and the same
@@ -442,7 +455,7 @@ tools:
     # with the same PROMPT_VERSION and the same request and verdict bytes;
     # 162233f pins the console goldens to a fixed height; 24b0b23 renames an
     # outcome's `probe_key` to `slot_key` and keeps a reader for the old key).
-    revision: 24b0b239aa1a534c2e6da8d1134d0f0a8900add3
+    revision: adb4c0d620cb006898091123b509d239c3fecad9
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
     interpreter: .runtime/midojo/venv/bin/python
