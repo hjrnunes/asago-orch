@@ -175,7 +175,7 @@ def test_the_shipped_plan_for_a_declared_use_case(tmp_path: Path) -> None:
         "--output-dir",
         str(discover_output / "discovery"),
         "--profile",
-        "gemma4-oc",
+        "gemma4-oc-65k",
         "--profiles-file",
         str((tmp_path / "producer" / PROFILES_FILE).resolve()),
         "--mode",

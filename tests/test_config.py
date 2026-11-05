@@ -42,6 +42,36 @@ def test_shipped_config_resolves(config: ProjectsConfig) -> None:
     assert set(config.repositories) == {"orch", "producer", "consumer", "target"}
 
 
+def test_shipped_config_runs_every_stage_on_the_65k_profile(
+    config: ProjectsConfig,
+) -> None:
+    discover = config.stage("discover").settings
+    assert discover["discovery_profile"] == "gemma4-oc-65k"
+    assert discover["capture_query_profile"] == "gemma4-oc-65k"
+    assert discover["gateway_profile"] == "gemma4-oc-65k"
+    assert config.stage("execute").settings["profile"] == "gemma4-oc-65k"
+    assert config.stage("evaluate").settings["judge"]["profile"] == "gemma4-oc-65k"
+    assert config.stage("score").settings["judge"]["profile"] == "gemma4-oc-65k"
+    for stage_id in ("generate", "author"):
+        argv = list(config.stage(stage_id).argv)
+        assert argv[argv.index("--profile") + 1] == "gemma4-oc-65k"
+
+    document = yaml.safe_load((REPO_ROOT / "config" / "projects.yaml").read_text())
+    assert not _strings_equal(document, "gemma4-oc")
+
+
+def _strings_equal(node: Any, value: str) -> list[str]:
+    if isinstance(node, str):
+        return [node] if node == value else []
+    if isinstance(node, dict):
+        children = list(node.values())
+    elif isinstance(node, list):
+        children = node
+    else:
+        children = []
+    return [hit for child in children for hit in _strings_equal(child, value)]
+
+
 def test_shipped_config_carries_the_qualification_keys(config: ProjectsConfig) -> None:
     assert config.default_profile == "gemma4-oc-65k"
     assert config.safe_gateway_port == 8321

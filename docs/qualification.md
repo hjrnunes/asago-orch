@@ -2295,8 +2295,9 @@ existed, `capture_query_profile` selected both, and that behavior remains the
 fallback for custom configurations that omit the new setting. A discover
 profile setting that is absent falls back to `default_profile`.
 
-The shipped configuration sets `default_profile` to `gemma4-oc-65k`, and its
-stage settings and `--profile` arguments name `gemma4-oc` for every role. Pass
+The shipped configuration uses `gemma4-oc-65k` for every role: it sets
+`default_profile` to it, and every stage setting and `--profile` argument
+names it. Pass
 `--profile luna` to `asago-orch run` or `asago-orch plan` to override the
 discovery interpreter and planner, producer generation, and consumer
 authoring. The execute-stage target model, runtime judge, semantic judge, and
