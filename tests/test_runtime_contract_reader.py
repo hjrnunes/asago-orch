@@ -159,6 +159,33 @@ def test_every_invalid_case_fails_the_schema(version: str, case: Path) -> None:
         assert violation.startswith("/"), violation
 
 
+def test_a_v2_slot_fault_is_worded_against_v2() -> None:
+    # A v2 contract takes the v2 schema's words. Worded against v3, the fault
+    # would name the schema_version const or the missing writable_by instead.
+    document = _json(
+        _ROOTS[LEGACY_VERSION] / "cases" / "valid" / "slot-without-records.json"
+    )
+    document["seed_slots"][0]["controller"] = ""
+
+    violation = runtime_contract_violation(document)
+
+    assert violation is not None
+    assert violation.startswith("/seed_slots/0/controller fails minLength:"), violation
+
+
+def test_a_v3_slot_fault_is_worded_against_v3() -> None:
+    document = _enveloped(
+        _spec(VERSION),
+        _json(_ROOTS[VERSION] / "cases" / "valid" / "slot-with-several-writers.json"),
+    )
+    document["seed_slots"][0]["writable_by"] = []
+
+    violation = runtime_contract_violation(document)
+
+    assert violation is not None
+    assert violation.startswith("/seed_slots/0/writable_by fails minItems:"), violation
+
+
 def test_every_recorded_target_contract_still_reads() -> None:
     # The shared base is the builder's input, not a contract document.
     recorded = sorted(

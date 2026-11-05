@@ -110,7 +110,7 @@ from asago_orch.run.execute_layout import (
     write_manifest,
 )
 from asago_orch.run.execution_receipt import (
-    read_execution_receipt,
+    EXECUTION_RECEIPT_FILENAME,
     write_execution_receipt,
 )
 from asago_orch.run.interrupt import StageInterrupted
@@ -804,9 +804,11 @@ class ExecuteRunner(StageDefaults):
             "run_dir": str(run_dir),
         }
         # The launcher writes the execution receipt; a launcher that stopped
-        # before writing one leaves its receipt.json to project.
+        # before writing one leaves its receipt.json to project. The probe is
+        # the file itself: a refused receipt is classify's to report, not one
+        # to overwrite with the projection.
         identity = ToolIdentity(settings.tool_settings[tool].tool)
-        if read_execution_receipt(run_dir) is None:
+        if not (run_dir / EXECUTION_RECEIPT_FILENAME).is_file():
             write_execution_receipt(run_dir, tool=identity)
         record.update(classify(run_dir, exit_code, tool=identity))
         record.update(_model_figures(run_dir))
