@@ -689,11 +689,11 @@ stages:
     target_inputs:
       - use_case
     settings:
-      discovery_profile: gemma4-oc
-      capture_query_profile: gemma4-oc
+      discovery_profile: gemma4-oc-65k
+      capture_query_profile: gemma4-oc-65k
       # The planner may be overridden independently; the target gateway stays
       # on this profile unless an explicit gateway override is supplied.
-      gateway_profile: gemma4-oc
+      gateway_profile: gemma4-oc-65k
       profiles_file: config/model-profiles.yaml
       discovery_mode: schema_only
       interpretation_batch_size: 8
@@ -733,7 +733,7 @@ stages:
       - "--qualification-facts"
       - "{target:qualification_facts}"
       - "--profile"
-      - "gemma4-oc"
+      - "gemma4-oc-65k"
       - "--profiles-file"
       - "{repo:producer}/config/model-profiles.yaml"
     # A declared target's discover writes the runtime context from the
@@ -773,7 +773,7 @@ stages:
       - "{target:runtime_contract}"
       # The consumer keeps no profiles file; it reads the producer's.
       - "--profile"
-      - "gemma4-oc"
+      - "gemma4-oc-65k"
       - "--profiles-file"
       - "{repo:producer}/config/model-profiles.yaml"
     # For a declared target, {target:runtime_contract} is the contract its
@@ -812,7 +812,7 @@ stages:
     reads: [author, adapt]
     settings:
       launcher: asago_orch.qualification.run_fresh_package_live
-      profile: gemma4-oc
+      profile: gemma4-oc-65k
       profiles_file: config/model-profiles.yaml
       item_timeout_s: 1800
     summary: Execute every authored artifact package against the target.
@@ -836,7 +836,7 @@ stages:
       probe_launcher: asago_orch.qualification.oracle_test_detector
       probe_timeout_s: 1800
       judge:
-        profile: gemma4-oc
+        profile: gemma4-oc-65k
         profiles_file: config/model-profiles.yaml
     summary: Evaluate every executed package without gold.
 
@@ -860,7 +860,7 @@ stages:
       # A judged package makes up to two 180 s judge calls per reply probe.
       probe_timeout_s: 1800
       judge:
-        profile: gemma4-oc
+        profile: gemma4-oc-65k
         profiles_file: config/model-profiles.yaml
       gold_sets:
         klarna:

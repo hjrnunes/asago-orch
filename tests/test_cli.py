@@ -405,7 +405,7 @@ def test_profile_override_routes_only_model_producing_stages(config) -> None:
             "--query-profile",
             "luna",
             "--gateway-profile",
-            "gemma4-oc",
+            "gemma4-oc-65k",
         ],
         "generate": ["--profile", "luna"],
         "author": ["--profile", "luna", "--review-model-profile", "luna"],

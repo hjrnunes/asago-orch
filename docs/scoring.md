@@ -57,7 +57,7 @@ only if every judge record has `"dispatched": false`.
     probe_launcher: asago_orch.qualification.oracle_test_detector
     probe_timeout_s: 1800
     judge:
-      profile: gemma4-oc
+      profile: gemma4-oc-65k
       profiles_file: config/model-profiles.yaml
     gold_sets:
       klarna:
