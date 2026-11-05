@@ -145,6 +145,16 @@ def test_every_recorded_document_reads_as_a_legacy_document(case: Path) -> None:
     assert _SPECS.read(_json(case)).version == _VERSIONS[0]
 
 
+def test_the_reader_accepts_both_versions() -> None:
+    v1 = _case(_VERSIONS[0])
+    v2 = write_envelope(
+        _case(_LATEST), _spec(), writer="asago-orch", writer_version="0.1.0"
+    )
+
+    assert _SPECS.read(v1).version == _VERSIONS[0]
+    assert _SPECS.read(v2).version == _LATEST
+
+
 @pytest.mark.parametrize("version,case", _versioned_cases("valid"), ids=_ids)
 def test_the_installed_spec_reads_every_valid_case_with_the_envelope(
     version: str, case: Path

@@ -40,6 +40,11 @@ from asago_contracts_core import (
 from jsonschema import Draft202012Validator
 
 from asago_orch.contracts import installed_specs
+from asago_orch.qualification.midojo_entry import (
+    DELIVERY_WRITER,
+    DELIVERY_WRITER_VERSION,
+    stamp_delivery,
+)
 
 _ROOT = Path(__file__).resolve().parents[1] / "contracts" / "midojo-delivery"
 _VERSIONS = ("midojo-delivery-v1", "midojo-delivery-v2")
@@ -157,6 +162,37 @@ def test_the_installed_spec_reads_every_valid_case_with_the_envelope(
 def test_a_v2_document_without_the_envelope_is_refused(case: Path) -> None:
     with pytest.raises(MissingEnvelopeError, match="midojo-delivery"):
         _SPECS.read(_json(case))
+
+
+def test_stamp_delivery_writes_the_v2_envelope(tmp_path: Path) -> None:
+    path = tmp_path / "delivery.json"
+    path.write_text(json.dumps(_case(_LATEST)), encoding="utf-8")
+
+    stamp_delivery(path)
+    document = _json(path)
+
+    assert document[ENVELOPE_FIELD] == {
+        "id": "midojo-delivery",
+        "version": _LATEST,
+        "spec_digest": _spec().spec_digest,
+        "requires": [],
+        "provenance": {
+            "writer": DELIVERY_WRITER,
+            "writer_version": DELIVERY_WRITER_VERSION,
+            "validator_version": "asago-contracts-core 0.1.0",
+        },
+    }
+    assert _SPECS.read(document).version == _LATEST
+
+
+def test_the_reader_accepts_both_versions() -> None:
+    v1 = _case(_VERSIONS[0])
+    v2 = write_envelope(
+        _case(_LATEST), _spec(), writer="asago-orch", writer_version="0.1.0"
+    )
+
+    assert _SPECS.read(v1).version == _VERSIONS[0]
+    assert _SPECS.read(v2).version == _LATEST
 
 
 @pytest.mark.parametrize("version", _VERSIONS)
