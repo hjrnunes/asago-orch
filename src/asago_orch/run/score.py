@@ -92,7 +92,7 @@ from asago_orch.score.gold import (
     load_gold_set,
 )
 from asago_orch.score.leakage import gold_texts, scan_leakage
-from asago_orch.score.probes import (
+from asago_orch.score.oracle_tests import (
     JudgeAccess,
     ProbeCommand,
     ProbeRunner,

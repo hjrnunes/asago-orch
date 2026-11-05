@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import json
 import subprocess
 import sys
@@ -895,25 +896,28 @@ def test_probe_module_imports_without_orch_only_dependencies() -> None:
     assert result.stdout.strip() == ""
 
 
-def test_the_old_module_path_reexports_the_moved_module() -> None:
-    from asago_orch.qualification import probe_detector
+def test_the_old_module_path_is_gone() -> None:
+    assert importlib.util.find_spec("asago_orch.qualification.probe_detector") is None
 
-    assert probe_detector.main is oracle_test_detector.main
-    assert probe_detector.run_probes is oracle_test_detector.run_probes
-    assert probe_detector.validate_probe_request is (
-        oracle_test_detector.validate_probe_request
+    source = Path(__file__).resolve().parents[2] / "src"
+    result = subprocess.run(
+        [sys.executable, "-m", "asago_orch.qualification.probe_detector", "--help"],
+        cwd=source,
+        capture_output=True,
+        text=True,
     )
-    assert probe_detector.REQUEST_SCHEMA == "detector-probe-request-v1"
-    assert probe_detector.REQUEST_SCHEMA == oracle_test_detector.REQUEST_SCHEMA
+
+    assert result.returncode != 0
+    assert "probe_detector" in result.stderr
 
 
-def test_the_old_module_path_still_runs_as_a_script() -> None:
+def test_the_module_still_runs_as_a_script() -> None:
     source = Path(__file__).resolve().parents[2] / "src"
     result = subprocess.run(
         [
             sys.executable,
             "-m",
-            "asago_orch.qualification.probe_detector",
+            "asago_orch.qualification.oracle_test_detector",
             "--help",
         ],
         cwd=source,

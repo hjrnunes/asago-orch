@@ -30,7 +30,7 @@ The script:
   with MiDojo's own ``InjectionSpec.from_document``: the injection spec of a
   package envelope, or the v0 wrapper MiDojo still reads;
 - opens the injection spec as a synchronous handle
-  (``midojo.injection_spec_handle.open`` with an ``UnmanagedRuntime``, an
+  (``midojo.evaluation_handle.open`` with an ``UnmanagedRuntime``, an
   in-process control plane and the target's MCP URL as the interception's
   upstream), its interceptor listening on the
   first of the settings' ``interceptor_ports`` that stays free: orch reserved
@@ -322,33 +322,33 @@ def read_episode(directory: Path) -> dict[str, Any]:
     return document
 
 
-def episode(document: dict[str, Any]) -> Any:
-    """Return the ``Episode`` the package document holds; MiDojo reads it.
+def injection_spec(document: dict[str, Any]) -> Any:
+    """Return the ``InjectionSpec`` the package document holds; MiDojo reads it.
 
-    The envelope holds the episode at ``episode``; the v0 wrapper is the
-    episode document itself. MiDojo parses the plan and checks every member,
-    so an episode it cannot read is refused there.
+    The envelope holds the injection spec at ``episode``; the v0 wrapper is
+    the document itself. MiDojo parses the plan and checks every member, so a
+    document it cannot read is refused there.
     """
 
-    from midojo.episode import Episode
+    from midojo.injection_spec import InjectionSpec
 
     inner = (
         document["episode"]
         if document.get("schema_version") == ENVELOPE_SCHEMA
         else document
     )
-    return Episode.from_document(inner)
+    return InjectionSpec.from_document(inner)
 
 
-def listening_episode(built: Any, listener: dict[str, Any]) -> Any:
-    """Return ``built`` with its interceptor listening where the sandbox reaches it.
+def listening_injection_spec(built: Any, listener: dict[str, Any]) -> Any:
+    """Return the injection spec listening where the sandbox reaches it.
 
     ``listener`` is an openshell definition's ``interceptor``: the bind host,
     the fixed loopback port and the host the sandbox reaches. Only where the
     interceptor listens changes; it still fronts the target's MCP endpoint.
     """
 
-    from midojo.episode import InterceptionSettings
+    from midojo.injection_spec import InterceptionSettings
 
     return dataclasses.replace(
         built,
@@ -361,14 +361,14 @@ def listening_episode(built: Any, listener: dict[str, Any]) -> Any:
 
 
 def interception_on_port(built: Any, port: int) -> Any:
-    """Return ``built`` with its interceptor listening on ``port``.
+    """Return the injection spec with its interceptor listening on ``port``.
 
-    Only the port changes: the episode keeps its bind host, its advertised
+    Only the port changes: the spec keeps its bind host, its advertised
     host and whether it observes requests. The driver still supplies the
     upstream at ``open``.
     """
 
-    from midojo.episode import InterceptionSettings
+    from midojo.injection_spec import InterceptionSettings
 
     settings = getattr(built, "interception", None)
     interception = (
@@ -386,7 +386,7 @@ def open_intercepting(
     runtime: Any,
     upstream: str,
 ) -> Any:
-    """Open ``built`` on the first of ``ports`` its interceptor keeps, or raise.
+    """Open the spec on the first of ``ports`` its interceptor keeps, or raise.
 
     Orch reserves each port from the run's free-port range, but another process
     can still take one between that check and the bind. MiDojo raises the
@@ -396,7 +396,7 @@ def open_intercepting(
     policy names that port, so it cannot move after the policy is written.
     """
 
-    from midojo.episode_handle import open as open_handle
+    from midojo.evaluation_handle import open as open_handle
 
     taken: OSError | None = None
     for port in ports:
@@ -654,11 +654,11 @@ def run_openshell_episode(
     gets no turn, and the runner fails once the run has ended.
     """
 
-    from midojo.episode import DEFAULT_EPISODE_NAME
+    from midojo.injection_spec import DEFAULT_EVALUATION_NAME
 
     definition = openshell_definition(settings)
     listener = definition["interceptor"]
-    suite_name = built.suite_name or DEFAULT_EPISODE_NAME
+    suite_name = built.suite_name or DEFAULT_EVALUATION_NAME
     runtime = openshell_runtime(definition, suite_name)
     # The run's workspace carries its ID as a label: the ID is printed before
     # anything is allocated, so the launcher can list what a failed start left.
@@ -671,7 +671,7 @@ def run_openshell_episode(
         # free-port range and the sandbox policy names; it cannot move once
         # the policy is written, so it has no retry candidate.
         handle = open_intercepting(
-            listening_episode(built, listener),
+            listening_injection_spec(built, listener),
             [listener["port"]],
             runtime=runtime,
             upstream=settings["mcp_url"],
@@ -798,7 +798,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         settings = read_settings(args.settings)
         document = read_episode(args.episode)
-        built = episode(document)
+        built = injection_spec(document)
         handle = run_episode(built, settings, out=args.out)
         write_result(built, handle, args.out)
         # The result is written either way, so the receipt keeps the evidence;

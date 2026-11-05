@@ -12,7 +12,7 @@ call reaches it before Garak runs). They skip when either tool is absent.
 
 The IPI tests run a single-turn planted package the same way, but with MiDojo's
 helpdesk fixture target in front of the agent instead of a scripted MCP server:
-the probe opens a real ``midojo.episode_handle`` onto that target, the gateway
+the probe opens a real ``midojo.evaluation_handle`` onto that target, the gateway
 scripts the agent's one turn, and the probe seals the episode into the attempt
 notes. The stored report is then all the offline readers get: Garak's own
 ``toolcall.ToolCallCondition`` re-grades the stored attempt in a fresh

@@ -191,7 +191,7 @@ def test_shipped_plan_resolves_every_stage_command(
     assert "--target airbnb" in output
     assert "note: runs once per author package directory" in output
     assert "BLOCKED" not in output
-    assert "asago_orch.qualification.probe_detector" in output
+    assert "asago_orch.qualification.oracle_test_detector" in output
     assert "note: probes each matched author package's oracle checks" in output
 
 

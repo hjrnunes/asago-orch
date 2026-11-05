@@ -108,7 +108,8 @@ def test_the_plan_imports_the_modules_and_asks_serve_for_help(tmp_path: Path) ->
 
     venv = tmp_path / "midojo" / "venv"
     assert (
-        f'{venv}/bin/python -c "import midojo.episode, midojo.interception_host, '
+        f'{venv}/bin/python -c "import midojo.injection_spec, '
+        "midojo.interception_host, "
         "midojo.verifiers.judge, midojo_sdk.injection, midojo_sdk.mcp, "
         'midojo_sdk.rubric_judge, openshell, openai"' in commands
     )

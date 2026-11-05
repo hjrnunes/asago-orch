@@ -124,7 +124,7 @@ It runs only for a use case with a gold set.
 It compares the run's author packages with the gold set that the `score`
 stage's `settings.gold_sets` names for the use case,
 probes each matched author package's oracle checks through
-`python -m asago_orch.qualification.probe_detector` in the consumer's
+`python -m asago_orch.qualification.oracle_test_detector` in the consumer's
 interpreter (after a preflight that imports the consumer's condition evaluator
 and rubric judge, so score needs no `tools` entry), sends gold reply probes
 for response oracles to the consumer's rubric judge on the configured Gemma
@@ -253,7 +253,7 @@ exactly at `76d58073d150c5323edfc01631900d2d64470679`, the fork's
 `asago/main`. Over 6f614bc it adds the closed v1 episode document
 (`midojo-episode-v1`) and its reader, which accepts the v0 wrapper
 (`midojo-episode-v2`) and refuses any other version; the synchronous
-`midojo.episode_handle` that orch's runner drives; runtime capabilities
+`midojo.evaluation_handle` that orch's runner drives; runtime capabilities
 answered from a runtime's definition, with a package the image lacks
 reported as a gap; judge replay from a sealed grade's recorded judgements;
 and incomplete-call marking at the seal. 6f614bc added over f32d3a7 an
@@ -292,7 +292,7 @@ injection plan follow-ups and delivery facts merges. The episode's
 compatibility range (`tool_revision_range`) is now `>=2a794f3`, the rename
 that gave the v1 episode document its injection-spec ID, which the
 consumer's compile declares for every new package; recorded fixtures keep
-`>=8e8208f` until M9. A compile made before the envelope declared
+`>=8e8208f` as recorded. A compile made before the envelope declared
 `>=cab2a35e` for a reply episode, `>=b5b8c752` (call-argument matching)
 otherwise, or `>=c0bee126` when the episode named a `result_record`. The pin
 brings: host interception

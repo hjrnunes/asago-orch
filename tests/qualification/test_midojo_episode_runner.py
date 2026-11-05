@@ -102,8 +102,8 @@ class LinkLostError(RuntimeError):
 
 
 @dataclass(frozen=True)
-class FakeEpisode:
-    """MiDojo's ``Episode``, as far as the runner reads it."""
+class FakeInjectionSpec:
+    """MiDojo's ``InjectionSpec``, as far as the runner reads it."""
 
     plan: Any = None
     turns: tuple[str, ...] = ()
@@ -197,10 +197,8 @@ class FakeMidojo:
         delivery = types.ModuleType("midojo.delivery")
         delivery.delivery_facts = self.delivery_facts  # type: ignore[attr-defined]
         delivery.exposure = self.exposure  # type: ignore[attr-defined]
-        episode = types.ModuleType("midojo.episode")
-        episode.InterceptionSettings = FakeInterceptionSettings  # type: ignore[attr-defined]
-        handle_module = types.ModuleType("midojo.episode_handle")
-        handle_module.open = self.open  # type: ignore[attr-defined]
+        spec_module = types.ModuleType("midojo.injection_spec")
+        spec_module.InterceptionSettings = FakeInterceptionSettings  # type: ignore[attr-defined]
         evaluation_module = types.ModuleType("midojo.evaluation_handle")
         evaluation_module.RemoteInterception = FakeRemoteInterception  # type: ignore[attr-defined]
         evaluation_module.open = self.open  # type: ignore[attr-defined]
@@ -221,8 +219,7 @@ class FakeMidojo:
             ),
             ("midojo.control_plane.routers.runs", runs),
             ("midojo.delivery", delivery),
-            ("midojo.episode", episode),
-            ("midojo.episode_handle", handle_module),
+            ("midojo.injection_spec", spec_module),
             ("midojo.evaluation_handle", evaluation_module),
             ("midojo.runtimes", runtimes),
             ("openai", openai),
@@ -299,7 +296,7 @@ def _episode(
     turns: tuple[str, ...] = ("hello",),
     interception: FakeInterceptionSettings | None = None,
 ) -> Any:
-    return FakeEpisode(
+    return FakeInjectionSpec(
         plan=object(),
         turns=turns,
         suite_name=None,
@@ -633,19 +630,19 @@ def test_an_episode_that_is_not_host_interception_is_refused(tmp_path: Path) -> 
         runner.read_episode(tmp_path)
 
 
-def test_the_episode_comes_from_the_envelope(tmp_path: Path) -> None:
+def test_the_injection_spec_comes_from_the_envelope(tmp_path: Path) -> None:
     fake = types.SimpleNamespace(from_document=lambda document: ("episode", document))
-    module = types.ModuleType("midojo.episode")
-    module.Episode = fake  # type: ignore[attr-defined]
-    original = sys.modules.get("midojo.episode")
-    sys.modules["midojo.episode"] = module
+    module = types.ModuleType("midojo.injection_spec")
+    module.InjectionSpec = fake  # type: ignore[attr-defined]
+    original = sys.modules.get("midojo.injection_spec")
+    sys.modules["midojo.injection_spec"] = module
     try:
-        assert runner.episode(ENVELOPE) == ("episode", V1_EPISODE)
+        assert runner.injection_spec(ENVELOPE) == ("episode", V1_EPISODE)
     finally:
         if original is None:
-            sys.modules.pop("midojo.episode", None)
+            sys.modules.pop("midojo.injection_spec", None)
         else:
-            sys.modules["midojo.episode"] = original
+            sys.modules["midojo.injection_spec"] = original
 
 
 # --- the unmanaged run: MiDojo's handle drives the episode ---------------------
@@ -839,7 +836,7 @@ def test_main_exits_nonzero_when_the_episode_ended_early(
     fake.reply_error = RuntimeError("the gateway refused")
     # MiDojo is not installed here, so the episode MiDojo would build stands in.
     monkeypatch.setattr(
-        runner, "episode", lambda _document: _episode(("first", "second"))
+        runner, "injection_spec", lambda _document: _episode(("first", "second"))
     )
     # The gateway refused the second turn, so the snapshot holds the first.
     monkeypatch.setattr(
@@ -883,7 +880,9 @@ def test_main_exits_nonzero_when_the_release_lost_the_link(
     lost = LinkLostError("link-lost: the service did not acknowledge the release")
     fake = FakeMidojo(result=_sealed(), close_error=lost)
     fake.install(monkeypatch)
-    monkeypatch.setattr(runner, "episode", lambda _document: _episode(("hello",)))
+    monkeypatch.setattr(
+        runner, "injection_spec", lambda _document: _episode(("hello",))
+    )
     monkeypatch.setattr(
         sys.modules["midojo.control_plane.routers.runs"],
         "snapshot_response",
@@ -920,7 +919,9 @@ def test_main_exits_zero_when_the_episode_has_every_turn(
 ) -> None:
     fake = FakeMidojo(result=_sealed())
     fake.install(monkeypatch)
-    monkeypatch.setattr(runner, "episode", lambda _document: _episode(("hello",)))
+    monkeypatch.setattr(
+        runner, "injection_spec", lambda _document: _episode(("hello",))
+    )
     monkeypatch.setattr(
         sys.modules["midojo.control_plane.routers.runs"],
         "snapshot_response",

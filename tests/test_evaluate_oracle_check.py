@@ -1,7 +1,7 @@
 """Offline tests for evaluate's oracle check on each package's own examples.
 
 The packages are real digest-sealed artifact packages. The probe command runs
-the real ``probe_detector`` module in this process, with a fake ``detect``
+the real ``oracle_test_detector`` module in this process, with a fake ``detect``
 standing in for the consumer's condition evaluator and rubric judge, so the
 probe requests, judge records and saved-reply reuse are the real ones and no
 model is contacted.
@@ -31,7 +31,7 @@ from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixtu
 )
 
 from asago_orch.config import ConfigError, load_config
-from asago_orch.qualification import probe_detector
+from asago_orch.qualification import oracle_test_detector
 from asago_orch.qualification.judge_transport import judge_request_key
 from asago_orch.run import RunRunner
 from asago_orch.run.evaluate import (
@@ -224,9 +224,9 @@ def _probe_runner(detect: FakeDetect, calls: list[tuple[str, ...]]):
 
     def invoke(argv, cwd, log_path, timeout, env=None) -> int:
         calls.append(tuple(argv))
-        assert argv[1:3] == ("-m", "asago_orch.qualification.probe_detector")
+        assert argv[1:3] == ("-m", "asago_orch.qualification.oracle_test_detector")
         log_path.write_text("in-process probe\n", encoding="utf-8")
-        return probe_detector.main(list(argv[3:]), detect=detect)
+        return oracle_test_detector.main(list(argv[3:]), detect=detect)
 
     return invoke
 

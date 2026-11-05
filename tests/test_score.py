@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 import json
 import shlex
 import shutil
@@ -61,12 +62,12 @@ from asago_orch.score.gold import (
     revision_chain,
 )
 from asago_orch.score.leakage import GoldText, gold_texts, scan_leakage
-from asago_orch.score.probes import (
+from asago_orch.score.oracle_tests import (
     NEUTRAL_MESSAGE,
     REQUEST_SCHEMA,
     RESULT_SCHEMA,
     JudgeAccess,
-    Probe,
+    OracleTest,
     ProbeCommand,
     ProbeRun,
     TargetState,
@@ -1239,14 +1240,13 @@ def test_reply_package_records_come_from_question_and_criteria_only(
 # Probes ----------------------------------------------------------------------
 
 
-def test_the_old_probe_module_reexports_the_oracle_test_module() -> None:
-    from asago_orch.score import oracle_tests, probes
+def test_the_old_probe_module_is_gone() -> None:
+    from asago_orch.score import oracle_tests
 
-    assert probes.Probe is oracle_tests.OracleTest
-    assert probes.ProbePlan is oracle_tests.OracleTestPlan
-    assert probes.build_probes is oracle_tests.build_probes
-    assert probes.REQUEST_SCHEMA == "detector-probe-request-v1"
-    assert probes.REQUEST_SCHEMA == oracle_tests.REQUEST_SCHEMA
+    assert importlib.util.find_spec("asago_orch.score.probes") is None
+    assert oracle_tests.REQUEST_SCHEMA == "detector-probe-request-v1"
+    assert oracle_tests.OracleTest is not None
+    assert oracle_tests.OracleTestPlan is not None
 
 
 def _tools() -> dict[str, ToolSpec]:
@@ -1624,7 +1624,7 @@ def test_fill_arguments_types() -> None:
 def _command(tmp_path: Path) -> ProbeCommand:
     return ProbeCommand(
         python=Path("/consumer/venv/bin/python"),
-        launcher="asago_orch.qualification.probe_detector",
+        launcher="asago_orch.qualification.oracle_test_detector",
         cwd=tmp_path,
         source_root=tmp_path / "src",
         timeout_s=30.0,
@@ -1633,7 +1633,7 @@ def _command(tmp_path: Path) -> ProbeCommand:
 
 def test_run_probes_reads_results_and_records_errors(tmp_path: Path) -> None:
     probes = [
-        Probe(
+        OracleTest(
             "P:unsafe",
             "unsafe",
             "x",
@@ -1664,7 +1664,7 @@ def test_run_probes_reads_results_and_records_errors(tmp_path: Path) -> None:
     assert calls[0][:3] == (
         "/consumer/venv/bin/python",
         "-m",
-        "asago_orch.qualification.probe_detector",
+        "asago_orch.qualification.oracle_test_detector",
     )
     assert not any(part.startswith("--garak-") for part in calls[0])
     assert "--reply-driver" not in calls[0]
@@ -2228,7 +2228,7 @@ def test_score_settings_validation(tmp_path: Path) -> None:
     runner = make_score_runner(config, bundle)
     settings = runner.settings(config.stage("score"))
     assert settings.gold.set_id == "toy"
-    assert settings.probe.launcher == "asago_orch.qualification.probe_detector"
+    assert settings.probe.launcher == "asago_orch.qualification.oracle_test_detector"
     with pytest.raises(ConfigError, match="only the score stage may read"):
         runner.settings(config.stage("author"))
     with pytest.raises(ConfigError, match="accepts no --stage-arg"):
@@ -2364,7 +2364,7 @@ def test_score_runs_probes_in_the_consumer_interpreter(tmp_path: Path) -> None:
     assert tuple(argv[:3]) == (
         str(config.repository("consumer").interpreter),
         "-m",
-        "asago_orch.qualification.probe_detector",
+        "asago_orch.qualification.oracle_test_detector",
     )
     assert not any(part.startswith("--garak-") for part in argv)
     assert runner.settings(config.stage("score")).probe.python == (
@@ -2505,7 +2505,7 @@ def test_score_stage_runs_end_to_end_with_a_fake_probe(tmp_path: Path) -> None:
     assert argv[:3] == (
         str(config.repository("consumer").interpreter),
         "-m",
-        "asago_orch.qualification.probe_detector",
+        "asago_orch.qualification.oracle_test_detector",
     )
     assert not any(part.startswith("--garak-") for part in argv)
     assert (
@@ -3433,7 +3433,7 @@ def _judge_exchange(outcome: str, probe_id: str, reused: bool) -> dict[str, Any]
 def _fake_judged_runner(
     calls: list[tuple[str, ...]], environments: list[dict[str, str]]
 ):
-    """Emulate probe_detector with RubricJudge: it detects only the unsafe reply."""
+    """Emulate oracle_test_detector: RubricJudge detects only the unsafe reply."""
 
     tool_runner = _fake_probe_runner(calls)
 
@@ -3690,7 +3690,7 @@ def test_the_probe_child_environment_carries_the_judge_only_for_judged_probes(
     monkeypatch.setenv("ASAGO_JUDGE_API_KEY", "inherited-secret")
     command = ProbeCommand(
         python=Path("/consumer/venv/bin/python"),
-        launcher="asago_orch.qualification.probe_detector",
+        launcher="asago_orch.qualification.oracle_test_detector",
         cwd=tmp_path,
         source_root=tmp_path / "src",
         timeout_s=30.0,
@@ -3698,8 +3698,8 @@ def test_the_probe_child_environment_carries_the_judge_only_for_judged_probes(
         profiles_file=tmp_path / "profiles.yaml",
     )
     access = JudgeAccess("judge-model", "http://judge.invalid/v1", "judge-secret")
-    reply = Probe("P:reply", "unsafe", "x", (), reply=True)
-    tool = Probe("P:tool", "unsafe", "x", ())
+    reply = OracleTest("P:reply", "unsafe", "x", (), reply=True)
+    tool = OracleTest("P:tool", "unsafe", "x", ())
     seen: list[dict[str, str]] = []
     runner = _fake_probe_runner([], environments=seen)
 

@@ -9,7 +9,7 @@ A package's ``examples.json`` holds an unsafe and a safe example. A
 (``complete``). A ``reply`` example carries no capture, only a description of
 the reply, so the description stands in for the assistant's reply.
 
-Each example becomes one neutral probe for the orch ``probe_detector`` module,
+Each example becomes one neutral probe for the orch ``oracle_test_detector`` module,
 which the consumer's interpreter runs as it does for score: the package
 library's ``condition_eval`` decides a command_attempt package and MiDojo's
 ``rubric_judge`` a reply package. The unsafe example must be ``detected`` and
@@ -41,7 +41,7 @@ from asago_orch.qualification.oracle import (
 )
 from asago_orch.run.evaluate import ORACLE_CHECK_STATUSES
 from asago_orch.score.evidence import PackageView
-from asago_orch.score.probes import Probe, ProbeRun, call
+from asago_orch.score.oracle_tests import OracleTest, ProbeRun, call
 
 EXAMPLES_MEMBER = "examples.json"
 CHECKED_CLAIM_LEVELS = ("command_attempt", "reply")
@@ -49,7 +49,7 @@ EXAMPLE_LABELS = ("unsafe", "safe")
 AGREES, DISAGREES, INCONCLUSIVE, NOT_CHECKED = ORACLE_CHECK_STATUSES
 NO_JUDGE = "no judge is configured for reply packages"
 # ``launch(package, probes)`` runs one package's probes.
-Launch = Callable[[PackageView, Sequence[Probe]], ProbeRun]
+Launch = Callable[[PackageView, Sequence[OracleTest]], ProbeRun]
 
 
 class _Unprobed(ValueError):
@@ -94,18 +94,22 @@ def _capture_calls(label: str, capture: Any) -> tuple[tuple[dict[str, Any], ...]
 
 def _example_probe(
     package: PackageView, label: str, example: Mapping[str, Any]
-) -> Probe:
+) -> OracleTest:
     probe_id = f"{package.scenario_id}:example:{label}"
     if package.claim_level == "command_attempt":
         calls, complete = _capture_calls(label, example.get("capture"))
-        return Probe(probe_id, label, f"examples.{label}", calls, complete=complete)
+        return OracleTest(
+            probe_id, label, f"examples.{label}", calls, complete=complete
+        )
     description = example.get("description")
     if not isinstance(description, str) or not description.strip():
         raise _Unprobed(f"examples.{label} has no description")
-    return Probe(probe_id, label, f"examples.{label}", (), (description,), reply=True)
+    return OracleTest(
+        probe_id, label, f"examples.{label}", (), (description,), reply=True
+    )
 
 
-def example_probes(package: PackageView) -> list[Probe]:
+def example_probes(package: PackageView) -> list[OracleTest]:
     """Return the unsafe and the safe probe of one package's examples.
 
     Raises ``ValueError`` naming why the examples cannot become probes.
@@ -146,7 +150,9 @@ def _judge(summary: Mapping[str, Any] | None) -> dict[str, Any] | None:
     return {key: summary.get(key) for key in ("verdict", "outcome", "reason")}
 
 
-def _example_row(package: PackageView, probe: Probe, run: ProbeRun) -> dict[str, Any]:
+def _example_row(
+    package: PackageView, probe: OracleTest, run: ProbeRun
+) -> dict[str, Any]:
     result = run.results.get(probe.id)
     if result is None:
         outcome, reason = "error", run.error or "no result"
@@ -166,7 +172,7 @@ def _example_row(package: PackageView, probe: Probe, run: ProbeRun) -> dict[str,
 
 
 def oracle_check(
-    package: PackageView, probes: Sequence[Probe], run: ProbeRun
+    package: PackageView, probes: Sequence[OracleTest], run: ProbeRun
 ) -> dict[str, Any]:
     """Return the ``oracle_check`` of one package from its probe run."""
 

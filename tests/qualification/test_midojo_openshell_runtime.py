@@ -986,8 +986,8 @@ def _check_command(reason: Any, code: int = 0) -> list[str]:
 class FakeMidojo:
     """The MiDojo and openai modules the runner imports, recording each call.
 
-    ``midojo.episode_handle.open`` is what the runner drives: the stand-in
-    handle opens the episode as MiDojo's does (starting the runtime's run only
+    ``midojo.evaluation_handle.open`` is what the runner drives: the stand-in
+    handle opens the injection spec as MiDojo's does (starting the runtime's run only
     when the caller left none open), gives the agent the interceptor's tool
     block, sends the episode's turns to the agent command, and seals before it
     ends the run.
@@ -1120,7 +1120,7 @@ class FakeMidojo:
                 try:
                     runtime.start_run(
                         options.get("run_id") or "episode-fake",
-                        suite_name=getattr(episode, "suite_name", None) or "episode",
+                        suite_name=getattr(episode, "suite_name", None) or "evaluation",
                     )
                 except BaseException:
                     # A start that allocated before it failed releases its run.
@@ -1157,7 +1157,9 @@ class FakeMidojo:
             return f"http://{host}:{port}/mcp"
 
         return {
-            "midojo.episode_handle": module("midojo.episode_handle", open=open_handle),
+            "midojo.evaluation_handle": module(
+                "midojo.evaluation_handle", open=open_handle
+            ),
             "midojo.runtimes": module(
                 "midojo.runtimes", UnmanagedRuntime=UnmanagedRuntime
             ),
@@ -1165,9 +1167,9 @@ class FakeMidojo:
                 "midojo.runtimes.openshell", OpenShellRuntime=OpenShellRuntime
             ),
             "midojo.tool_endpoint": module("midojo.tool_endpoint", tool_url=tool_url),
-            "midojo.episode": module(
-                "midojo.episode",
-                DEFAULT_EPISODE_NAME="episode",
+            "midojo.injection_spec": module(
+                "midojo.injection_spec",
+                DEFAULT_EVALUATION_NAME="evaluation",
                 InterceptionSettings=FakeInterceptor,
             ),
             "openai": module("openai", OpenAI=OpenAI),
@@ -1190,8 +1192,8 @@ class FakeInterceptor:
 
 
 @dataclasses.dataclass(frozen=True)
-class FakeEpisode:
-    """MiDojo's ``Episode``: what ``listening_episode`` replaces and the handle runs."""
+class FakeInjectionSpec:
+    """MiDojo's ``InterceptionSettings``: what ``listening_injection_spec`` replaces."""
 
     suite_name: str | None = None
     turns: tuple[str, ...] = ()
@@ -1223,7 +1225,7 @@ def _openshell_settings(check: list[str] | None = None) -> dict[str, Any]:
 def _episode(turns: tuple[str, ...]) -> Any:
     """Stand in for the episode the runner built: its turns and its listener."""
 
-    return FakeEpisode(turns=turns)
+    return FakeInjectionSpec(turns=turns)
 
 
 def test_the_runner_opens_an_openshell_runtime_from_the_definition(
@@ -1235,7 +1237,7 @@ def test_the_runner_opens_an_openshell_runtime_from_the_definition(
     handle = runner.run_episode(_episode(("first", "second")), settings)
 
     ((_, suite, built),) = fake_midojo.named("OpenShellRuntime")
-    assert suite == "episode"
+    assert suite == "evaluation"
     assert built == definition["runtime"]
     # The runtime runs on the gateway and checks the interceptor's URL.
     assert fake_midojo.named("configure") == [
@@ -1454,7 +1456,7 @@ def test_a_telemetry_refusal_fails_the_runner_without_a_sealed_result(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setattr(runner, "read_episode", lambda directory: {"episode": {}})
-    monkeypatch.setattr(runner, "episode", lambda data: _episode(("only",)))
+    monkeypatch.setattr(runner, "injection_spec", lambda data: _episode(("only",)))
     settings = tmp_path / "settings.json"
     check = _check_command("openshell_telemetry_on", 1)
     settings.write_text(json.dumps(_openshell_settings(check)), encoding="utf-8")
@@ -1530,7 +1532,7 @@ def test_a_failed_start_fails_the_runner_without_a_sealed_result(
 ) -> None:
     fake_midojo.start_error = RuntimeError("workspace quota")
     monkeypatch.setattr(runner, "read_episode", lambda directory: {"episode": {}})
-    monkeypatch.setattr(runner, "episode", lambda data: _episode(("only",)))
+    monkeypatch.setattr(runner, "injection_spec", lambda data: _episode(("only",)))
     settings = tmp_path / "settings.json"
     settings.write_text(json.dumps(_openshell_settings()), encoding="utf-8")
 
@@ -1592,7 +1594,7 @@ def test_the_unmanaged_runner_path_drives_the_handle(
 # runs.
 RECORD_SANDBOX = """
 import importlib.util, json, sys
-from midojo.episode import Episode, ToolPolicy
+from midojo.injection_spec import InjectionSpec, ToolPolicy
 from midojo.runtimes.openshell import OpenShellRuntime, _policy_rules_allowing
 from midojo.tool_endpoint import ToolEndpoint
 spec = importlib.util.spec_from_file_location("runner", sys.argv[1])
@@ -1601,10 +1603,10 @@ sys.modules[spec.name] = runner
 spec.loader.exec_module(runner)
 settings = json.loads(sys.argv[2])
 definition = runner.openshell_definition(settings)
-runtime = runner.openshell_runtime(definition, "episode")
+runtime = runner.openshell_runtime(definition, "evaluation")
 listener = definition["interceptor"]
-episode = runner.listening_episode(
-    Episode(
+injected = runner.listening_injection_spec(
+    InjectionSpec(
         turns=["first", "second"],
         tools=ToolPolicy(
             allowed=("lookup_order",),
@@ -1613,7 +1615,7 @@ episode = runner.listening_episode(
     ),
     listener,
 )
-interception = episode.interception
+interception = injected.interception
 
 class Client:
     def __init__(self):
@@ -1653,8 +1655,8 @@ print(json.dumps({
         interception.bind_host,
         interception.port,
         interception.advertise_host,
-        list(episode.tools.allowed),
-        dict(episode.tools.write_disposition),
+        list(injected.tools.allowed),
+        dict(injected.tools.write_disposition),
     ],
 }))
 """
@@ -1700,7 +1702,7 @@ def test_midojos_runtime_gives_the_sandbox_the_interceptor_and_no_session() -> N
     assert environment[TOOL_TOKEN_ENV] == "interceptor-token"
     assert environment["AGENT_MODEL_BASE_URL"] == RELAY_URL
     assert not set(TOOL_SESSION_ENV) & set(environment)
-    # ``listening_episode`` moves only where the interceptor listens: the
+    # ``listening_injection_spec`` moves only where the interceptor listens: the
     # episode's own upstream, tool policy and write disposition are kept.
     assert recorded["interception"] == [
         None,
