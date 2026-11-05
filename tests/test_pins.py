@@ -109,20 +109,12 @@ def test_capture_records_every_configured_repository(config) -> None:
 def test_capture_records_contract_digests_without_script_digests(config) -> None:
     skip_unless_present(config, ("producer",))
     pins = capture_pins(config)
-    assert pins.contract_locks["scenario-handoff:authority"]
+    assert pins.contract_locks["model-profile:authority"]
     assert set(pins.contract_locks) == {
-        "scenario-handoff:authority",
-        "scenario-handoff:mirror",
         "target-profile:authority",
         "target-profile:mirror",
         "tool-call-condition:authority",
         "tool-call-condition:mirror",
-        "execution-receipt:authority",
-        "execution-receipt:mirror",
-        "midojo-delivery:authority",
-        "midojo-delivery:mirror",
-        "tool-bundle:authority",
-        "tool-bundle:mirror",
         "runtime-context:authority",
         "runtime-context:mirror",
         "policy-coverage:authority",
