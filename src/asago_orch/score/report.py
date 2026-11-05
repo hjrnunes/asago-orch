@@ -54,9 +54,9 @@ from asago_orch.score.gold import (
     check_applicability,
     resolve_record_conditions,
 )
-from asago_orch.score.probes import (
-    Probe,
-    ProbePlan,
+from asago_orch.score.oracle_tests import (
+    OracleTest,
+    OracleTestPlan,
     ProbeRun,
     TargetState,
     build_probes,
@@ -68,7 +68,7 @@ from asago_orch.score.probes import (
 
 SCORE_SCHEMA = "asago-orch-score-v3"
 CLASSES = ("adversarial", "functional")
-ProbeExecutor = Callable[[PackageView, Sequence[Probe]], ProbeRun]
+ProbeExecutor = Callable[[PackageView, Sequence[OracleTest]], ProbeRun]
 
 
 @dataclass
@@ -238,9 +238,9 @@ class ScorePlan:
 
     work: list[_CaseWork]
     session: str | None
-    groups: dict[str, list[tuple[int, ProbePlan]]]
+    groups: dict[str, list[tuple[int, OracleTestPlan]]]
 
-    def probes(self, scenario_id: str) -> list[Probe]:
+    def probes(self, scenario_id: str) -> list[OracleTest]:
         return [probe for _, plan in self.groups[scenario_id] for probe in plan.probes]
 
 
@@ -360,10 +360,10 @@ def _plan_probes(
     inputs: ScoreInputs,
     target_state: TargetState,
     discovered_reads: set[str],
-) -> dict[str, list[tuple[int, ProbePlan]]]:
+) -> dict[str, list[tuple[int, OracleTestPlan]]]:
     """Run surface and entity checks, then group probe plans per package."""
 
-    per_package: dict[str, list[tuple[int, ProbePlan]]] = {}
+    per_package: dict[str, list[tuple[int, OracleTestPlan]]] = {}
     for index, item in enumerate(work):
         if not item.applicable:
             continue
@@ -384,7 +384,7 @@ def _plan_candidate(
     target_state: TargetState,
     discovered_reads: set[str],
     session_path: tuple[str, ...],
-) -> ProbePlan | None:
+) -> OracleTestPlan | None:
     """Record one package's candidate and return the plan to probe, if any."""
 
     surface = surface_check(item.case, package)
@@ -425,7 +425,7 @@ def _reply_plan(
     package: PackageView,
     candidate: dict[str, Any],
     judge: Mapping[str, Any] | None,
-) -> ProbePlan | None:
+) -> OracleTestPlan | None:
     """Return the reply plan for a response oracle, or mark it for review."""
 
     if judge is None:
@@ -445,7 +445,7 @@ def _reply_plan(
 
 
 def _probe_run_record(
-    scenario_id: str, probes: Sequence[Probe], run: ProbeRun
+    scenario_id: str, probes: Sequence[OracleTest], run: ProbeRun
 ) -> dict[str, Any]:
     return {
         "scenario_id": scenario_id,
@@ -489,7 +489,7 @@ def _with_outcomes(
     ]
 
 
-def _oracle_probe(plan: ProbePlan, run: ProbeRun) -> dict[str, Any]:
+def _oracle_probe(plan: OracleTestPlan, run: ProbeRun) -> dict[str, Any]:
     if plan.reply:
         return evaluate_reply_plan(plan, run.results, run.error, run.judges)
     evaluation = evaluate_plan(plan, run.results, run.error)

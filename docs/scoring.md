@@ -4,7 +4,7 @@ The `score` stage measures whether a run's authored packages recover the
 target's gold cases, and it reports a gold-free
 [condition grounding](#condition-grounding) section. It is the only stage
 that reads `data/gold/`. It never starts a target; the only subprocess is the
-orch qualification module `asago_orch.qualification.probe_detector`, which
+orch qualification module `asago_orch.qualification.oracle_test_detector`, which
 runs in the consumer's interpreter. Before any probe is planned the stage
 checks that this interpreter imports the condition evaluator, the binding rules
 and the rubric judge (`score/consumer_preflight.py`); the probe command then
@@ -54,7 +54,7 @@ only if every judge record has `"dispatched": false`.
   mode: in_process
   reads: [discover, generate, author, execute]
   settings:
-    probe_launcher: asago_orch.qualification.probe_detector
+    probe_launcher: asago_orch.qualification.oracle_test_detector
     probe_timeout_s: 1800
     judge:
       profile: gemma4-oc
@@ -261,7 +261,7 @@ The stage writes `stages/score/output/probes/<SCN-ID>/probes.json` in the
 `detector-probe-request-v1` schema and runs:
 
 ```text
-PYTHONPATH=<orch>/src <consumer python> -m asago_orch.qualification.probe_detector \
+PYTHONPATH=<orch>/src <consumer python> -m asago_orch.qualification.oracle_test_detector \
   --package <author package> --probes probes.json --output results.json
 ```
 
@@ -287,7 +287,7 @@ with the judge options added:
 
 ```text
 PYTHONPATH=<orch>/src ASAGO_JUDGE_BASE_URL=... ASAGO_JUDGE_API_KEY=... \
-<consumer python> -m asago_orch.qualification.probe_detector \
+<consumer python> -m asago_orch.qualification.oracle_test_detector \
   --package <author package> --probes probes.json --output results.json \
   --judge-model <judge model> \
   --judge-dir stages/score/output/probes/<SCN-ID> \
@@ -341,7 +341,7 @@ A probe's judge request is a function of the package, the probe, and nothing
 else, and a saved judge reply is reused only when the request's messages are
 identical (`judge_request_key`). Any other implementation of the oracle check
 must therefore build the same evidence. `qualification/oracle_check.py`
-(`detect`) builds it from the probe `probe_detector` renders
+(`detect`) builds it from the probe `oracle_test_detector` renders
 (`probe_attempt`, `probe_generation`, `_conversation`) and passes it to the
 shared `asago_handoff.condition_eval` and MiDojo's `rubric_judge`. The mapping
 below was read from the Garak detection code this replaced (Garak's
@@ -753,7 +753,7 @@ safe examples in a package's `examples.json`:
 - a `reply` example carries no capture, so its `description` is the probe's
   assistant reply, with no tool calls.
 
-The probes run as score's do: `probe_detector` in the consumer's interpreter,
+The probes run as score's do: `oracle_test_detector` in the consumer's interpreter,
 after the same import preflight, so the shared `asago_handoff.condition_eval`
 decides a `command_attempt` package and MiDojo's `rubric_judge` a `reply`
 package. Evaluate writes them to `stages/evaluate/output/probes/<SCN-ID>/`

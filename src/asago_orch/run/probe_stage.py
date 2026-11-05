@@ -1,7 +1,7 @@
 """The probe settings and launcher of the stages that probe packages' oracles.
 
 Evaluate runs each package's oracle on the package's own examples; score runs
-it on probes built from gold. Both start the orch ``probe_detector`` module in
+it on probes built from gold. Both start the orch ``oracle_test_detector`` module in
 the consumer's interpreter, read the same ``probe_launcher``,
 ``probe_timeout_s`` and ``judge`` settings, and save one judge exchange per
 judged probe under ``probes/<SCN-ID>/`` in their output. A run created with
@@ -22,16 +22,16 @@ from asago_orch.qualification.model_profiles import read_profile_settings
 from asago_orch.run.discover import _setting
 from asago_orch.run.record import RunRecord
 from asago_orch.score.evidence import PackageView
-from asago_orch.score.probes import (
+from asago_orch.score.oracle_tests import (
     JudgeAccess,
-    Probe,
+    OracleTest,
     ProbeCommand,
     ProbeRun,
     ProbeRunner,
     run_probes,
 )
 
-DEFAULT_PROBE_LAUNCHER = "asago_orch.qualification.probe_detector"
+DEFAULT_PROBE_LAUNCHER = "asago_orch.qualification.oracle_test_detector"
 DEFAULT_PROBE_TIMEOUT_S = 300.0
 JUDGE_REPLY_DIRECTORY = "probes"
 JUDGE_REPLY_GLOB = "*/judge-*.json"
@@ -165,7 +165,7 @@ class ProbeLauncher:
     reuse_root: Path | None
     judge: JudgeAccess | None
 
-    def __call__(self, package: PackageView, probes: Sequence[Probe]) -> ProbeRun:
+    def __call__(self, package: PackageView, probes: Sequence[OracleTest]) -> ProbeRun:
         log_path = self.ledger.stage_item_log_path(self.stage_id, package.scenario_id)
         log_path.parent.mkdir(parents=True, exist_ok=True)
         saved = (

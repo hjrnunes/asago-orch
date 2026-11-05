@@ -49,7 +49,7 @@ either schema, ``current_findings`` re-reads that run's executions per tool
 from its execute stage, as v2 would record them today: a recorded document's
 execution rows were written by the rule of their day.
 
-The oracle checks run as score's probes do: the orch ``probe_detector`` module
+The oracle checks run as score's probes do: the orch ``oracle_test_detector`` module
 in the consumer's interpreter, after the same import preflight of the
 consumer's condition evaluator and rubric judge. ``inputs.oracle_checks``
 records the consumer checkout (provenance) and both modules' hashes (also in
@@ -113,7 +113,7 @@ from asago_orch.score.evidence import (
 # The beyond-gold report imports this module's constants and must load no gold
 # or score probe reader, so the probe machinery loads only when the stage runs.
 if TYPE_CHECKING:
-    from asago_orch.score.probes import (
+    from asago_orch.score.oracle_tests import (
         JudgeAccess,
         ProbeCommand,
         ProbeRun,

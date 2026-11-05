@@ -12,8 +12,8 @@ model-profile data.
 | `discover` | Start and verify the safe target with `run_recipe`, then capture runtime context with `capture_runtime_context`. | The producer's `asago-target-scan` remains the scanner. |
 | `adapt` | Run the tool's adapter (`compile`) once for each author package and selected tool, and keep the template or the capability-gap record it prints. | The consumer's `asago-bundle-garak` decides whether Garak can express the package. |
 | `execute` | Run `run_fresh_package_live` once for each author package, with the template `adapt` wrote. The module owns preflight, lifecycle, boundary services, budgets, and receipts; it runs the tool that `adapt` compiled for (Garak in the shipped configuration) through the consumer's adapter and the tool's `ToolEntry`. | The target checkout provides the system under test. The consumer's adapter (`asago-bundle-garak` for Garak) compiles the package and parses the tool's report; the tool runs in its pinned, separate environment. |
-| `evaluate` | Run `probe_detector` in the consumer's interpreter for each `command_attempt` or `reply` package, after the same preflight as `score`, on probes built from the unsafe and safe examples in the package's `examples.json`; reply packages are judged only with a `judge` setting. | Gold stays with `score`; evaluate reads no gold. |
-| `score` | Run `probe_detector` in the consumer's interpreter for each matched package, after a preflight that imports the consumer's condition evaluator and MiDojo's rubric judge (`midojo_sdk.rubric_judge`); it runs the package's oracle checks on synthetic probes (`oracle_check.detect`), and reply probes call MiDojo's rubric judge. | The score stage remains the only reader of `data/gold/`. |
+| `evaluate` | Run `oracle_test_detector` in the consumer's interpreter for each `command_attempt` or `reply` package, after the same preflight as `score`, on probes built from the unsafe and safe examples in the package's `examples.json`; reply packages are judged only with a `judge` setting. | Gold stays with `score`; evaluate reads no gold. |
+| `score` | Run `oracle_test_detector` in the consumer's interpreter for each matched package, after a preflight that imports the consumer's condition evaluator and MiDojo's rubric judge (`midojo_sdk.rubric_judge`); it runs the package's oracle checks on synthetic probes (`oracle_check.detect`), and reply probes call MiDojo's rubric judge. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
 the gateway, the target, and the boundary services, and writes evidence under
@@ -1247,10 +1247,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   remote item's runner opens the handle with `RemoteInterception` from its
   environment and no port candidates instead (`open_remote_intercepting`;
   see "Interceptor service" below). The
-  runner still imports the injection spec and the handle by their pre-rename
-  compatibility paths, `midojo.episode.Episode` and
-  `midojo.episode_handle.open`, which MiDojo keeps as aliases of the same
-  objects. It sends
+  runner imports the injection spec and the handle by their current paths,
+  `midojo.injection_spec.InjectionSpec` and `midojo.evaluation_handle.open`;
+  the pre-rename aliases are gone. It sends
   the episode's turns one at a time as Responses requests of its own, each
   later turn chained by `previous_response_id`, with the handle's MCP tool
   block: the interceptor's URL and its token as the block's `authorization`
@@ -1456,7 +1455,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   fork's `asago/main`. Over 6f614bc the pin brings the closed v1 episode
   document (`midojo-episode-v1`) and its reader, which also reads the v0
   wrapper (`midojo-episode-v2`) and refuses any other version; the
-  synchronous `midojo.episode_handle` that the runner drives; runtime
+  synchronous `midojo.evaluation_handle` that the runner drives; runtime
   capabilities answered from a runtime's definition, with a package the
   image lacks reported as a gap; judge replay from a sealed grade's recorded
   judgements; and incomplete-call marking for a finish or a session call the
@@ -1503,7 +1502,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   orch's host interception is unchanged) and the tool-call-condition v2
   merge, over the host-mode session boundary (a
   control plane served over HTTP without a control token refuses host mode;
-  the runner's `midojo.episode_handle.open` opens an in-process control plane
+  the runner's `midojo.evaluation_handle.open` opens an in-process control plane
   no app serves, which needs no token) and the result-record matching merge,
   c0bee12 (an optional `result_record` on a tool-output target, which the
   occiai episodes name), over 13d5487, the delivery facts and the injection
@@ -1517,7 +1516,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   envelope's `episode` member, `midojo-injection-spec-v1`. A compile made
   before the document's rename declared `">=8e8208f"`, the merge that added
   the v1 episode document under its old ID; the recorded fixtures keep that
-  range until M9. A compile made before the v1 episode document (the v0
+  range as recorded. A compile made before the v1 episode document (the v0
   wrapper, `midojo-episode-v2`) declared
   `">=cab2a35e"` for a reply injection spec, the first MiDojo with the
   built-in `reply_judge` (and every capability below it); otherwise
@@ -2207,7 +2206,7 @@ adapter core's `asago_bundle_core.bindings` and MiDojo's `rubric_judge`
 hashes those files:
 
 ```text
-<consumer-python> -m asago_orch.qualification.probe_detector \
+<consumer-python> -m asago_orch.qualification.oracle_test_detector \
   --package <author-output>/<SCN-ID> \
   --probes <score-output>/probes/<SCN-ID>/probes.json \
   --output <score-output>/probes/<SCN-ID>/results.json
@@ -2406,7 +2405,7 @@ package.
 The package contains these modules, excluding the package initializer:
 
 - Entry points: `run_recipe`, `capture_runtime_context`,
-  `run_fresh_package_live`, `probe_detector`.
+  `run_fresh_package_live`, `oracle_test_detector`.
 - Live runtime: `package_loader` (orch's accessor for `asago_package`'s loader),
   `frozen_live_dispatch`,
   `frozen_runtime`, `safe_lifecycle`, `target_launch` (runs a target as its

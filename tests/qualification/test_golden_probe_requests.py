@@ -21,8 +21,8 @@ from typing import Any
 import pytest
 from artifact_package_builder import V5, write_artifact_package
 
-from asago_orch.qualification import judge_transport, oracle_check, probe_detector
-from asago_orch.score.probes import NEUTRAL_MESSAGE
+from asago_orch.qualification import judge_transport, oracle_check, oracle_test_detector
+from asago_orch.score.oracle_tests import NEUTRAL_MESSAGE
 
 FIXTURE = Path(__file__).parent / "fixtures" / "golden_single_turn"
 GOLDEN = Path(__file__).parent / "fixtures" / "golden_probe_requests.json"
@@ -123,11 +123,11 @@ def _run(
         seen.append({"turns": turns, "output": output})
         return oracle_check.detect(detection, turns, output, saved)
 
-    code, document = probe_detector.run_probes(
+    code, document = oracle_test_detector.run_probes(
         package,
         {"schema": "detector-probe-request-v1", "probes": probes},
         detect=detect,
-        judges=probe_detector.ProbeJudges(model="judge-model", saved={}),
+        judges=oracle_test_detector.ProbeJudges(model="judge-model", saved={}),
     )
     assert code == 0
     assert [item["outcome"] for item in document["results"]] != ["error"] * len(probes)

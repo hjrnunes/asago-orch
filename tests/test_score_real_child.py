@@ -1,6 +1,6 @@
 """Run score's real probe child in the consumer's interpreter, with no Garak.
 
-No fakes: the child is the real ``asago_orch.qualification.probe_detector``
+No fakes: the child is the real ``asago_orch.qualification.oracle_test_detector``
 started the way score starts it (the consumer's interpreter, ``PYTHONPATH`` at
 orch's ``src``), over a parity package whose probes are tool calls, so no judge
 and no network is involved.
@@ -18,7 +18,7 @@ from artifact_package_builder import V5, write_artifact_package
 
 from asago_orch.config import ConfigError, load_config
 from asago_orch.score.consumer_preflight import EVALUATORS, preflight
-from asago_orch.score.probes import ProbeCommand
+from asago_orch.score.oracle_tests import ProbeCommand
 
 ORCH = Path(__file__).resolve().parents[1]
 PARITY = Path(__file__).parent / "qualification" / "fixtures" / "oracle_parity"
@@ -78,7 +78,7 @@ def test_the_real_probe_child_runs_in_the_consumer_interpreter_without_garak(
     monkeypatch.setenv("ASAGO_ORCH_GARAK_PYTHON", str(missing / "bin" / "python"))
     command = ProbeCommand(
         python=consumer_python,
-        launcher="asago_orch.qualification.probe_detector",
+        launcher="asago_orch.qualification.oracle_test_detector",
         cwd=ORCH,
         source_root=ORCH / "src",
         timeout_s=120.0,

@@ -15,8 +15,8 @@ import pytest
 from test_golden_probe_requests import _probe, _run
 from test_multi_turn import _TURNS, _stimulus, v4_package
 
-from asago_orch.qualification import probe_detector
-from asago_orch.qualification.probe_detector import NEUTRAL_MESSAGE
+from asago_orch.qualification import oracle_test_detector
+from asago_orch.qualification.oracle_test_detector import NEUTRAL_MESSAGE
 
 # The probe resolves bindings with the consumer's own binding module.
 pytestmark = pytest.mark.usefixtures("consumer_packages")
@@ -146,7 +146,7 @@ def test_a_malformed_sequential_stimulus_is_refused_as_execute_refuses_it(
         seen.append(args)
         return []
 
-    code, document = probe_detector.run_probes(
+    code, document = oracle_test_detector.run_probes(
         package,
         {
             "schema": "detector-probe-request-v1",

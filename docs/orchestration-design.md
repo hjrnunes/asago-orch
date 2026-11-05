@@ -187,7 +187,7 @@ rows are never copied.
 An `asago-orch-evaluate-v1` document from before evaluate knew several tools
 still loads (`docs/scoring.md`, "The evaluate document"). It also
 runs each `command_attempt` and `reply` package's own oracle on the unsafe and
-safe examples in its `examples.json`, through `probe_detector` in the
+safe examples in its `examples.json`, through `oracle_test_detector` in the
 consumer's interpreter as score does, and records an `oracle_check` per
 package (`docs/scoring.md`, "Oracle checks on a package's own examples").
 Reply packages need its `judge` setting; without it they are not checked and
@@ -893,7 +893,7 @@ the gold set that `settings.gold_sets.<use-case>` names, and writes
 `score.json`, `score.md`, and `score.html`. It verifies the digest chain of benchmark
 sidecars before it scores. For every author package that passes the surface
 and entity checks of a case, it builds neutral probes from the oracle and
-runs `asago_orch.qualification.probe_detector` in the consumer's
+runs `asago_orch.qualification.oracle_test_detector` in the consumer's
 interpreter once for that package, after a preflight that imports the
 consumer's condition evaluator and rubric judge; the probes meet those
 evaluators, and no Garak runtime is needed. The stage returns the three observations in

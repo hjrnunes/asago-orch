@@ -789,7 +789,7 @@
     "probe_command": [
       "<python>",
       "-m",
-      "asago_orch.qualification.probe_detector",
+      "asago_orch.qualification.oracle_test_detector",
       "--package",
       "<SCN-ID>",
       "--probes",
@@ -835,7 +835,7 @@
       "argv": [
         "<python>",
         "-m",
-        "asago_orch.qualification.probe_detector",
+        "asago_orch.qualification.oracle_test_detector",
         "--package",
         "<tmp>/runs/run-golden/stages/author/output/SCN-001",
         "--probes",

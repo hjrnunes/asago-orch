@@ -287,7 +287,7 @@ tools:
     # Before M5b, at 7b2ca52 (the head after M2's rename): 8f8976f renames the
     # API to the injection spec (InjectionSpec, open_evaluation, the Evaluation*
     # context, handle, result, step and run; the old modules are re-export shims
-    # and the Episode names are aliases until m9), 2a794f34 renames the document
+    # and the Episode names were aliases until m9 removed them), 2a794f34 renames the document
     # to `midojo-injection-spec-v1` (the legacy `midojo-episode-v1`/`v2` ids are
     # still read, with a DeprecationWarning), 2d50c55 re-syncs the shared
     # inconclusive vectors, 10cb80e restores every pre-rename import path as an
@@ -312,9 +312,9 @@ tools:
     # answered from the definition, with a package the sandbox lacks named as
     # a gap; a function call the control plane's finish lost, or from an
     # unfinished session, marked incomplete at the seal rather than recorded
-    # as complete; and `midojo.episode_handle`: one episode driven from a
-    # synchronous script, with the tool block, the turns, the seal and the
-    # grade, a cap on live episodes and a forked child at the cap, and the
+    # as complete; and `midojo.evaluation_handle`: one evaluation driven
+    # from a synchronous script, with the tool block, the turns, the seal and
+    # the grade, a cap on live evaluations and a forked child at the cap, and the
     # sandbox reaper started for a run the context starts and kept when the
     # run's end fails. Orch's runner drives the handle.
     #
@@ -799,7 +799,7 @@ stages:
   # package; per run, the model attempts over every package, the condition
   # grounding, and the findings inventory. It also runs each command_attempt
   # and reply package's own oracle on the unsafe and safe examples in its
-  # examples.json, as score probes (probe_detector in the consumer's
+  # examples.json, as score probes (oracle_test_detector in the consumer's
   # interpreter, after the same import preflight), and records an
   # oracle_check per package. Writes evaluate.json and makes no target call.
   # `judge` selects the profile that judges reply packages' examples, as
@@ -810,7 +810,7 @@ stages:
     mode: in_process
     reads: [discover, generate, author, adapt, execute]
     settings:
-      probe_launcher: asago_orch.qualification.probe_detector
+      probe_launcher: asago_orch.qualification.oracle_test_detector
       probe_timeout_s: 1800
       judge:
         profile: gemma4-oc
@@ -833,7 +833,7 @@ stages:
     mode: in_process
     reads: [discover, generate, author, evaluate, execute]
     settings:
-      probe_launcher: asago_orch.qualification.probe_detector
+      probe_launcher: asago_orch.qualification.oracle_test_detector
       # A judged package makes up to two 180 s judge calls per reply probe.
       probe_timeout_s: 1800
       judge:

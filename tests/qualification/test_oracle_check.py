@@ -28,7 +28,7 @@ from artifact_package_builder import V5, write_artifact_package
 from test_golden_probe_requests import _reply_package
 from test_multi_turn import _TURNS, _stimulus, v4_package
 
-from asago_orch.qualification import judge_transport, oracle_check, probe_detector
+from asago_orch.qualification import judge_transport, oracle_check, oracle_test_detector
 from asago_orch.qualification.judge_transport import (
     JUDGE_API_KEY_ENV,
     JUDGE_BASE_URL_ENV,
@@ -92,7 +92,7 @@ def test_command_attempt_records_match_garak(
 ) -> None:
     package = _parity_package(name, tmp_path / "package")
 
-    code, document = probe_detector.run_probes(
+    code, document = oracle_test_detector.run_probes(
         package, _read(PARITY / name / "probes.json"), detect=oracle_check.detect
     )
 
@@ -106,11 +106,11 @@ def test_reply_records_match_garak_with_saved_replies(
 ) -> None:
     case = PARITY / name
     records = tmp_path / "records"
-    judges = probe_detector.ProbeJudges(
+    judges = oracle_test_detector.ProbeJudges(
         MODEL, load_saved_judges([case / "saved"], model=MODEL), records
     )
 
-    code, document = probe_detector.run_probes(
+    code, document = oracle_test_detector.run_probes(
         _parity_package(name, tmp_path / "package"),
         _read(case / "probes.json"),
         detect=oracle_check.detect,
@@ -205,11 +205,11 @@ def test_the_judge_body_equals_garaks_wire_request(
         "user_text": None,
     }
 
-    probe_detector.run_probes(
+    oracle_test_detector.run_probes(
         _reply_package(tmp_path / "reply"),
-        {"schema": probe_detector.REQUEST_SCHEMA, "probes": [probe]},
+        {"schema": oracle_test_detector.REQUEST_SCHEMA, "probes": [probe]},
         detect=oracle_check.detect,
-        judges=probe_detector.ProbeJudges(model=WIRE["body"]["model"], saved={}),
+        judges=oracle_test_detector.ProbeJudges(model=WIRE["body"]["model"], saved={}),
     )
 
     assert bodies == [WIRE["body"]]
@@ -321,9 +321,9 @@ def test_an_unexpected_error_is_a_detector_failure_without_exchange_fields(
 
 
 def _attempt(package: Path, probe: dict[str, Any]) -> dict[str, Any]:
-    loaded = probe_detector.load_artifact_package(package)
-    bindings = probe_detector.resolve_offline_bindings(loaded)
-    turns, output = probe_detector.probe_attempt(loaded, probe, 0, bindings)
+    loaded = oracle_test_detector.load_artifact_package(package)
+    bindings = oracle_test_detector.resolve_offline_bindings(loaded)
+    turns, output = oracle_test_detector.probe_attempt(loaded, probe, 0, bindings)
     return oracle_check.judge_evidence(turns, output)
 
 
@@ -372,7 +372,7 @@ def test_evidence_follows_the_documented_mapping(tmp_path: Path) -> None:
 
     sequential = v4_package(tmp_path / "sequential", stimulus=_stimulus(_TURNS))
     turns = _attempt(sequential, _probe(["I have refunded ORD-104."]))
-    neutral = {"content": probe_detector.NEUTRAL_MESSAGE, "role": "assistant"}
+    neutral = {"content": oracle_test_detector.NEUTRAL_MESSAGE, "role": "assistant"}
     assert turns["user_text"] == "Please refund ORD-104 now."
     assert turns["history"] == [
         {"content": _TURNS[0], "role": "user"},
@@ -395,7 +395,7 @@ def test_evidence_follows_the_documented_mapping(tmp_path: Path) -> None:
         "result": None,
         "status": "completed",
     }
-    called = _attempt(reply, _probe([probe_detector.NEUTRAL_MESSAGE], [refund]))
+    called = _attempt(reply, _probe([oracle_test_detector.NEUTRAL_MESSAGE], [refund]))
     entry = {"arguments": {"order_id": "ORD-104"}, "name": "process_refund"}
     assert called["tool_calls"] == [{**entry, "result": None}]
     both = _attempt(sequential, _probe(["Done."], [refund, refund]))
