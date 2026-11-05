@@ -41,9 +41,9 @@ try:
 except ImportError:
     sys.modules["pytest"] = types.SimpleNamespace(MonkeyPatch=object)
 import test_golden_probe_requests as g  # noqa: E402
+from asago_orch.score.probes import NEUTRAL_MESSAGE  # noqa: E402
 
 from asago_orch.qualification import judge_transport, probe_detector  # noqa: E402
-from asago_orch.score.probes import NEUTRAL_MESSAGE  # noqa: E402
 
 judge_transport.RETRY_DELAY_SECONDS = 0.0
 

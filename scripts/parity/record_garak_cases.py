@@ -41,8 +41,9 @@ for key in list(os.environ):
     if "proxy" in key.lower():
         del os.environ[key]
 
-from asago_orch.qualification import judge_transport  # noqa: E402
 from asago_orch.qualification.probe_detector import garak_detect  # noqa: E402
+
+from asago_orch.qualification import judge_transport  # noqa: E402
 
 judge_transport.RETRY_DELAY_SECONDS = 0.0
 MODEL = "judge-model-cases"
