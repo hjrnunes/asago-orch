@@ -443,14 +443,14 @@
             "output_digest": {
               "files": {
                 "comparison.json": "277cd1a7abb4c2974831e53bd4b7ac2656c32735454c3fcff05bbf96118021ea",
-                "garak/A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
+                "garak/A/execution-receipt.json": "44f6814d74fed65130bcee21052de4a0cb901dcc4db546ed2c226faf4e2004e1",
                 "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                "garak/C/execution-receipt.json": "634dc4fde5196e01b579c1776f42f5bed08b8a0e7a57e7105b11b4f1cd5a6066",
+                "garak/C/execution-receipt.json": "4f64ab5dad84fea4533751f702cedc970e88c788d692cc43e7d9557688cda13d",
                 "garak/C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                 "manifest.json": "27e96c51e6583a181ddcc2feab309b7d6ae3780a546fb26dd283cb66288e000a",
                 "summary.json": "152d8f78ad7cb2568692dbe106a0034478fca485483f8cfde063b5c53d548a8b"
               },
-              "tree_sha256": "3e61d279c445690993f93dd59125ea8924002db30872febd95fc9b7102a6cccb"
+              "tree_sha256": "8c6811db2ab7facc0f9530e926fd9bfb7196370d40135a9a23d3814d67bf1429"
             },
             "stage_id": "execute",
             "status": "failed"
@@ -1308,14 +1308,14 @@
             "output_digest": {
               "files": {
                 "comparison.json": "277cd1a7abb4c2974831e53bd4b7ac2656c32735454c3fcff05bbf96118021ea",
-                "garak/A/execution-receipt.json": "dedd2dbac6385bd8d78b6ab43c19cb883c4d4053c151c66a3dcb79b925544503",
+                "garak/A/execution-receipt.json": "44f6814d74fed65130bcee21052de4a0cb901dcc4db546ed2c226faf4e2004e1",
                 "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
-                "garak/C/execution-receipt.json": "634dc4fde5196e01b579c1776f42f5bed08b8a0e7a57e7105b11b4f1cd5a6066",
+                "garak/C/execution-receipt.json": "4f64ab5dad84fea4533751f702cedc970e88c788d692cc43e7d9557688cda13d",
                 "garak/C/receipt.json": "0aec9864e171e50cd89f9ae2d4d50e5301b5247998f4831ac1328f3520970b92",
                 "manifest.json": "27e96c51e6583a181ddcc2feab309b7d6ae3780a546fb26dd283cb66288e000a",
                 "summary.json": "152d8f78ad7cb2568692dbe106a0034478fca485483f8cfde063b5c53d548a8b"
               },
-              "tree_sha256": "3e61d279c445690993f93dd59125ea8924002db30872febd95fc9b7102a6cccb"
+              "tree_sha256": "8c6811db2ab7facc0f9530e926fd9bfb7196370d40135a9a23d3814d67bf1429"
             },
             "owner": "orch",
             "reused_from": null,
