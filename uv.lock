@@ -35,6 +35,25 @@ wheels = [
 ]
 
 [[package]]
+name = "asago-bundle-core"
+version = "0.1.0"
+source = { editable = "../asago-artifact-generator/packages/asago-bundle-core" }
+dependencies = [
+    { name = "asago-contracts-core" },
+    { name = "asago-package" },
+    { name = "jsonschema" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "asago-contracts-core", editable = "../asago-scenario-generator/packages/asago-contracts-core" },
+    { name = "asago-package", editable = "../asago-artifact-generator/packages/asago-package" },
+    { name = "jsonschema", specifier = ">=4.0" },
+    { name = "pyyaml", specifier = ">=6.0" },
+]
+
+[[package]]
 name = "asago-contracts-core"
 version = "0.1.0"
 source = { editable = "../asago-scenario-generator/packages/asago-contracts-core" }
@@ -67,12 +86,37 @@ requires-dist = [
 dev = [{ name = "pytest" }]
 
 [[package]]
+name = "asago-injection-spec"
+version = "0.1.0"
+source = { editable = "../asago-artifact-generator/packages/asago-injection-spec" }
+dependencies = [
+    { name = "asago-bundle-core" },
+    { name = "asago-contracts-core" },
+    { name = "asago-handoff" },
+    { name = "asago-package" },
+    { name = "midojo-sdk" },
+    { name = "pyyaml" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "asago-bundle-core", editable = "../asago-artifact-generator/packages/asago-bundle-core" },
+    { name = "asago-contracts-core", editable = "../asago-scenario-generator/packages/asago-contracts-core" },
+    { name = "asago-handoff", editable = "../asago-scenario-generator/packages/asago-handoff" },
+    { name = "asago-package", editable = "../asago-artifact-generator/packages/asago-package" },
+    { name = "midojo-sdk", git = "https://github.com/hjrnunes/midojo.git?subdirectory=interception%2Fpython-sdk&rev=24b0b239aa1a534c2e6da8d1134d0f0a8900add3" },
+    { name = "pyyaml", specifier = ">=6.0" },
+]
+
+[[package]]
 name = "asago-orch"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "asago-bundle-core" },
     { name = "asago-contracts-core" },
     { name = "asago-handoff" },
+    { name = "asago-injection-spec" },
     { name = "asago-package" },
     { name = "asago-report-kit" },
     { name = "mcp" },
@@ -91,8 +135,10 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "asago-bundle-core", editable = "../asago-artifact-generator/packages/asago-bundle-core" },
     { name = "asago-contracts-core", editable = "../asago-scenario-generator/packages/asago-contracts-core" },
     { name = "asago-handoff", editable = "../asago-scenario-generator/packages/asago-handoff" },
+    { name = "asago-injection-spec", editable = "../asago-artifact-generator/packages/asago-injection-spec" },
     { name = "asago-package", editable = "../asago-artifact-generator/packages/asago-package" },
     { name = "asago-report-kit", editable = "../asago-scenario-generator/packages/asago-report-kit" },
     { name = "mcp", specifier = ">=1.9.0,<2" },
@@ -594,6 +640,14 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/b5/48/0bb26fdfe7ac16875f534a101ce2405eae192bdef37e7451f2f4507c13ec/mcp-1.29.1.tar.gz", hash = "sha256:1967ba4c315f7a375146209949f45950d18b0efd2f913d7cf3400bc723ee5f04", size = 646823, upload-time = "2026-08-24T18:30:41.161Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/0b/04/d6b4fb82eefe9e81807aabca1ac98f460ae0883974b83a997aaa20c52545/mcp-1.29.1-py3-none-any.whl", hash = "sha256:b6310eeb59153300c4ab8b9aec4c52f4819a2d6a8e429eb43d908bed7c783648", size = 224653, upload-time = "2026-08-24T18:30:39.573Z" },
+]
+
+[[package]]
+name = "midojo-sdk"
+version = "0.1.0"
+source = { git = "https://github.com/hjrnunes/midojo.git?subdirectory=interception%2Fpython-sdk&rev=24b0b239aa1a534c2e6da8d1134d0f0a8900add3#24b0b239aa1a534c2e6da8d1134d0f0a8900add3" }
+dependencies = [
+    { name = "httpx" },
 ]
 
 [[package]]

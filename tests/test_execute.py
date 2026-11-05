@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 import yaml
+from asago_bundle_core.receipt_contract import CONTRACTS_DIR as RECEIPT_CONTRACTS_DIR
 from config_keys import CONFIG_KEYS
 from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
@@ -47,8 +48,7 @@ from asago_orch.run.status import run_exit_code
 TARGET = "klarna"
 _EXECUTION_RECEIPT_SCHEMA = json.loads(
     (
-        Path(__file__).resolve().parents[1]
-        / "contracts/execution-receipt/execution-receipt-v2/schema.json"
+        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v2/schema.json"
     ).read_text(encoding="utf-8")
 )
 

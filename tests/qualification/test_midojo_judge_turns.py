@@ -35,6 +35,7 @@ import fake_garak
 import httpx
 import openai
 import pytest
+from asago_bundle_core.receipt_contract import CONTRACTS_DIR as RECEIPT_CONTRACTS_DIR
 from consumer_preparation import KLARNA_TARGET
 from fake_live_run import (
     GATEWAY_PORT,
@@ -78,10 +79,9 @@ from asago_orch.run.receipts import classify
 # The consumer prepares each package, as it does for a run.
 pytestmark = pytest.mark.usefixtures("consumer_packages")
 
-ROOT = Path(__file__).resolve().parents[2]
 SEQUENTIAL_RECEIPT = (
-    ROOT
-    / "contracts/execution-receipt/execution-receipt-v2/cases/valid"
+    RECEIPT_CONTRACTS_DIR
+    / "execution-receipt/execution-receipt-v2/cases/valid"
     / "garak-sequential.json"
 )
 TURNS = ("Show my order ORD-104.", "Please refund ORD-104 now.")

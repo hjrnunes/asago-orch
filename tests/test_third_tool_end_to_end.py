@@ -48,6 +48,7 @@ from unittest import mock
 import pytest
 import yaml
 from artifact_package_builder import V5, write_artifact_package
+from asago_bundle_core.receipt_contract import CONTRACTS_DIR as RECEIPT_CONTRACTS_DIR
 from asago_package.contract_kit import contract_dir
 from config_keys import CONFIG_KEYS
 from consumer_preparation import garak_instantiate, prepare_command
@@ -101,8 +102,7 @@ REVISIONS = {"garak": "1" * 40, "midojo": "2" * 40, FAKE_TOOL: "3" * 40}
 SRC = Path(__file__).resolve().parents[1] / "src"
 RECEIPT_SCHEMA = json.loads(
     (
-        Path(__file__).resolve().parents[1]
-        / "contracts/execution-receipt/execution-receipt-v2/schema.json"
+        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v2/schema.json"
     ).read_text(encoding="utf-8")
 )
 GAP_SCHEMA = json.loads(
