@@ -11,6 +11,7 @@ import pytest
 from asago_contracts_core import ENVELOPE_FIELD
 from jsonschema import Draft202012Validator
 
+from asago_orch.contracts import installed_specs
 from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.tool_entry import ToolIdentity
@@ -20,6 +21,8 @@ from asago_orch.run.execution_receipt import (
     EXECUTION_RECEIPT_FILENAME,
     LEGACY_EVALUATION_FIELD,
     SCHEMA_VERSION,
+    WRITER,
+    WRITER_VERSION,
     attempts,
     compose,
     first_attempt,
@@ -670,8 +673,19 @@ def test_write_execution_receipt_projects_the_receipt_beside_it(tmp_path: Path) 
 
     assert written == package / EXECUTION_RECEIPT_FILENAME
     document = json.loads(written.read_text(encoding="utf-8"))
+    spec = installed_specs().spec("execution-receipt", SCHEMA_VERSION)
     assert document == stamped(project(_frozen(), package, tool=ToolIdentity("garak")))
-    assert document[ENVELOPE_FIELD]["version"] == SCHEMA_VERSION
+    assert document[ENVELOPE_FIELD] == {
+        "id": "execution-receipt",
+        "version": SCHEMA_VERSION,
+        "spec_digest": spec.spec_digest,
+        "requires": [],
+        "provenance": {
+            "writer": WRITER,
+            "writer_version": WRITER_VERSION,
+            "validator_version": "asago-contracts-core 0.1.0",
+        },
+    }
     assert _errors(document) == []
 
 
