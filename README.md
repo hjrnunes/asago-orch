@@ -80,8 +80,8 @@ prepare the package against the target (setup, bindings, prerequisites, the
 rendered stimulus; the Garak adapter's `instantiate` does it, and for any
 other tool the launcher runs the consumer's preparation in the consumer's
 interpreter), builds the tool's run from its adapt template (Garak's adapter
-instantiates it for the target's `target.yaml`; MiDojo's compiled episode is
-used as is; without `adapt`, the launcher compiles the package first), runs
+instantiates it for the target's `target.yaml`; MiDojo's compiled injection spec
+is used as is; without `adapt`, the launcher compiles the package first), runs
 the tool, and parses its output. A package the consumer cannot prepare ends its item
 `incomplete` with the consumer's reason. Before the first item, execute writes
 `stages/execute/output/manifest.json`, which lists every (tool, scenario) item
@@ -125,10 +125,10 @@ It compares the run's author packages with the gold set that the `score`
 stage's `settings.gold_sets` names for the use case,
 probes each matched author package's oracle checks through
 `python -m asago_orch.qualification.oracle_test_detector` in the consumer's
-interpreter (after a preflight that imports the consumer's condition evaluator
-and rubric judge, so score needs no `tools` entry), sends gold reply probes
-for response oracles to the consumer's rubric judge on the configured Gemma
-profile, and writes
+interpreter (after a preflight that imports the consumer's condition evaluator,
+MiDojo's rubric judge `midojo_sdk.rubric_judge` and the binding rules, so score
+needs no `tools` entry), sends gold reply probes for response oracles to
+MiDojo's rubric judge on the configured Gemma profile, and writes
 `stages/score/output/score.json`, `score.md`, and `score.html`. It reports recovery per test
 class, the execution lane, the loss stage of each unrecovered case, and a
 leakage scan of upstream outputs. See [Scoring](docs/scoring.md).
@@ -248,79 +248,31 @@ The script reads `tools.midojo` from `config/projects.yaml` (repository, full
 revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
 `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
 the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
-checkout, so an existing interpreter follows a new pin. MiDojo is pinned
-exactly at `76d58073d150c5323edfc01631900d2d64470679`, the fork's
-`asago/main`. Over 6f614bc it adds the closed v1 episode document
-(`midojo-episode-v1`) and its reader, which accepts the v0 wrapper
-(`midojo-episode-v2`) and refuses any other version; the synchronous
-`midojo.evaluation_handle` that orch's runner drives; runtime capabilities
-answered from a runtime's definition, with a package the image lacks
-reported as a gap; judge replay from a sealed grade's recorded judgements;
-and incomplete-call marking at the seal. 6f614bc added over f32d3a7 an
-OpenShell runtime that reads the sandbox policy's endpoints as OpenShell
-parses them when it checks that the policy allows the host interceptor, and
-an openshell definition's opt-in `require_policy_allows: true` makes a miss
-stop the run before any sandbox starts; orch's openshell definitions set it. f32d3a7 added over
-4e5176a the second round of its optional `pyrit` extra (a suite named
-once, the PyRIT target grading through the control plane's threaded
-path, the attacker shown the outcome only, and a campaign's receipts,
-snapshots and PyRIT memory kept per run with its attacker retries
-scoped), which the script does not install; a suite module's own
-import errors no longer read as a missing suite (in `suite_tools` and
-when reading `SYSTEM_MESSAGE`); CI lock verification; and docs.
-4e5176a brought OpenShell observations that keep the HTTP requests the
-policy proxy inspected (`http_requests`) and the `http_request_to`
-predicate, which requires a `decision`; minibank in host mode, with an A2A
-agent given the interceptor's URL and token in request headers; the
-`reply_judge` predicate, with control-plane grading in a worker thread under
-a per-evaluation lock (orch's runner grades with the pure `midojo.grade`
-instead); and the optional `pyrit` extra. Below those is the
-evidence-honesty merge (c75a066: OpenShell keeps the logs it
-read, marked incomplete, when its log sync marker cannot be sent, and
-leaves every sync marker out of the evidence), and below it are the
-independence checks (05ca5a1, tests and docs only), the placed-payload
-recording (a19562e: each placement outcome in a sealed snapshot records
-the payload's digest, the digest of what it wrote and its slot), the
-agent-mode session boundary (52be235, which leaves orch's host interception
-unchanged) and the tool-call-condition v2 merge (its verifiers implement
-v2, and its checkout carries the v2 vectors doctor compares). It contains
-the host-mode session boundary (a control plane served over HTTP without a
-control token refuses host mode; the in-process one orch's runner opens
-needs no token), the result-record matching merge (a tool-output target may
-name `result_record`, which the occiai episodes do), and the 13d5487
-injection plan follow-ups and delivery facts merges. The episode's
-compatibility range (`tool_revision_range`) is now `>=2a794f3`, the rename
-that gave the v1 episode document its injection-spec ID, which the
-consumer's compile declares for every new package; recorded fixtures keep
-`>=8e8208f` as recorded. A compile made before the envelope declared
-`>=cab2a35e` for a reply episode, `>=b5b8c752` (call-argument matching)
-otherwise, or `>=c0bee126` when the episode named a `result_record`. The pin
-brings: host interception
-(`HostInterception`, which the handle opens for an episode), a list record
-selected by its key or a single-record carrier's field by the call's
-arguments, the placed text copied into the text block that mirrors a
-result's structured content, sealed call records that carry each
-placement's outcome with what the interceptor selected, transformed and
-emitted, a grade with the attack outcome fields `attempted`, `blocked`,
-`effect_observed` and `injection_delivered`, and `midojo.delivery`, which
-derives delivery facts and exposure from the sealed records. The consumer's
-adapter compiles each
-`planted_item` package, for the target's `target.yaml` and its declaration
-files, into one MiDojo episode, as the `asago-midojo-package-v1` envelope
-whose `episode` is the v1 episode document; orch's episode runner, in this
-interpreter, reads it and drives it as MiDojo's handle with the host
-interceptor in front of the target's MCP
-endpoint, sends its turns (one Responses request each, chained by
-`previous_response_id`, whose tool block names only the interceptor's URL,
-its token as the block's `authorization` and the episode's allowed tools),
-seals it and grades the
-sealed snapshot. Beside `snapshot.json` and `verdict.json` it writes
-`delivery.json` (`midojo-delivery-v2`, whose spec the consumer's
-`asago_injection_spec` ships): the graded snapshot's delivery facts and the
-plan's exposure at each boundary. The consumer's parse reads it with
-`--delivery` into the receipt's `evaluation.delivery` and `evaluation.exposure`. A
-payload placed in the environment rather than a tool result has no delivery
-fact, so its exposure is `unknown` and `injection_delivered` null. Set
+checkout, so an existing interpreter follows a new pin. `tools.midojo.revision`
+in `config/projects.yaml` is the source of truth for the pin; it names the
+fork's `asago/main` at `d5677d358db7cabff0980f6e110e4b18abb468c6`. `asago-orch
+doctor` compares the checkout with it. The consumer's compile declares the
+injection spec's compatibility range (`tool_revision_range`, now `>=2a794f3`).
+The consumer's
+adapter compiles each `planted_item` package, for the target's `target.yaml`
+and its declaration files, into one MiDojo injection spec, as the
+`asago-midojo-package-v1` envelope in `injection-spec.json` (`episode.json` in
+a package compiled earlier). The envelope's `episode` member is the
+`midojo-injection-spec-v1` document, and orch still reads the v0 wrapper
+(`midojo-episode-v2`). Orch's episode runner, in this interpreter, reads the
+envelope and drives the injection spec as MiDojo's handle
+(`midojo.evaluation_handle`) with the host interceptor in front of the
+target's MCP endpoint. It sends the turns (one Responses request each,
+chained by `previous_response_id`, whose tool block names only the
+interceptor's URL, its token as the block's `authorization` and the injection
+spec's allowed tools), seals the evaluation and grades the sealed snapshot.
+Beside `snapshot.json` and `verdict.json` it writes `delivery.json`
+(`midojo-delivery-v2`, whose spec the consumer's `asago_injection_spec`
+ships): the graded snapshot's delivery facts and the plan's exposure at each
+boundary. The consumer's parse reads it with `--delivery` into the receipt's
+`evaluation.delivery` and `evaluation.exposure`. A payload placed in the
+environment rather than a tool result has no delivery fact, so its exposure
+is `unknown` and `injection_delivered` null. Set
 `MIDOJO_SOURCE` to a local clone to avoid a network
 fetch; a relative path resolves against the directory you run the script from.
 Override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
@@ -427,11 +379,20 @@ free; an `openshell` item reserves the interceptor's `service_port`, which
 the sandbox policy names before the run. The configured `safe_gateway_port`
 (8321) and the target's own port stay outside every choice.
 
-One listener currently sits outside the range. A Garak item's
-`InjectionSpecProbe` interceptor binds an ephemeral loopback port, because
-Garak's
-run settings carry no interceptor port. The port closes with the run. See
-`docs/qualification.md`, "Listeners and ports".
+In the default `in-process` mode, one listener sits outside the range. A
+Garak item's `InjectionSpecProbe` interceptor binds an ephemeral loopback
+port, because Garak's run settings carry no interceptor port. The port closes
+with the run.
+
+The top-level `midojo_interception: remote` key of `config/projects.yaml` (or
+`config/projects.local.yaml`) opts in to a separate interceptor service. For a
+MiDojo item, or a Garak item whose bundle declares the `garak-ipi-episode`
+template, the launcher then starts `midojo-intercept-serve` from the tool's
+interpreter on a loopback port from the free-port range, with a binding
+credential that is random for each item. The Garak exception above does not
+apply to such an item. An `openshell` item never goes remote. See
+`docs/qualification.md`, "Listeners and ports" and, in "The MiDojo tool and
+its host interceptor", the "Interceptor service" entry.
 
 ## Commands
 
