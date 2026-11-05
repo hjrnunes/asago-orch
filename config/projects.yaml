@@ -20,7 +20,7 @@ python_floor: ">=3.12"
 # The loader rejects a configuration that omits any of them.
 # Model profile that every stage and command falls back to when a setting or
 # flag names none.
-default_profile: gemma4-oc
+default_profile: gemma4-oc-65k
 # Loopback port of the safe gateway. A target whose endpoint.port is this
 # port does not load.
 safe_gateway_port: 8321

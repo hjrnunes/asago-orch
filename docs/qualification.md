@@ -532,7 +532,7 @@ versions kept in code. Config loading fails when one is missing or malformed.
 
 | Key | Shipped value | Use |
 | --- | --- | --- |
-| `default_profile` | `gemma4-oc` | Execute profile when its settings name none |
+| `default_profile` | `gemma4-oc-65k` | Execute profile when its settings name none |
 | `safe_gateway_port` | `8321` | Safe gateway port; a target whose `endpoint.port` is this port does not load |
 | `gateway_config_name` | `ogx-config.yaml` | Gateway configuration file in the target checkout |
 | `generation_model` | `gemma-4-26b-a4b-it` | Approved generation model; the selected profile must resolve to it |
@@ -2295,7 +2295,8 @@ existed, `capture_query_profile` selected both, and that behavior remains the
 fallback for custom configurations that omit the new setting. A discover
 profile setting that is absent falls back to `default_profile`.
 
-The shipped configuration keeps `gemma4-oc` for all roles. Pass
+The shipped configuration sets `default_profile` to `gemma4-oc-65k`, and its
+stage settings and `--profile` arguments name `gemma4-oc` for every role. Pass
 `--profile luna` to `asago-orch run` or `asago-orch plan` to override the
 discovery interpreter and planner, producer generation, and consumer
 authoring. The execute-stage target model, runtime judge, semantic judge, and
