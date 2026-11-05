@@ -22,6 +22,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from asago_bundle_core.receipt_contract import CONTRACTS_DIR as RECEIPT_CONTRACTS_DIR
 from jsonschema import Draft202012Validator
 from run_record_builder import create_run_record
 from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixture
@@ -66,10 +67,7 @@ from asago_orch.run.score import (
 from asago_orch.run.tool_results import model_attempt, tool_results
 
 CONTRACT = (
-    Path(__file__).resolve().parents[1]
-    / "contracts"
-    / "execution-receipt"
-    / "execution-receipt-v2/schema.json"
+    RECEIPT_CONTRACTS_DIR / "execution-receipt" / "execution-receipt-v2/schema.json"
 )
 TOOLS = ("garak", "midojo")
 # The keys of a comparison entry before the rule; a kept verdict adds none.

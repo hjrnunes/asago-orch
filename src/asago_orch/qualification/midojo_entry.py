@@ -90,9 +90,9 @@ from pathlib import Path
 from typing import Any, ClassVar
 
 import yaml
+from asago_injection_spec.delivery_contract import write_delivery
 
 from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, ConfigError, Target
-from asago_orch.contracts import write_document
 
 from . import delivery_checks
 from .bundle_entry import VALUES, AdapterFailed, BundleEntry
@@ -161,10 +161,9 @@ EPISODE_DIR = "episode"
 SNAPSHOT = "snapshot.json"
 VERDICT = "verdict.json"
 DELIVERY = "delivery.json"
-# The delivery contract the runner's document is written under, and the
-# provenance orch stamps it with. The adapter's parse reads it back through the
-# contract's installed specs.
-DELIVERY_CONTRACT = "midojo-delivery"
+# The delivery version the runner writes, and the provenance orch stamps it with.
+# The adapter's parse reads the document back through the contract's installed
+# specs, and ``write_delivery`` stamps the envelope from the same package data.
 DELIVERY_SCHEMA = "midojo-delivery-v2"
 DELIVERY_WRITER = "asago_orch.qualification.midojo_entry"
 DELIVERY_WRITER_VERSION = "0.1.0"
@@ -769,10 +768,8 @@ def stamp_delivery(path: Path) -> None:
         return
     if document.get("schema_version") != DELIVERY_SCHEMA:
         return
-    stamped = write_document(
+    stamped = write_delivery(
         document,
-        contract=DELIVERY_CONTRACT,
-        version=DELIVERY_SCHEMA,
         writer=DELIVERY_WRITER,
         writer_version=DELIVERY_WRITER_VERSION,
     )

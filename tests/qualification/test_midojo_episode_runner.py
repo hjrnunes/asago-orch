@@ -19,12 +19,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from asago_injection_spec.delivery_contract import (
+    CONTRACTS_DIR as DELIVERY_CONTRACTS_DIR,
+)
 from jsonschema import Draft202012Validator
 
 from asago_orch.qualification import midojo_episode_runner as runner
 
-ROOT = Path(__file__).resolve().parents[2]
-CONTRACT = ROOT / "contracts/midojo-delivery"
+CONTRACT = DELIVERY_CONTRACTS_DIR / "midojo-delivery"
 SCHEMA = CONTRACT / "midojo-delivery-v2" / "schema.json"
 EMITTED = json.loads(
     (CONTRACT / "midojo-delivery-v2" / "cases" / "valid" / "emitted.json").read_text(

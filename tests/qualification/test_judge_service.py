@@ -22,6 +22,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
+from asago_bundle_core.receipt_contract import CONTRACTS_DIR as RECEIPT_CONTRACTS_DIR
 from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
 from test_launcher_midojo import _Spy
@@ -48,9 +49,10 @@ from asago_orch.qualification.safe_lifecycle import port_is_listening
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.receipts import classify
 
-ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = json.loads(
-    (ROOT / "contracts/execution-receipt/execution-receipt-v2/schema.json").read_text()
+    (
+        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v2/schema.json"
+    ).read_text()
 )
 
 # The consumer prepares each package, as it does for a run.

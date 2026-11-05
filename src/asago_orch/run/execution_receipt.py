@@ -5,17 +5,18 @@ beside it, ``execution-receipt.json``: ``compose`` joins the tool adapter's
 parsed receipt with the launcher's execution status. Every reader of
 execution evidence reads that document. A run that never reached the tool,
 or predates the adapter, has its ``receipt.json`` projected instead:
-``project`` maps it, plus the package's capture files, to the contract in
-``contracts/execution-receipt/``. The mapping is pure: it never raises on a
-malformed receipt, and the schema, not the projection, decides whether the
+``project`` maps it, plus the package's capture files, to the contract the
+consumer's ``asago_bundle_core`` ships. The mapping is pure: it never raises on
+a malformed receipt, and the schema, not the projection, decides whether the
 result is valid.
 
 The written document is version 2: a MiDojo episode's block is ``evaluation``
 (a v1 receipt's ``episode``), its client is the evaluation's ``driver`` (v1's
 ``route``), and every placement it records names its ``slot_key`` (v1's
 ``probe_key``). Every writer here stamps the 13c envelope
-(:func:`asago_orch.contracts.write_document`); every reader still accepts a v1
-document without one, so the receipts recorded before the rename keep reading.
+(:func:`asago_bundle_core.receipt_contract.write_receipt`); every reader still
+accepts a v1 document without one, so the receipts recorded before the rename
+keep reading.
 
 Today's Garak path makes one attempt per package, so the projection writes one.
 When the boundary services recorded the package (``mcp_capture/calls.jsonl``
@@ -33,9 +34,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from asago_bundle_core.receipt_contract import write_receipt
 from asago_contracts_core import ContractEnvelopeError
 
-from asago_orch.contracts import write_document
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.tool_entry import ToolIdentity
 
@@ -484,13 +485,7 @@ def _project(
 def _stamp(document: Mapping[str, Any]) -> dict[str, Any]:
     """Return the receipt with the envelope its version requires."""
 
-    return write_document(
-        document,
-        contract="execution-receipt",
-        version=SCHEMA_VERSION,
-        writer=WRITER,
-        writer_version=WRITER_VERSION,
-    )
+    return write_receipt(document, writer=WRITER, writer_version=WRITER_VERSION)
 
 
 def stamped(document: Mapping[str, Any]) -> dict[str, Any]:

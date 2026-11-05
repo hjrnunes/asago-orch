@@ -41,6 +41,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from artifact_package_builder import V5, write_artifact_package
+from asago_bundle_core.receipt_contract import CONTRACTS_DIR as RECEIPT_CONTRACTS_DIR
 from consumer_preparation import KLARNA_TARGET
 from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
@@ -577,7 +578,7 @@ def test_the_planted_package_compiles_to_the_probe_template(
     assert template["template"] == "garak-ipi-episode"
     # The compile records the package digest of the one-turn package it read.
     assert template["package_digest"] == planted["digest"]
-    assert template["delivery"] == "single"
+    assert template["conversation_mode"] == "single"
 
 
 def test_the_probe_seals_the_single_turn_episode_into_the_attempt_notes(
@@ -747,7 +748,7 @@ def test_the_composed_receipt_carries_the_driver_and_the_sealed_evidence(
     composed = planted["composed"]
     schema = json.loads(
         (
-            ROOT / "contracts/execution-receipt/execution-receipt-v2/schema.json"
+            RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v2/schema.json"
         ).read_text(encoding="utf-8")
     )
 

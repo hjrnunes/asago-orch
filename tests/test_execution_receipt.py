@@ -8,10 +8,15 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from asago_bundle_core.receipt_contract import (
+    CONTRACTS_DIR as RECEIPT_CONTRACTS_DIR,
+)
+from asago_bundle_core.receipt_contract import (
+    installed_specs,
+)
 from asago_contracts_core import ENVELOPE_FIELD
 from jsonschema import Draft202012Validator
 
-from asago_orch.contracts import installed_specs
 from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.tool_entry import ToolIdentity
@@ -36,8 +41,7 @@ from asago_orch.run.execution_receipt import (
 
 _SCHEMA = json.loads(
     (
-        Path(__file__).resolve().parents[1]
-        / "contracts/execution-receipt/execution-receipt-v2/schema.json"
+        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v2/schema.json"
     ).read_text(encoding="utf-8")
 )
 _DIGEST = "a" * 64

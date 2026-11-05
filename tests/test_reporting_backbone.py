@@ -18,6 +18,7 @@ from typing import Any
 import asago_report_kit
 import pytest
 import yaml
+from asago_bundle_core.receipt_contract import CONTRACTS_DIR as RECEIPT_CONTRACTS_DIR
 from jsonschema import Draft202012Validator
 from reporting_support import (
     EXPLANATION,
@@ -730,7 +731,9 @@ def test_the_fixture_tree_validates_against_its_contracts(tmp_path: Path) -> Non
         )
         _validate(
             inputs.execute / "SCN-001" / "execution-receipt.json",
-            CONTRACTS / "execution-receipt" / "execution-receipt-v2/schema.json",
+            RECEIPT_CONTRACTS_DIR
+            / "execution-receipt"
+            / "execution-receipt-v2/schema.json",
         )
         for flow in (inputs.generate / "report" / "attack-flow").glob("*.json"):
             _validate(

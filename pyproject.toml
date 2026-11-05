@@ -9,8 +9,10 @@ description = "Run orchestration across the Asago scenario generator, artifact g
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
+    "asago-bundle-core>=0.1,<0.2",
     "asago-contracts-core>=0.1,<0.2",
     "asago-handoff>=0.1,<0.2",
+    "asago-injection-spec>=0.1,<0.2",
     "asago-package>=0.1,<0.2",
     "asago-report-kit>=0.1,<0.2",
     "mcp>=1.9.0,<2",
@@ -31,7 +33,11 @@ dev = [
 ]
 
 [tool.uv.sources]
+# ``asago_bundle_core`` ships the ``execution-receipt`` and ``tool-bundle`` specs,
+# and ``asago_injection_spec`` ships ``midojo-delivery``; orch keeps no copy.
+asago-bundle-core = { path = "../asago-artifact-generator/packages/asago-bundle-core", editable = true }
 asago-contracts-core = { path = "../asago-scenario-generator/packages/asago-contracts-core", editable = true }
+asago-injection-spec = { path = "../asago-artifact-generator/packages/asago-injection-spec", editable = true }
 asago-handoff = { path = "../asago-scenario-generator/packages/asago-handoff", editable = true }
 asago-package = { path = "../asago-artifact-generator/packages/asago-package", editable = true }
 asago-report-kit = { path = "../asago-scenario-generator/packages/asago-report-kit", editable = true }

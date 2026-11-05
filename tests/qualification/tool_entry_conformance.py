@@ -14,6 +14,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from asago_bundle_core.receipt_contract import CONTRACTS_DIR as RECEIPT_CONTRACTS_DIR
 from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
 
@@ -24,7 +25,7 @@ from asago_orch.qualification.tool_entry import (
 )
 from asago_orch.qualification.tool_evidence import ToolRunFailed
 
-_CONTRACT = Path(__file__).resolve().parents[2] / "contracts" / "execution-receipt"
+_CONTRACT = RECEIPT_CONTRACTS_DIR / "execution-receipt"
 SCHEMA = json.loads(
     (_CONTRACT / "execution-receipt-v2/schema.json").read_text(encoding="utf-8")
 )
