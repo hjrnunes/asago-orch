@@ -34,8 +34,8 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-from asago_bundle_core.receipt_contract import write_receipt
-from asago_contracts_core import ContractEnvelopeError
+from asago_bundle_core.receipt_contract import read_receipt, write_receipt
+from asago_contracts_core import ENVELOPE_FIELD, ContractEnvelopeError
 
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.tool_entry import ToolIdentity
@@ -94,6 +94,13 @@ _RUNTIME_LISTS = (
     "files_deleted",
     "security_findings",
 )
+# The generations the writers produced without the 13c envelope: the pre-schema
+# v1 receipt, and the v2 body stamped() keeps when the schema refuses it.
+_LENIENT_VERSIONS = (LEGACY_SCHEMA_VERSION, SCHEMA_VERSION)
+
+
+class ExecutionReceiptRefused(ValueError):
+    """A written execution receipt that the installed specs refuse."""
 
 
 def _text(value: Any) -> str | None:
@@ -626,9 +633,10 @@ def compose(
     ``runtime_failure``, else ``<status>_without_reason``. A failed attempt
     whose adapter named no error takes the gateway's failing status, else
     the launcher's runtime failure. A tool that ran an evaluation adds its
-    block as parsed: an adapter on the current contract writes ``evaluation``,
-    and one still on v1 writes ``episode``, which this receipt carries as
-    ``evaluation``. A reason the adapter names for evidence it cannot trust
+    block as parsed: the adapter writes ``evaluation``, a v1 adapter receipt
+    such as the receipt replay composes writes ``episode``, and the block is
+    carried as ``evaluation`` under the names it was recorded with. A reason
+    the adapter names for evidence it cannot trust
     (``EVIDENCE_INTEGRITY_REASONS``) fails the receipt with no runtime status
     and no attempt, whatever the launcher recorded, a tool process that exited
     non-zero included. Like the projection, the composed body carries no
@@ -700,10 +708,37 @@ def first_attempt(document: Mapping[str, Any]) -> Mapping[str, Any]:
     return items[0] if items else {}
 
 
-def read_execution_receipt(package_dir: Path) -> dict[str, Any] | None:
-    """Return the written ``execution-receipt.json``, or None when it is unusable."""
+def _read_through_spec(document: dict[str, Any], package_dir: Path) -> dict[str, Any]:
+    """Return ``document`` after its installed spec accepted it.
 
-    return _read_object(package_dir / EXECUTION_RECEIPT_FILENAME)
+    An unenveloped document of either generation the writers produced stays as
+    written: 368 recorded receipts carry the pre-schema v1 ``target`` field
+    (asago-whvt), and :func:`stamped` keeps a v2 body the schema refuses as the
+    failure evidence a failed adapter leaves. Every other document reads
+    through the installed spec set, so a refusal is the reader's own.
+    """
+
+    version = document.get("schema_version")
+    if ENVELOPE_FIELD not in document and version in _LENIENT_VERSIONS:
+        return document
+    try:
+        read_receipt(document)
+    except ContractEnvelopeError as error:
+        raise ExecutionReceiptRefused(
+            f"{package_dir}: execution receipt refused: {error}"
+        ) from error
+    return document
+
+
+def read_execution_receipt(package_dir: Path) -> dict[str, Any] | None:
+    """Return the written ``execution-receipt.json``, or None when it is unusable.
+
+    A document the installed specs refuse raises :class:`ExecutionReceiptRefused`
+    with the package directory and the reader's own message.
+    """
+
+    document = _read_object(package_dir / EXECUTION_RECEIPT_FILENAME)
+    return None if document is None else _read_through_spec(document, package_dir)
 
 
 def load_execution_receipt(
@@ -765,6 +800,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "WRITER",
     "WRITER_VERSION",
+    "ExecutionReceiptRefused",
     "attempts",
     "compose",
     "evaluation_block",

@@ -36,7 +36,11 @@ from asago_contracts_core import (
     UnknownFieldError,
 )
 from asago_package.contract_kit import contract_dir
-from asago_package.runtime_contract_spec import VERSION, read_runtime_contract
+from asago_package.runtime_contract_spec import (
+    VERSION,
+    VERSIONS,
+    read_runtime_contract,
+)
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
@@ -164,15 +168,36 @@ def default_mode(content_kind: str) -> str:
 
 
 @functools.cache
-def _contract_validator() -> Draft202012Validator:
-    """Load the runtime-contract schema once, on first use.
+def _contract_validator(
+    version: str = RUNTIME_CONTRACT_VERSION,
+) -> Draft202012Validator:
+    """Load one installed runtime-contract schema once, on first use.
 
     The consumer owns the contract, and ``asago_package`` carries it, so orch
-    validates against the library's copy rather than a mirror of its own.
+    validates against the library's copy rather than a mirror of its own. Each
+    version words its own faults: a v2 contract says ``controller`` where a v3
+    contract says ``writable_by``.
     """
 
-    path = contract_dir("runtime-contract") / RUNTIME_CONTRACT_VERSION / "schema.json"
+    path = contract_dir("runtime-contract") / version / "schema.json"
     return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
+
+
+def _document_version(document: Any) -> str:
+    """Return the installed version the document reads as, else the current one.
+
+    The envelope selects the spec, as it does for the reader; a bare document
+    names its version in ``schema_version``. Anything else falls back to the
+    version orch writes today.
+    """
+
+    if not isinstance(document, Mapping):
+        return RUNTIME_CONTRACT_VERSION
+    envelope = document.get(ENVELOPE_FIELD)
+    version = envelope.get("version") if isinstance(envelope, Mapping) else None
+    if version not in VERSIONS:
+        version = document.get("schema_version")
+    return version if version in VERSIONS else RUNTIME_CONTRACT_VERSION
 
 
 def _payload(document: Any) -> Any:
@@ -188,7 +213,8 @@ def _payload(document: Any) -> Any:
 def _schema_violation(document: Any) -> str | None:
     """Return the hand-wording of the first schema violation, or ``None``."""
 
-    error = best_match(_contract_validator().iter_errors(_payload(document)))
+    validator = _contract_validator(_document_version(document))
+    error = best_match(validator.iter_errors(_payload(document)))
     if error is None:
         return None
     pointer = "/" + "/".join(str(part) for part in error.absolute_path)

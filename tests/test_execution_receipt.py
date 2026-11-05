@@ -25,9 +25,11 @@ from asago_orch.run.execution_receipt import (
     EVIDENCE_INTEGRITY_REASONS,
     EXECUTION_RECEIPT_FILENAME,
     LEGACY_EVALUATION_FIELD,
+    LEGACY_SCHEMA_VERSION,
     SCHEMA_VERSION,
     WRITER,
     WRITER_VERSION,
+    ExecutionReceiptRefused,
     attempts,
     compose,
     first_attempt,
@@ -38,6 +40,7 @@ from asago_orch.run.execution_receipt import (
     stamped,
     write_execution_receipt,
 )
+from asago_orch.run.receipts import classify
 
 _SCHEMA = json.loads(
     (
@@ -993,9 +996,20 @@ def test_an_error_the_adapter_named_is_kept(tmp_path: Path) -> None:
 
 def test_read_execution_receipt_returns_the_written_document(tmp_path: Path) -> None:
     assert read_execution_receipt(tmp_path) is None
-    (tmp_path / EXECUTION_RECEIPT_FILENAME).write_text('{"a": 1}', encoding="utf-8")
+    # A body the v2 schema refuses is still readable as stamped() left it.
+    written = stamped(
+        project(
+            _frozen(detectors=[{"detector": 3, "results": {"matched_calls": "0"}}]),
+            package_id="SCN-001",
+            tool=ToolIdentity("garak"),
+        )
+    )
+    (tmp_path / EXECUTION_RECEIPT_FILENAME).write_text(
+        json.dumps(written), encoding="utf-8"
+    )
 
-    assert read_execution_receipt(tmp_path) == {"a": 1}
+    assert ENVELOPE_FIELD not in written
+    assert read_execution_receipt(tmp_path) == written
 
 
 _FAKE = ToolIdentity("fake")
@@ -1097,6 +1111,132 @@ def test_load_projects_the_receipt_for_the_tool_it_is_given(tmp_path: Path) -> N
     assert load_execution_receipt(tmp_path, tool=_FAKE)["tool"]["id"] == "fake"
     garak = load_execution_receipt(tmp_path, tool=ToolIdentity("garak"))
     assert garak["tool"]["id"] == "garak"
+
+
+# --- the reader gate: every written receipt reads through its installed spec ----------
+
+
+def _written_receipt(package: Path, document: dict[str, Any]) -> Path:
+    package.mkdir(parents=True, exist_ok=True)
+    (package / EXECUTION_RECEIPT_FILENAME).write_text(
+        json.dumps(document), encoding="utf-8"
+    )
+    return package
+
+
+def _garak_receipt() -> dict[str, Any]:
+    return stamped(project(_frozen(), package_id="SCN-001", tool=ToolIdentity("garak")))
+
+
+def _denied(document: dict[str, Any], **overrides: Any) -> dict[str, Any]:
+    return {**document, ENVELOPE_FIELD: {**document[ENVELOPE_FIELD], **overrides}}
+
+
+def _no_schema_version() -> dict[str, Any]:
+    return {"a": 1}
+
+
+def _unsupported_version() -> dict[str, Any]:
+    return {"schema_version": "execution-receipt-v9"}
+
+
+def _unknown_requirement() -> dict[str, Any]:
+    return _denied(_garak_receipt(), requires=["execution-receipt-v3"])
+
+
+def _unknown_field() -> dict[str, Any]:
+    return {**_garak_receipt(), "probe_key": "a field the contract never declared"}
+
+
+def _mismatched_spec_digest() -> dict[str, Any]:
+    return _denied(_garak_receipt(), spec_digest="sha256:" + "0" * 64)
+
+
+_REFUSED_RECEIPTS = [
+    pytest.param(_no_schema_version, id="no-schema-version"),
+    pytest.param(_unsupported_version, id="unsupported-version"),
+    pytest.param(_unknown_requirement, id="unknown-requirement"),
+    pytest.param(_unknown_field, id="unknown-field"),
+    pytest.param(_mismatched_spec_digest, id="mismatched-spec-digest"),
+]
+
+
+@pytest.mark.parametrize("make", _REFUSED_RECEIPTS)
+def test_load_refuses_a_receipt_its_installed_spec_refuses(
+    tmp_path: Path, make: Any
+) -> None:
+    package = _written_receipt(tmp_path / "SCN-001", make())
+
+    with pytest.raises(ExecutionReceiptRefused) as raised:
+        load_execution_receipt(package, tool=ToolIdentity("garak"))
+
+    assert str(package) in str(raised.value)
+
+
+@pytest.mark.parametrize("make", _REFUSED_RECEIPTS)
+def test_classify_refuses_a_receipt_rather_than_projecting_it(
+    tmp_path: Path, make: Any
+) -> None:
+    package = _written_receipt(tmp_path / "SCN-001", make())
+    # The receipt plan would project this one in memory: a refusal must win.
+    (package / "receipt.json").write_text(json.dumps(_frozen()), encoding="utf-8")
+
+    with pytest.raises(ExecutionReceiptRefused):
+        classify(package, 0, tool=ToolIdentity("garak"))
+
+
+def test_an_unsupported_receipt_version_names_both_supported_versions(
+    tmp_path: Path,
+) -> None:
+    package = _written_receipt(
+        tmp_path / "SCN-001", {"schema_version": "execution-receipt-v9"}
+    )
+
+    with pytest.raises(ExecutionReceiptRefused) as raised:
+        load_execution_receipt(package, tool=ToolIdentity("garak"))
+
+    message = str(raised.value)
+    assert "execution-receipt-v9" in message
+    assert LEGACY_SCHEMA_VERSION in message
+    assert SCHEMA_VERSION in message
+
+
+def test_a_stamped_v2_receipt_loads(tmp_path: Path) -> None:
+    document = _garak_receipt()
+    package = _written_receipt(tmp_path / "SCN-001", document)
+
+    assert ENVELOPE_FIELD in document
+    assert load_execution_receipt(package, tool=ToolIdentity("garak")) == document
+
+
+def test_an_unenveloped_v1_receipt_with_target_still_loads(tmp_path: Path) -> None:
+    # 368 recorded receipts predate the schema and carry the target field
+    # (asago-whvt), so the gate leaves an unenveloped v1 document alone.
+    document = {
+        "schema_version": LEGACY_SCHEMA_VERSION,
+        "tool": {"id": "garak", "revision": None, "adapter_revision": None},
+        "target": {"id": "mini-agents", "revision": None},
+    }
+    package = _written_receipt(tmp_path / "SCN-001", document)
+
+    assert load_execution_receipt(package, tool=ToolIdentity("garak")) == document
+
+
+def test_an_unenveloped_v2_receipt_still_loads(tmp_path: Path) -> None:
+    # stamped() keeps a body the v2 schema refuses as failure evidence, and the
+    # run-record harness writes pkg-<item> digests the schema refuses.
+    document = stamped(
+        project(
+            _frozen(detectors=[{"detector": 3, "results": {"matched_calls": "0"}}]),
+            package_id="SCN-001",
+            tool=ToolIdentity("garak"),
+        )
+    )
+    package = _written_receipt(tmp_path / "SCN-001", document)
+
+    assert document["schema_version"] == SCHEMA_VERSION
+    assert ENVELOPE_FIELD not in document
+    assert load_execution_receipt(package, tool=ToolIdentity("garak")) == document
 
 
 # --- a MiDojo evaluation's receipt ----------------------------------------------------

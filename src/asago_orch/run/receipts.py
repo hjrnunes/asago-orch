@@ -164,9 +164,11 @@ def classify(
         ).hexdigest()
         receipt, error = read_object(receipt_path)
         if receipt is not None:
-            document = read_execution_receipt(run_dir) or project(
-                receipt, run_dir, tool=tool
-            )
+            # A written receipt is the evidence: a refusal wins over the
+            # projection, which stands in only when no usable one was written.
+            document = read_execution_receipt(run_dir)
+            if document is None:
+                document = project(receipt, run_dir, tool=tool)
             outcome.update(receipt_fields(document))
             reason = outcome["incomplete_reason"]
             if (

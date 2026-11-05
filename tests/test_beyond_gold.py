@@ -1750,6 +1750,7 @@ def test_a_written_execution_receipt_is_the_evidence(
     _write_json(
         package_dir / "execution-receipt.json",
         {
+            "schema_version": "execution-receipt-v2",
             "tool": {"id": "garak"},
             "attempts": [
                 {
