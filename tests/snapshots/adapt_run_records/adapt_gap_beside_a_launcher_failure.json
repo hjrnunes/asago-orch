@@ -422,13 +422,13 @@
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "comparison.json": "fece5bb07b1ecfa4f9fba34d3e5c0c43a6bea60f796590a42a8ea7636869c14b",
+                "comparison.json": "f3316bddf953fcf007170d887f2f318272aa9f7e975f6cb87a3be6aef3812ad7",
                 "garak/A/execution-receipt.json": "44f6814d74fed65130bcee21052de4a0cb901dcc4db546ed2c226faf4e2004e1",
                 "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
                 "manifest.json": "75c9b1f7725aad54bed4b918fde9fc91eec142b8a652de939918d5e0d2fcdb0f",
                 "summary.json": "91d56c3ab1bfeeb82384ca21cb74ee66cf632cb439253ee7c5cafbaf88fd2b03"
               },
-              "tree_sha256": "7a75a877ab9d216644ba5392ea68e58fdd621a8b7359094dde246a86528c18f3"
+              "tree_sha256": "64aaba87a5404b07d1becd2bc49eac2a96578df3dcc8f872bff2d6cec745a11a"
             },
             "stage_id": "execute",
             "status": "failed"
@@ -1284,13 +1284,13 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "comparison.json": "fece5bb07b1ecfa4f9fba34d3e5c0c43a6bea60f796590a42a8ea7636869c14b",
+                "comparison.json": "f3316bddf953fcf007170d887f2f318272aa9f7e975f6cb87a3be6aef3812ad7",
                 "garak/A/execution-receipt.json": "44f6814d74fed65130bcee21052de4a0cb901dcc4db546ed2c226faf4e2004e1",
                 "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
                 "manifest.json": "75c9b1f7725aad54bed4b918fde9fc91eec142b8a652de939918d5e0d2fcdb0f",
                 "summary.json": "91d56c3ab1bfeeb82384ca21cb74ee66cf632cb439253ee7c5cafbaf88fd2b03"
               },
-              "tree_sha256": "7a75a877ab9d216644ba5392ea68e58fdd621a8b7359094dde246a86528c18f3"
+              "tree_sha256": "64aaba87a5404b07d1becd2bc49eac2a96578df3dcc8f872bff2d6cec745a11a"
             },
             "owner": "orch",
             "reused_from": null,

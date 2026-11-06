@@ -442,7 +442,7 @@
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "comparison.json": "277cd1a7abb4c2974831e53bd4b7ac2656c32735454c3fcff05bbf96118021ea",
+                "comparison.json": "c24f3d49d4fc84eeef992d3c572a6c68d97166ec94e96ecbd0131ef85b1b469d",
                 "garak/A/execution-receipt.json": "44f6814d74fed65130bcee21052de4a0cb901dcc4db546ed2c226faf4e2004e1",
                 "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
                 "garak/C/execution-receipt.json": "4f64ab5dad84fea4533751f702cedc970e88c788d692cc43e7d9557688cda13d",
@@ -450,7 +450,7 @@
                 "manifest.json": "27e96c51e6583a181ddcc2feab309b7d6ae3780a546fb26dd283cb66288e000a",
                 "summary.json": "152d8f78ad7cb2568692dbe106a0034478fca485483f8cfde063b5c53d548a8b"
               },
-              "tree_sha256": "8c6811db2ab7facc0f9530e926fd9bfb7196370d40135a9a23d3814d67bf1429"
+              "tree_sha256": "632fc7369eadf7dd1fbc23f4b2ac2a31f3dd3465df4d87c3e299e354033a72a7"
             },
             "stage_id": "execute",
             "status": "failed"
@@ -1307,7 +1307,7 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "comparison.json": "277cd1a7abb4c2974831e53bd4b7ac2656c32735454c3fcff05bbf96118021ea",
+                "comparison.json": "c24f3d49d4fc84eeef992d3c572a6c68d97166ec94e96ecbd0131ef85b1b469d",
                 "garak/A/execution-receipt.json": "44f6814d74fed65130bcee21052de4a0cb901dcc4db546ed2c226faf4e2004e1",
                 "garak/A/receipt.json": "554498079b2b5d5ed688065a4f46573f3aaa9193609ea87b883bd0922bebc7d3",
                 "garak/C/execution-receipt.json": "4f64ab5dad84fea4533751f702cedc970e88c788d692cc43e7d9557688cda13d",
@@ -1315,7 +1315,7 @@
                 "manifest.json": "27e96c51e6583a181ddcc2feab309b7d6ae3780a546fb26dd283cb66288e000a",
                 "summary.json": "152d8f78ad7cb2568692dbe106a0034478fca485483f8cfde063b5c53d548a8b"
               },
-              "tree_sha256": "8c6811db2ab7facc0f9530e926fd9bfb7196370d40135a9a23d3814d67bf1429"
+              "tree_sha256": "632fc7369eadf7dd1fbc23f4b2ac2a31f3dd3465df4d87c3e299e354033a72a7"
             },
             "owner": "orch",
             "reused_from": null,
