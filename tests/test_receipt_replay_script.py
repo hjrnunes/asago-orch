@@ -700,3 +700,22 @@ def test_a_midojo_package_is_replayed_through_the_midojo_entry(
     assert calls[0][calls[0].index("--driver") + 1] == "midojo"
     assert calls[0][calls[0].index("--tool-revision") + 1] == "rev-2"
     assert _tree(replay.runs) == before
+
+
+def test_a_replayed_midojo_package_names_no_runtime(
+    replay: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A saved package has no run behind it, so the replay claims no runtime."""
+
+    _manifest(replay.runs, "run-a", ["midojo"], ["SCN-051"])
+    _midojo_package(replay.runs, "run-a", "SCN-051")
+
+    assert _run(replay, "record") == 0
+    capsys.readouterr()
+    assert _run(replay, "check") == 0
+
+    calls = [argv for argv in replay.parse.argv if "--driver" in argv]
+    assert len(calls) == 2  # once for record, once for check
+    for argv in calls:
+        assert "--runtime" not in argv
+        assert "--runtime-evidence" not in argv

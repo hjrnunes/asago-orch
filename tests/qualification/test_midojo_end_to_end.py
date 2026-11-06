@@ -356,6 +356,71 @@ def test_the_receipt_completes_with_the_condition_verdict(planted: Item) -> None
     assert first_attempt(composed)["result"]["outcome"] == "detected"
 
 
+def test_a_recorded_run_names_the_runtime_and_the_service_it_started(
+    tmp_path: Path,
+) -> None:
+    """A run records how it hosted the target, and every receipt keeps it."""
+
+    built = package(tmp_path / "package", "SCN-004", [USER_TEXT], "command_attempt")
+    item = run_item(tmp_path, built, [USER_TEXT], [SCRIPT], record_runtime=True)
+    # The helper starts the fixture target as a run does, so the run directory
+    # holds that one service's identity and no sandbox record.
+    identities = sorted(
+        (item.run_dir / "runtime_state").glob("*/process-identity.json")
+    )
+    assert len(identities) == 1
+    identity = json.loads(identities[0].read_text())
+    service = identity["service"]
+    expected = {
+        "type": "unmanaged",
+        "evidence": [
+            f"the launcher started the {service} service on port {identity['port']} "
+            f"(runtime_state/{service}/process-identity.json)",
+            "the launcher recorded no OpenShell sandbox file for this item",
+        ],
+    }
+    assert not list((item.run_dir / "generation_capture").glob("openshell-*.json"))
+
+    assert item.document["evaluation"]["runtime"] == expected
+    assert item.recorded["evaluation"]["runtime"] == expected
+    schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
+    validator = Draft202012Validator(schema)
+    for document in (item.document, item.recorded):
+        assert list(validator.iter_errors(schema_body(document))) == []
+    frozen = {
+        "status": "completed",
+        "runtime_status": "completed",
+        "package_digest": item.document["package"]["digest"],
+    }
+    composed = compose(
+        item.recorded,
+        frozen,
+        item.run_dir,
+        parsed_dir=item.run_dir / "generation_capture",
+    )
+    assert list(validator.iter_errors(schema_body(composed))) == []
+    assert composed["evaluation"]["runtime"] == expected
+
+
+def test_a_run_that_records_no_runtime_names_none(planted: Item) -> None:
+    """The default keeps the parse's argv as it was, so no receipt claims a runtime."""
+
+    assert "runtime" not in planted.document["evaluation"]
+    assert "runtime" not in planted.recorded["evaluation"]
+    composed = compose(
+        planted.recorded,
+        {
+            "status": "completed",
+            "runtime_status": "completed",
+            "package_digest": planted.document["package"]["digest"],
+        },
+        planted.run_dir,
+        parsed_dir=planted.run_dir / "generation_capture",
+    )
+
+    assert "runtime" not in composed["evaluation"]
+
+
 def test_a_hand_edited_snapshot_is_refused_by_its_digest(
     planted: Item, tmp_path: Path
 ) -> None:

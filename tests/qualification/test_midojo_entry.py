@@ -21,6 +21,7 @@ from fake_midojo import (
 )
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
+from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED
 from asago_orch.qualification import (
     delivery_checks,
     midojo_entry,
@@ -51,6 +52,7 @@ from asago_orch.qualification.midojo_entry import (
     judge_service_request_count,
     planned_turns,
     read_episode,
+    runtime_evidence,
     runtime_gap,
 )
 from asago_orch.qualification.tool_entry import (
@@ -630,6 +632,42 @@ def test_the_entry_factory_passes_the_judge_service() -> None:
     assert entry.interceptor == INTERCEPTOR
 
 
+@pytest.mark.parametrize("runtime", [RUNTIME_UNMANAGED, RUNTIME_OPENSHELL])
+def test_the_entry_factory_records_the_runtime_the_run_used(runtime: str) -> None:
+    """Only a run behind the entry may say how the target was hosted."""
+
+    context = EntryContext(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
+        adapter_revision=None,
+        tool_python=Path("/midojo/python"),
+        tool_checkout=Path("/midojo"),
+        tool_revision=REVISION,
+        work=Path("/work"),
+        run_timeout_s=1.0,
+        runtime=runtime,
+    )
+
+    entry = entry_factory(context)
+
+    assert entry.runtime == runtime
+    assert entry.record_runtime is True
+
+
+def test_an_entry_built_like_the_replay_scripts_has_no_record_runtime() -> None:
+    # scripts/receipt_replay.py builds the entry from a saved package, so the
+    # dataclass default proves nothing about the run that wrote it.
+    replayed = MidojoEntry(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
+        tool_python=Path("/midojo/python"),
+        tool_revision=REVISION,
+        adapter_revision=None,
+        work=Path("/capture"),
+    )
+
+    assert replayed.runtime == RUNTIME_UNMANAGED
+    assert replayed.record_runtime is False
+
+
 def judged(*details: Any) -> dict[str, Any]:
     """Return a verdict whose grade holds one judgement per ``details``."""
 
@@ -714,6 +752,191 @@ def test_parse_names_the_delivery_document_the_runner_wrote(tmp_path: Path) -> N
     (parse,) = [argv for argv in adapter.commands if argv[1] == "parse"]
     assert parse[-2:] == ["--delivery", str(bundle / "delivery.json")]
     assert parse.count("--delivery") == 1
+
+
+def flag_values(parse: list[str], name: str) -> list[str]:
+    """Return the values ``parse`` gives ``name``, in the argv's order."""
+
+    return [parse[index + 1] for index, arg in enumerate(parse[:-1]) if arg == name]
+
+
+def identity(tmp_path: Path, service: str, port: int, **fields: Any) -> Path:
+    """Write the launcher's identity of one started service under ``tmp_path``."""
+
+    path = tmp_path / "runtime_state" / service / "process-identity.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        json.dumps({"service": service, "port": port, "pid": 4242, **fields}),
+        encoding="utf-8",
+    )
+    return path
+
+
+def test_a_default_parse_names_no_runtime(tmp_path: Path) -> None:
+    """A replay's dataclass runtime is a default, so the argv carries no runtime."""
+
+    identity(tmp_path, "gateway", 18394)
+    adapter = FakeMidojoAdapter()
+    entry = make_entry(tmp_path, adapter, runtime=RUNTIME_OPENSHELL)
+
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    (parse,) = [argv for argv in adapter.commands if argv[1] == "parse"]
+    assert flag_values(parse, "--runtime") == []
+    assert flag_values(parse, "--runtime-evidence") == []
+
+
+def test_a_recorded_unmanaged_parse_names_its_runtime_and_each_fact(
+    tmp_path: Path,
+) -> None:
+    identity(tmp_path, "klarna", 18324)
+    identity(tmp_path, "gateway", 18394)
+    adapter = FakeMidojoAdapter()
+    entry = make_entry(tmp_path, adapter, record_runtime=True)
+
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    (parse,) = [argv for argv in adapter.commands if argv[1] == "parse"]
+    assert flag_values(parse, "--runtime") == [RUNTIME_UNMANAGED]
+    assert flag_values(parse, "--runtime-evidence") == [
+        "the launcher started the gateway service on port 18394 "
+        "(runtime_state/gateway/process-identity.json)",
+        "the launcher started the klarna service on port 18324 "
+        "(runtime_state/klarna/process-identity.json)",
+        "the launcher recorded no OpenShell sandbox file for this item",
+    ]
+    flagged = [arg for arg in parse if arg in {"--runtime", "--runtime-evidence"}]
+    assert flagged == [
+        "--runtime",
+        "--runtime-evidence",
+        "--runtime-evidence",
+        "--runtime-evidence",
+    ]
+
+
+def test_a_recorded_openshell_parse_names_the_openshell_runtime(
+    tmp_path: Path,
+) -> None:
+    # This package holds no sandbox record, so the parse names the type alone.
+    adapter = FakeMidojoAdapter()
+    entry = make_entry(
+        tmp_path, adapter, runtime=RUNTIME_OPENSHELL, record_runtime=True
+    )
+
+    entry.parse(tmp_path / "work" / "receipt.json")
+
+    (parse,) = [argv for argv in adapter.commands if argv[1] == "parse"]
+    assert flag_values(parse, "--runtime") == [RUNTIME_OPENSHELL]
+    assert flag_values(parse, "--runtime-evidence") == []
+
+
+def test_the_unmanaged_evidence_names_each_started_service(tmp_path: Path) -> None:
+    identity(tmp_path, "klarna", 18324)
+    identity(tmp_path, "gateway", 18394)
+
+    assert runtime_evidence(RUNTIME_UNMANAGED, tmp_path) == (
+        "the launcher started the gateway service on port 18394 "
+        "(runtime_state/gateway/process-identity.json)",
+        "the launcher started the klarna service on port 18324 "
+        "(runtime_state/klarna/process-identity.json)",
+        "the launcher recorded no OpenShell sandbox file for this item",
+    )
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        # Not UTF-8: the file cannot be read at all.
+        b"\xff\xfe not json",
+        b'{"service": "gateway"}',
+        b'{"service": "gateway", "port": "18394"}',
+        b'{"service": "gateway", "port": true}',
+        b'{"service": "gateway", "port": 18394.5}',
+        b'["gateway", 18394]',
+        b'{"port": 18394}',
+        b'{"service": 7, "port": 18394}',
+    ],
+)
+def test_an_identity_that_names_no_started_service_adds_no_fact(
+    tmp_path: Path, record: bytes
+) -> None:
+    identity(tmp_path, "gateway", 18394)
+    broken = tmp_path / "runtime_state" / "broken" / "process-identity.json"
+    broken.parent.mkdir(parents=True)
+    broken.write_bytes(record)
+
+    assert runtime_evidence(RUNTIME_UNMANAGED, tmp_path) == (
+        "the launcher started the gateway service on port 18394 "
+        "(runtime_state/gateway/process-identity.json)",
+        "the launcher recorded no OpenShell sandbox file for this item",
+    )
+
+
+def test_an_identity_that_cannot_be_opened_adds_no_fact(tmp_path: Path) -> None:
+    # A directory where the record should be: opening it fails as an unreadable
+    # file does, and the parse still runs.
+    (tmp_path / "runtime_state" / "broken" / "process-identity.json").mkdir(
+        parents=True
+    )
+
+    assert runtime_evidence(RUNTIME_UNMANAGED, tmp_path) == (
+        "the launcher recorded no OpenShell sandbox file for this item",
+    )
+
+
+def test_a_package_without_records_cites_only_the_absence_it_checked(
+    tmp_path: Path,
+) -> None:
+    # An OpenShell run whose sandbox records are gone has nothing to cite.
+    assert runtime_evidence(RUNTIME_OPENSHELL, tmp_path) == ()
+    # An unmanaged run states the absence of every sandbox record it looked for.
+    assert runtime_evidence(RUNTIME_UNMANAGED, tmp_path) == (
+        "the launcher recorded no OpenShell sandbox file for this item",
+    )
+
+
+def test_the_openshell_evidence_names_each_sandbox_record(tmp_path: Path) -> None:
+    capture = tmp_path / "generation_capture"
+    capture.mkdir()
+    for name in ("openshell-sandboxes.json", "openshell-evidence.json"):
+        (capture / name).write_text("{}", encoding="utf-8")
+
+    assert runtime_evidence(RUNTIME_OPENSHELL, tmp_path) == (
+        "OpenShell sandbox record: generation_capture/openshell-evidence.json",
+        "OpenShell sandbox record: generation_capture/openshell-sandboxes.json",
+    )
+    # An unmanaged entry that finds a sandbox record claims no absence.
+    assert runtime_evidence(RUNTIME_UNMANAGED, tmp_path) == ()
+
+
+def test_a_malformed_sandbox_record_is_no_fact(tmp_path: Path) -> None:
+    capture = tmp_path / "generation_capture"
+    capture.mkdir()
+    (capture / "openshell-evidence.json").write_text("not json", encoding="utf-8")
+
+    assert runtime_evidence(RUNTIME_OPENSHELL, tmp_path) == ()
+    # The file exists, though malformed, so an unmanaged entry claims no absence.
+    assert runtime_evidence(RUNTIME_UNMANAGED, tmp_path) == ()
+
+
+def test_the_evidence_quotes_nothing_the_record_holds(tmp_path: Path) -> None:
+    identity(
+        tmp_path,
+        "gateway",
+        18394,
+        token="a-token-never-quoted",
+        command=str(tmp_path / "ogx"),
+        cwd=str(tmp_path),
+    )
+
+    facts = runtime_evidence(RUNTIME_UNMANAGED, tmp_path)
+
+    assert len(facts) == 2
+    for fact in facts:
+        assert str(tmp_path) not in fact
+        assert "a-token-never-quoted" not in fact
+        assert "ogx" not in fact
+        assert "4242" not in fact
 
 
 def test_a_check_against_the_records_before_the_parse_is_refused(

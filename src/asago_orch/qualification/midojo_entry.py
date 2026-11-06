@@ -129,7 +129,7 @@ from .midojo_package import (
     episode_envelope_problem,
 )
 from .openshell_policy import unencodable
-from .safe_lifecycle import TOOL_SESSION_ENV
+from .safe_lifecycle import IDENTITY_FILENAME, TOOL_SESSION_ENV
 from .stimulus import MCP_SERVER_LABEL
 from .target_inputs import (
     COMPILE_INPUTS,
@@ -390,6 +390,10 @@ class MidojoEntry(BundleEntry):
     judge_turns: str = JUDGE_TURNS_FINAL
     # Where the item runs the target's agent: ``unmanaged`` or ``openshell``.
     runtime: str = RUNTIME_UNMANAGED
+    # Whether the parse records that runtime in the receipt. Only a run behind
+    # the entry may say how it hosted the target: a replay builds the entry from
+    # a saved package, so its own ``runtime`` is a default that proves nothing.
+    record_runtime: bool = False
     # The judge service a reply item's grading asks; None for any other item.
     judge_service: JudgeEndpoint | None = None
     # The interceptor service a remote item's runner dials; None when the
@@ -717,6 +721,10 @@ class MidojoEntry(BundleEntry):
         if delivery.is_file():
             stamp_delivery(delivery)
             argv += ["--delivery", str(delivery)]
+        if self.record_runtime:
+            argv += ["--runtime", self.runtime]
+            for fact in runtime_evidence(self.runtime, self.work.parent):
+                argv += ["--runtime-evidence", fact]
         self._adapter(*argv)
         document = json.loads(out.read_text(encoding="utf-8"))
         if not isinstance(document, dict):
@@ -751,6 +759,68 @@ class MidojoEntry(BundleEntry):
         ):
             return UNEXPECTED_BLOCKED_EGRESS
         return None
+
+
+# The records a run leaves of how it hosted the target: the launcher's identity
+# of each service it started under the package's ``runtime_state``, and the
+# sandbox records an OpenShell item's capture holds. ``runtime_evidence`` reads
+# them, and names each by its path relative to the package directory.
+RUNTIME_STATE = "runtime_state"
+OPENSHELL_RECORDS = (
+    "generation_capture/openshell-evidence.json",
+    "generation_capture/openshell-sandboxes.json",
+    "generation_capture/openshell-sandbox-telemetry.json",
+)
+NO_SANDBOX_RECORD = "the launcher recorded no OpenShell sandbox file for this item"
+
+
+def runtime_evidence(runtime: str, package_dir: Path) -> tuple[str, ...]:
+    """Return the facts the run left of how it hosted the target.
+
+    Each fact is read here from one record of the run, and names that record by
+    its path relative to ``package_dir``; a record that is absent, unreadable or
+    malformed contributes nothing and raises nothing. An ``unmanaged`` run
+    states the service it started for each process identity the launcher wrote,
+    and, when it left no OpenShell record file at all, that it left none. An
+    ``openshell`` run names each sandbox record it left. The facts follow the
+    record paths, so a caller's order is the same for the same package; a run
+    may leave no record to cite, and the parse then names the type alone.
+    """
+
+    present = tuple(
+        name for name in OPENSHELL_RECORDS if (package_dir / name).is_file()
+    )
+    recorded = tuple(
+        name for name in present if _read_object(package_dir / name) is not None
+    )
+    if runtime == RUNTIME_OPENSHELL:
+        return tuple(f"OpenShell sandbox record: {name}" for name in recorded)
+    identities = sorted((package_dir / RUNTIME_STATE).glob(f"*/{IDENTITY_FILENAME}"))
+    facts = [
+        fact
+        for fact in (_started_service(package_dir, path) for path in identities)
+        if fact is not None
+    ]
+    if not present:
+        facts.append(NO_SANDBOX_RECORD)
+    return tuple(facts)
+
+
+def _started_service(package_dir: Path, path: Path) -> str | None:
+    """Return the fact one service's process identity states, or None."""
+
+    document = _read_object(path)
+    if document is None:
+        return None
+    service, port = document.get("service"), document.get("port")
+    if not isinstance(service, str) or isinstance(port, bool):
+        return None
+    if not isinstance(port, int):
+        return None
+    return (
+        f"the launcher started the {service} service on port {port} "
+        f"({path.relative_to(package_dir)})"
+    )
 
 
 def stamp_delivery(path: Path) -> None:
@@ -804,6 +874,8 @@ def entry_factory(context: EntryContext) -> MidojoEntry:
         target_declarations=context.target_declarations,
         judge_turns=context.judge_turns,
         runtime=context.runtime,
+        # The run behind the context hosted the target: its parse records how.
+        record_runtime=True,
         judge_service=context.judge_service,
         interceptor=context.interceptor,
     )
@@ -864,6 +936,7 @@ __all__ = [
     "midojo_runtime_options",
     "planned_turns",
     "read_episode",
+    "runtime_evidence",
     "runtime_gap",
     "stage_midojo_compile_inputs",
     "stage_target_config",
