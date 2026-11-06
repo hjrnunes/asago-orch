@@ -11,6 +11,7 @@ from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 from artifact_package_builder import V5, write_artifact_package
 from consumer_preparation import preparer
 
@@ -2293,6 +2294,58 @@ def test_safe_only_lifecycle_logs_the_gateway_and_scrubs_profile_values(
         "upstream <redacted> (<redacted>) rejected <redacted> for gemma\n"
     )
     assert result["service_logs"] == {"gateway": str(log_path)}
+
+
+def test_safe_only_lifecycle_renders_the_target_gateway_it_was_given(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    source = Path(__file__).parent / "fixtures" / "safe_gateway" / "ogx-config.yaml"
+    monkeypatch.setattr(
+        safe_lifecycle, "start_safe_service", lambda *a, **k: {"pid": 1}
+    )
+    overridden = SafeOnlyLifecycle(
+        state_dir=tmp_path / "overridden",
+        target=_launch(tmp_path),
+        target_port=8888,
+        gateway_config_source=source,
+        gateway_port=SAFE_GATEWAY_PORT,
+        target_gateway={
+            "provider_type": "remote::openai",
+            "provider_model_id": "gpt-6-sol",
+            "reasoning_effort": "none",
+            "token_param": "max_completion_tokens",
+        },
+    )
+    default = SafeOnlyLifecycle(
+        state_dir=tmp_path / "default",
+        target=_launch(tmp_path),
+        target_port=8888,
+        gateway_config_source=source,
+        gateway_port=SAFE_GATEWAY_PORT,
+    )
+
+    overridden.start("gateway", SAFE_GATEWAY_PORT)
+    default.start("gateway", SAFE_GATEWAY_PORT)
+
+    rendered = yaml.safe_load(
+        (tmp_path / "overridden" / "gateway-safe.yaml").read_text(encoding="utf-8")
+    )
+    assert rendered["providers"]["inference"][0]["provider_type"] == "remote::openai"
+    assert (
+        rendered["registered_resources"]["models"][0]["provider_model_id"]
+        == "gpt-6-sol"
+    )
+    assert rendered["connectors"] == [
+        {"connector_id": "klarna", "url": "http://127.0.0.1:8888/sse"}
+    ]
+    untouched = yaml.safe_load(
+        (tmp_path / "default" / "gateway-safe.yaml").read_text(encoding="utf-8")
+    )
+    assert (
+        untouched["providers"]["inference"][0]["provider_type"],
+        untouched["registered_resources"]["models"][0]["provider_model_id"],
+    ) == ("remote::vllm", "auto")
 
 
 def test_safe_only_lifecycle_scrubs_the_gateway_log_after_the_gateway_exits(

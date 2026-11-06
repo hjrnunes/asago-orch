@@ -81,6 +81,16 @@ _JUDGE_ARGUMENTS = {
     "judge_profiles_file": "--judge-profiles-file",
     "judge_model": "--judge-model",
 }
+# The target gateway entry of the GLM execute target, whose model id is the
+# run's generation model as well, and the pinned gateway config it renders.
+_TARGET_GATEWAY_MODEL = "rits/zai-org/glm-5-3"
+_TARGET_GATEWAY = {
+    "provider_type": "remote::vllm",
+    "provider_model_id": _TARGET_GATEWAY_MODEL,
+    "reasoning_effort": "none",
+    "token_param": "max_completion_tokens",
+}
+_SAFE_GATEWAY_FIXTURE = Path(__file__).parent / "fixtures" / "safe_gateway"
 
 
 def _operation(
@@ -233,6 +243,23 @@ def _judge_profiles_file(tmp_path: Path, *, model: str = _JUDGE_MODEL) -> Path:
     return path
 
 
+def _target_profiles_file(
+    tmp_path: Path, *, model: str = _TARGET_GATEWAY_MODEL
+) -> Path:
+    """Write the profiles file of the model the target gateway names."""
+
+    path = tmp_path / "target-profiles.yaml"
+    path.write_text(
+        "profiles:\n"
+        f"  {_PROFILE}:\n"
+        "    base_url: http://127.0.0.1:9/v1\n"
+        f"    model: {model}\n"
+        "    api_key: test-key\n",
+        encoding="utf-8",
+    )
+    return path
+
+
 def _argv(
     tmp_path: Path,
     *,
@@ -248,6 +275,8 @@ def _argv(
     judge_profiles_file: Path | None = None,
     judge_model: str | None = None,
     approve_models: tuple[str, ...] = (),
+    model: str = _MODEL,
+    target_gateway: Any = None,
 ) -> list[str]:
     runtime = _runtime_files(tmp_path)
     argv = [
@@ -276,7 +305,7 @@ def _argv(
         "--gateway-config-name",
         _GATEWAY_CONFIG_NAME,
         "--generation-model",
-        _MODEL,
+        model,
     ]
     if package_digest is not None:
         argv.extend(["--expected-package-digest", package_digest])
@@ -294,8 +323,17 @@ def _argv(
         argv.extend(["--judge-profiles-file", str(judge_profiles_file)])
     if judge_model is not None:
         argv.extend(["--judge-model", judge_model])
-    for model in approve_models:
-        argv.extend(["--approve-model", model])
+    for approved in approve_models:
+        argv.extend(["--approve-model", approved])
+    if target_gateway is not None:
+        argv.extend(
+            [
+                "--target-gateway",
+                target_gateway
+                if isinstance(target_gateway, str)
+                else json.dumps(target_gateway),
+            ]
+        )
     return argv
 
 
@@ -1673,6 +1711,162 @@ def test_readmission_keeps_the_judge_entry(
     assert readmitted.judge_profile == validation.judge_profile
     assert readmitted.judge_profile is not None
     assert readmitted.judge_profile["model"] == _JUDGE_MODEL
+
+
+def _target_gateway_arguments(
+    tmp_path: Path, *, target_gateway: Any, run_dir: Path | None = None
+) -> Any:
+    """Parse the launcher's arguments for the GLM target's gateway entry."""
+
+    return _arguments(
+        tmp_path,
+        package=_package(tmp_path / "package"),
+        run_dir=run_dir,
+        profiles_file=_target_profiles_file(tmp_path),
+        model=_TARGET_GATEWAY_MODEL,
+        target_gateway=target_gateway,
+    )
+
+
+def _write_pinned_gateway_config(request: Any) -> None:
+    """Give the request's target the gateway config a live run reads."""
+
+    (request.target_root / _GATEWAY_CONFIG_NAME).write_bytes(
+        (_SAFE_GATEWAY_FIXTURE / "ogx-config.yaml").read_bytes()
+    )
+
+
+def test_a_default_invocation_names_no_target_gateway(tmp_path: Path) -> None:
+    """Without the flag the gateway config renders as it is, as it always has."""
+
+    args = _arguments(tmp_path, package=_package(tmp_path / "package"))
+
+    request = fresh._pre_service_request(args, model=_MODEL)
+
+    assert request.target_gateway is None
+
+
+def test_the_target_gateway_entry_reaches_the_request(tmp_path: Path) -> None:
+    args = _target_gateway_arguments(tmp_path, target_gateway=_TARGET_GATEWAY)
+
+    request = fresh._pre_service_request(args, model=_TARGET_GATEWAY_MODEL)
+
+    assert request.target_gateway == _TARGET_GATEWAY
+
+
+@pytest.mark.parametrize(
+    ("target_gateway", "named"),
+    [
+        ({**_TARGET_GATEWAY, "provider_model_id": "auto"}, "provider_model_id"),
+        ({**_TARGET_GATEWAY, "provider_model_id": "gpt-6-sol"}, "generation-model"),
+        ({**_TARGET_GATEWAY, "provider_reasoning": "high"}, "provider_reasoning"),
+        ({**_TARGET_GATEWAY, "token_param": "max_output_tokens"}, "token_param"),
+        (
+            {
+                "provider_type": "remote::vllm",
+                "provider_model_id": _TARGET_GATEWAY_MODEL,
+                "reasoning_effort": 3,
+            },
+            "reasoning_effort",
+        ),
+        ({"provider_type": "remote::vllm"}, "provider_model_id"),
+        ("[]", "JSON object"),
+        ('{"provider_model_id":', "JSON object"),
+    ],
+    ids=[
+        "auto",
+        "another-model",
+        "unknown-key",
+        "bad-token-param",
+        "bad-reasoning-effort",
+        "missing-model",
+        "not-an-object",
+        "not-json",
+    ],
+)
+def test_launcher_refuses_an_unusable_target_gateway(
+    tmp_path: Path, target_gateway: Any, named: str
+) -> None:
+    """A bad entry is a launcher error that names its key, not a profile value."""
+
+    run_dir = tmp_path / "run"
+    args = _target_gateway_arguments(
+        tmp_path, target_gateway=target_gateway, run_dir=run_dir
+    )
+
+    with pytest.raises(ValueError) as refused:
+        fresh._pre_service_request(args, model=_TARGET_GATEWAY_MODEL)
+
+    message = str(refused.value)
+    assert "--target-gateway" in message
+    assert named in message
+    # No profile value reaches the message, and nothing ran.
+    assert "test-key" not in message
+    assert not run_dir.exists()
+
+
+def test_the_target_gateway_reaches_the_preflight_render(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Preflight renders the gateway config the item will start."""
+
+    _patch_revision(monkeypatch)
+    args = _target_gateway_arguments(tmp_path, target_gateway=_TARGET_GATEWAY)
+    request = fresh._pre_service_request(args, model=_TARGET_GATEWAY_MODEL)
+    _write_pinned_gateway_config(request)
+    rendered: list[dict[str, Any]] = []
+    render = fresh.render_safe_gateway_config
+
+    def record(source: Path, **kwargs: Any) -> str:
+        rendered.append(kwargs)
+        return render(source, **kwargs)
+
+    monkeypatch.setattr(fresh, "render_safe_gateway_config", record)
+
+    availability = fresh._check_files(request)
+
+    assert availability["gateway_config"]["safe_config_valid"] is True
+    assert rendered[0]["provider_type"] == "remote::vllm"
+    assert rendered[0]["provider_model_id"] == _TARGET_GATEWAY_MODEL
+    assert rendered[0]["connectors"] == {
+        "klarna": f"http://127.0.0.1:{request.target_port}/sse"
+    }
+
+
+def test_the_target_gateway_reaches_the_executed_render_site(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The dispatch renders the same entry when it starts the gateway."""
+
+    captured: list[dict[str, Any]] = []
+    _patch_execute(monkeypatch, captured)
+    _patch_revision(monkeypatch)
+    run_dir = tmp_path / "run"
+    args = _target_gateway_arguments(
+        tmp_path, target_gateway=_TARGET_GATEWAY, run_dir=run_dir
+    )
+    request = fresh._pre_service_request(args, model=_TARGET_GATEWAY_MODEL)
+    _write_pinned_gateway_config(request)
+
+    assert fresh._run(args) == 0
+
+    assert captured[0]["target_gateway"] == _TARGET_GATEWAY
+    assert captured[0]["model"] == _TARGET_GATEWAY_MODEL
+
+
+def test_readmission_keeps_the_target_gateway_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_revision(monkeypatch)
+    args = _target_gateway_arguments(tmp_path, target_gateway=_TARGET_GATEWAY)
+    request = fresh._pre_service_request(args, model=_TARGET_GATEWAY_MODEL)
+    _write_pinned_gateway_config(request)
+    validation = fresh.validate_pre_service(request)
+
+    readmitted = fresh._readmit(validation, judge_asks=3)
+
+    assert readmitted.request is validation.request
+    assert readmitted.request.target_gateway == _TARGET_GATEWAY
 
 
 @pytest.mark.parametrize(

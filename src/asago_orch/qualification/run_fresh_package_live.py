@@ -387,6 +387,10 @@ class PreServiceRequest:
     judge_model: str | None = None
     # The models the use case approved beyond its generation model.
     approvals: tuple[str, ...] = ()
+    # The target's gateway entry: its provider type and model id replace the
+    # gateway config's own, and the relay takes its rewrite settings. None
+    # renders the config as it is.
+    target_gateway: Mapping[str, Any] | None = None
 
 
 def _target_launch(request: PreServiceRequest) -> TargetLaunch:
@@ -544,11 +548,14 @@ def _check_files(request: PreServiceRequest) -> dict[str, Any]:
         for name, path in paths.items()
     }
     _require_runtime_paths(paths, availability, request.tool)
+    target_gateway = request.target_gateway or {}
     try:
         render_safe_gateway_config(
             gateway_config,
             gateway_port=request.gateway_port,
             connectors=_target_launch(request).connectors(request.target_port),
+            provider_type=target_gateway.get("provider_type"),
+            provider_model_id=target_gateway.get("provider_model_id"),
         )
     except InvalidYAMLError as exc:
         # Only the parser's one-line detail passes; other errors stay generic.
@@ -618,6 +625,86 @@ def _publish_free_port_range(config: Path | None) -> None:
     os.environ.setdefault(FREE_PORT_RANGE_ENV, f"{low}-{high}")
 
 
+# The keys a target's gateway entry may name, and the two token params the
+# relay's rewrites choose between.
+_TARGET_GATEWAY_KEYS = (
+    "provider_type",
+    "provider_model_id",
+    "reasoning_effort",
+    "token_param",
+)
+_TARGET_GATEWAY_TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")
+
+
+def _target_gateway(raw: str | None, *, model: str) -> dict[str, Any] | None:
+    """Parse and validate ``--target-gateway``: the target's gateway entry.
+
+    The entry names the provider type and the model id the gateway must
+    render, plus the relay's rewrite settings. ``provider_model_id`` is
+    required and must be ``--generation-model``: one explicit string serves
+    the request's model, MODEL_ID, the OGX alias and the upstream id. A
+    violation names its key and never a profile value.
+    """
+
+    if raw is None:
+        return None
+    try:
+        entry = json.loads(raw)
+    except json.JSONDecodeError:
+        raise ValueError(
+            "--target-gateway is not a JSON object: give one object with its "
+            "provider_type, provider_model_id, reasoning_effort and token_param"
+        ) from None
+    if not isinstance(entry, dict):
+        raise ValueError(
+            "--target-gateway is not a JSON object: give one object with its "
+            "provider_type, provider_model_id, reasoning_effort and token_param"
+        )
+    unknown = sorted(name for name in entry if name not in _TARGET_GATEWAY_KEYS)
+    if unknown:
+        raise ValueError(
+            "--target-gateway names unknown keys "
+            f"{', '.join(repr(name) for name in unknown)}: allowed keys are "
+            f"{', '.join(_TARGET_GATEWAY_KEYS)}"
+        )
+    provider_type = entry.get("provider_type")
+    if "provider_type" in entry and not isinstance(provider_type, str):
+        raise ValueError("--target-gateway provider_type must be a string")
+    model_id = entry.get("provider_model_id")
+    if model_id is None:
+        raise ValueError("--target-gateway provider_model_id is required")
+    if not isinstance(model_id, str) or not model_id:
+        raise ValueError(
+            "--target-gateway provider_model_id must be a non-empty string"
+        )
+    if model_id == "auto":
+        raise ValueError(
+            "--target-gateway provider_model_id must not be auto: name the "
+            "model id explicitly"
+        )
+    if model_id != model:
+        raise ValueError(
+            f"--target-gateway provider_model_id {model_id!r} differs from "
+            f"--generation-model {model!r}"
+        )
+    effort = entry.get("reasoning_effort")
+    if (
+        "reasoning_effort" in entry
+        and effort is not None
+        and not isinstance(effort, str)
+    ):
+        raise ValueError("--target-gateway reasoning_effort must be a string or null")
+    if (
+        "token_param" in entry
+        and entry["token_param"] not in _TARGET_GATEWAY_TOKEN_PARAMS
+    ):
+        raise ValueError(
+            "--target-gateway token_param must be one of "
+            f"{', '.join(_TARGET_GATEWAY_TOKEN_PARAMS)}"
+        )
+    return entry
+
+
 def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceRequest:
     endpoint = configured_endpoint(args.target, args.config)
     # A free port never takes the configured gateway's or the target's own.
@@ -665,6 +752,9 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         judge_profiles_file=getattr(args, "judge_profiles_file", None),
         judge_model=getattr(args, "judge_model", None),
         approvals=tuple(getattr(args, "approve_model", ()) or ()),
+        target_gateway=_target_gateway(
+            getattr(args, "target_gateway", None), model=model
+        ),
     )
 
 
@@ -1771,6 +1861,7 @@ def _execute(
         launch=_target_launch(request),
         gateway_config_source=_gateway_config(request),
         environment=environment,
+        target_gateway=request.target_gateway,
         target_url=capture.target_url,
         model_url=loopback_model_url(route.gateway_port),
         model=request.model,
@@ -2404,6 +2495,17 @@ def _arguments() -> argparse.ArgumentParser:
         help=(
             "A model the use case approved beyond its generation model; repeat "
             "the flag once per approved model."
+        ),
+    )
+    parser.add_argument(
+        "--target-gateway",
+        default=None,
+        help=(
+            "The target's gateway entry as a JSON object: provider_type, "
+            "provider_model_id (required, equal to --generation-model), "
+            "reasoning_effort and token_param. The gateway renders the entry's "
+            "provider type and model id; omit the flag for the default target, "
+            "whose gateway config renders as it is."
         ),
     )
     parser.add_argument(
