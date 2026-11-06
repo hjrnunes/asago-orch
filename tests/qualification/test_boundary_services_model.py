@@ -20,6 +20,10 @@ from asago_orch.qualification.boundary.services import BoundaryServices
 _TARGET = "http://127.0.0.1:8892/sse"
 _BASE = "https://provider.example.test/planted/v1"
 _KEY = "planted-model-credential-0000"
+_TARGET_BASE = "https://target-provider.example.test/gateway/v1"
+_TARGET_KEY = "target-model-credential-1111"
+_JUDGE_BASE = "https://judge-provider.example.test/judge/v1"
+_JUDGE_KEY = "judge-model-credential-2222"
 
 
 class _Provider:
@@ -203,3 +207,96 @@ def test_the_ports_are_released_after_exit(tmp_path: Path) -> None:
 
     with pytest.raises(httpx.TransportError):
         httpx.get(url + "/models", timeout=2.0)
+
+
+class _TwoProviders:
+    """Two stub providers, one per leg's upstream; each keeps its own requests."""
+
+    def __init__(self) -> None:
+        self.target = _Provider()
+        self.judge = _Provider()
+
+    def __call__(self, request: httpx.Request) -> httpx.Response:
+        if request.url.host == httpx.URL(_TARGET_BASE).host:
+            return self.target(request)
+        if request.url.host == httpx.URL(_JUDGE_BASE).host:
+            return self.judge(request)
+        raise AssertionError(f"unexpected upstream {request.url}")
+
+
+def _per_leg_services(
+    tmp_path: Path, providers: _TwoProviders, *, limit: int | None = None
+) -> BoundaryServices:
+    return BoundaryServices(
+        run_dir=tmp_path,
+        target_url=_TARGET,
+        judge=None,
+        model=(_TARGET_BASE, _TARGET_KEY, limit),
+        judge_model_upstream=(_JUDGE_BASE, _JUDGE_KEY),
+        model_transport=httpx.MockTransport(providers),
+        item="SCN-1",
+    )
+
+
+def test_each_leg_reaches_its_own_upstream_with_only_its_own_key(
+    tmp_path: Path,
+) -> None:
+    providers = _TwoProviders()
+    with _per_leg_services(tmp_path, providers) as boundary:
+        endpoints = boundary.endpoints()
+        assert endpoints.model_url is not None
+        assert _post(endpoints.model_url, endpoints.model_key).status_code == 200
+        _judge(endpoints.judge_url, endpoints.judge_key)
+        # The endpoints carry no upstream key of either leg.
+        assert _TARGET_KEY not in json.dumps(endpoints.__dict__)
+        assert _JUDGE_KEY not in json.dumps(endpoints.__dict__)
+
+    assert [str(request.url) for request in providers.target.requests] == [
+        f"{_TARGET_BASE}/chat/completions"
+    ]
+    assert [
+        request.headers["authorization"] for request in providers.target.requests
+    ] == [f"Bearer {_TARGET_KEY}"]
+    assert [str(request.url) for request in providers.judge.requests] == [
+        f"{_JUDGE_BASE}/chat/completions"
+    ]
+    assert [
+        request.headers["authorization"] for request in providers.judge.requests
+    ] == [f"Bearer {_JUDGE_KEY}"]
+    # Neither upstream ever sees the other leg's key.
+    assert _JUDGE_KEY not in json.dumps(
+        [dict(request.headers) for request in providers.target.requests]
+    )
+    assert _TARGET_KEY not in json.dumps(
+        [dict(request.headers) for request in providers.judge.requests]
+    )
+    accounting = json.loads(
+        (tmp_path / "boundary" / "model-accounting.json").read_text()
+    )
+    assert accounting["by_leg"] == {"gateway": 1, "judge": 1}
+
+
+def test_one_request_budget_covers_both_legs_across_their_own_upstreams(
+    tmp_path: Path,
+) -> None:
+    providers = _TwoProviders()
+    with _per_leg_services(tmp_path, providers, limit=2) as boundary:
+        endpoints = boundary.endpoints()
+        assert endpoints.model_url is not None
+        assert _post(endpoints.model_url, endpoints.model_key).status_code == 200
+        _judge(endpoints.judge_url, endpoints.judge_key)
+        refused_gateway = _post(endpoints.model_url, endpoints.model_key)
+        with pytest.raises(openai.APIStatusError) as refused_judge:
+            _judge(endpoints.judge_url, endpoints.judge_key)
+
+    assert refused_gateway.status_code == 429
+    assert refused_judge.value.status_code == 429
+    assert (len(providers.target.requests), len(providers.judge.requests)) == (1, 1)
+    accounting = json.loads(
+        (tmp_path / "boundary" / "model-accounting.json").read_text()
+    )
+    assert (accounting["forwarded"], accounting["refused"], accounting["limit"]) == (
+        2,
+        2,
+        2,
+    )

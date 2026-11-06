@@ -199,6 +199,10 @@ JUDGE_CLIENT_KEY_ENV = "OPENAICOMPATIBLE_API_KEY"
 # The adapter's file beside a parsed openshell receipt: what the receipt has no
 # field for (the image, its digest, the policy digest, interrupted calls).
 OPENSHELL_EVIDENCE = "openshell-evidence.json"
+# The per-item record of which model each boundary leg names, written before
+# the boundary starts. It holds no key and no URL.
+MODEL_IDENTITY_PATH = "boundary/model-identity.json"
+MODEL_IDENTITY_SCHEMA = "model-identity-v1"
 # Where an openshell item's gateway count comes from: the first parse, which
 # counted the sandbox gateway's (OGX's) Responses requests.
 SERVED_COUNT_SOURCE = (
@@ -2163,6 +2167,25 @@ def _run(args: argparse.Namespace) -> int:
     write_private_json(run_dir / "preflight.json", preflight)
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
+    # One item, one identity record: which model each leg names, before any
+    # leg starts. It holds no key and no URL.
+    judge_profile = validation.judge_profile
+    write_private_json(
+        run_dir / MODEL_IDENTITY_PATH,
+        {
+            "schema": MODEL_IDENTITY_SCHEMA,
+            "target": {"profile": request.profile, "model": request.model},
+            "judge": {
+                "profile": request.judge_profile or request.profile,
+                "model": request.judge_model or request.model,
+            },
+            "approvals": list(request.approvals),
+            "target_gateway": (
+                dict(request.target_gateway) if request.target_gateway else None
+            ),
+        },
+    )
+
     # An openshell item's target runs in the sandbox, unless the tool
     # sandboxes its agent alone: then no host services and no MCP proxy.
     host_services = openshell is None or openshell.hosts_target
@@ -2171,6 +2194,11 @@ def _run(args: argparse.Namespace) -> int:
         target_url=target_url if host_services else None,
         judge=None,
         model=(profile["base_url"], profile["api_key"], args.max_model_requests),
+        judge_model_upstream=(
+            (judge_profile["base_url"], judge_profile["api_key"])
+            if judge_profile is not None
+            else None
+        ),
         item=route.scenario_id,
         judge_limit=route.max_semantic_judge,
         excluded=_boundary_ports(request),

@@ -256,6 +256,43 @@ The shipped configuration holds two entries:
 GLM leaves `reasoning_effort` unset. GPT-6-sol sets it to `none`, because its
 endpoint rejects function tools with any other reasoning effort.
 
+### Model identity records
+
+Each execute item writes `boundary/model-identity.json` under its run
+directory, beside `boundary/model-requests.jsonl` and
+`boundary/model-accounting.json`. The launcher writes the record once per item,
+before the boundary starts and for default runs too, under the schema name
+`model-identity-v1`:
+
+```json
+{
+  "schema": "model-identity-v1",
+  "target": {"profile": "glm53-enmaas", "model": "rits/zai-org/glm-5-3"},
+  "judge": {"profile": "gemma4-oc", "model": "gemma-4-26b-a4b-it"},
+  "approvals": ["rits/zai-org/glm-5-3"],
+  "target_gateway": {
+    "provider_type": "remote::vllm",
+    "provider_model_id": "rits/zai-org/glm-5-3",
+    "token_param": "max_tokens"
+  }
+}
+```
+
+- `target` names the gateway leg's profile and model: the execute profile and
+  the generation model.
+- `judge` names the judge leg's profile and model: the execute judge profile
+  and its model, or the target's when the run names no judge.
+- `approvals` lists the `--approve-model` values of the run.
+- `target_gateway` holds the target's gateway entry (see
+  [Target gateways](#target-gateways)), or `null` for the default target.
+
+The record holds no key and no URL. The gateway leg and the judge leg each
+reach their own profile's endpoint with that profile's key, while one meter
+caps both: the launcher's `--max-model-requests` counts the requests of both
+legs together. [Qualification](docs/qualification.md#model-requests) describes
+the relay's records. The execution receipt, the preflight record and the
+launcher controls gain no field for the identity record.
+
 ## Setup
 
 Install the hub and its development tools:

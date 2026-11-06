@@ -57,12 +57,16 @@ class BoundaryServices:
     ``model`` is the provider's ``(base_url, api_key, limit)``. It adds the
     model relay: two loopback listeners (the gateway leg and the judge leg)
     that share one meter and one cap (``limit``, None for no cap), and the
-    judge proxy forwards through the judge leg, so the provider key lives only
-    in the relay. Exit then also writes ``boundary/model-requests.jsonl`` and
-    ``boundary/model-accounting.json``. ``judge`` and ``model`` exclude each
-    other. ``item`` and ``attempt`` label the relay's rows. ``judge_limit``
-    is the item's judge cap (``max_semantic_judge``), which the judge proxy
-    enforces; None for no cap.
+    judge proxy forwards through the judge leg, so each provider key lives
+    only in its leg's relay. Exit then also writes
+    ``boundary/model-requests.jsonl`` and ``boundary/model-accounting.json``.
+    ``judge_model_upstream`` is the judge leg's ``(base_url, api_key)`` when
+    the judge runs on another provider; None sends both legs through
+    ``model``'s upstream. The legs still share the one meter, so the cap
+    counts both. ``judge`` and ``model`` exclude each other. ``item`` and
+    ``attempt`` label the relay's rows. ``judge_limit`` is the item's judge
+    cap (``max_semantic_judge``), which the judge proxy enforces; None for no
+    cap.
 
     ``target_url`` None starts no MCP recording proxy (an openshell MiDojo
     item, whose target runs in the sandbox) and writes no
@@ -85,6 +89,7 @@ class BoundaryServices:
         judge_transport: httpx.BaseTransport | None = None,
         sink: CallSink | None = None,
         model: tuple[str, str, int | None] | None = None,
+        judge_model_upstream: tuple[str, str] | None = None,
         model_transport: httpx.BaseTransport | None = None,
         item: str | None = None,
         attempt: int = 1,
@@ -114,19 +119,25 @@ class BoundaryServices:
         self.judge_relay: ModelRelay | None = None
         if model is not None:
             base_url, api_key, limit = model
+            judge_base_url, judge_api_key = judge_model_upstream or (base_url, api_key)
             self.meter = ModelMeter(
                 rows_path(self.run_dir), limit=limit, item=item, attempt=attempt
             )
-            self.gateway_relay, self.judge_relay = (
-                ModelRelay(
-                    base_url,
-                    api_key,
-                    leg=leg,
-                    meter=self.meter,
-                    transport=model_transport,
-                    excluded=self.excluded,
-                )
-                for leg in (GATEWAY_LEG, JUDGE_LEG)
+            self.gateway_relay = ModelRelay(
+                base_url,
+                api_key,
+                leg=GATEWAY_LEG,
+                meter=self.meter,
+                transport=model_transport,
+                excluded=self.excluded,
+            )
+            self.judge_relay = ModelRelay(
+                judge_base_url,
+                judge_api_key,
+                leg=JUDGE_LEG,
+                meter=self.meter,
+                transport=model_transport,
+                excluded=self.excluded,
             )
 
     def discard_tool_calls(self) -> None:
