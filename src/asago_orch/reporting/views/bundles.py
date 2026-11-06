@@ -22,6 +22,12 @@ for a package compiled before the rename): its panel shows the turns it
 sends, where it plants each payload, its check and its runtime. A new tool
 adds a builder and changes none of the others.
 
+Only MiDojo's panel shows a runtime, and it shows the one the scenario's
+execution receipt records (``Bundle.runtime``), with the receipt's evidence, or
+``not recorded``. It never shows the runtime the compiled episode names: that
+is what the compile asked for, not the runtime the item ran in. The raw files
+still show the episode as written.
+
 Three choices, stated once:
 
 - Environment shows variable names only. A manifest is meant to hold a list of
@@ -59,6 +65,8 @@ BUNDLE = "$bundle"
 CONVERSATION_FILE = "conversation.template.json"
 RUN_FILE = "run.template.json"
 NOT_STATED = "not stated"
+# What the Runtime row says when no execution receipt records a runtime.
+NOT_RECORDED = "not recorded"
 NO_REASON = "no reason is recorded."
 NOT_SHOWN = "‹not shown›"
 NO_DECIDER = "The template carries no judge rubric or tool-call condition."
@@ -533,6 +541,23 @@ def _episode_scope(document: Mapping[str, Any]) -> Mapping[str, Any]:
     return document
 
 
+def _runtime_rows(bundle: Bundle) -> list[tuple[str, Any]]:
+    """Return the runtime the receipt records, and its facts, in order.
+
+    An episode's ``runtime`` is what the compile asked for; only the receipt
+    says what the item ran in. Without one the row says so, and a record
+    without facts gets no evidence row.
+    """
+
+    if bundle.runtime is None:
+        return [("Runtime", _muted(NOT_RECORDED))]
+    evidence = list(bundle.runtime.evidence)
+    return [
+        ("Runtime", _code(bundle.runtime.type)),
+        *([("Runtime evidence", evidence)] if evidence else []),
+    ]
+
+
 def _midojo(bundle: Bundle) -> Markup:
     document = _mapping(compiled_document(bundle.files))
     episode = _mapping(document.get("episode"))
@@ -550,7 +575,7 @@ def _midojo(bundle: Bundle) -> Markup:
         _mapping(item).get("module") for item in _items(scope.get("verifiers"))
     ]
     runs = [
-        ("Runtime", _stated(_text(_mapping(episode.get("runtime")).get("type")))),
+        *_runtime_rows(bundle),
         *([("Verifiers", _names(verifiers))] if verifiers else []),
         *_interception(scope),
     ]
