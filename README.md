@@ -805,7 +805,7 @@ without one of them. `--out` is required unless you pass `--dry-run`.
   unresolved when none is supported and any row is unresolved, and contradicted
   otherwise. An item judged per turn has one row per turn and one receipt
   verdict, so its rows are folded into that one verdict before the comparison.
-  This folding is the rejudge's own reading, not a rule of either tool.
+  This folding is rejudge's own reading, not a rule of either tool.
 - **Counts.** A row whose proxy answer was refused or whose reply is not a
   string is `no_reply`; a row whose user message is not a judge request is
   `unreadable_request`. An item whose receipt records no readable outcome is
@@ -844,7 +844,9 @@ without one of them. `--out` is required unless you pass `--dry-run`.
   cache hit does not. `--max-calls N` stops after N requests and marks the
   remaining rows `not_run`. A reply with no content, or with `finish_reason`
   `length`, marks its row `truncated` and gets no verdict; a request that fails
-  marks it `failed`. Each row records `new_status` (`judged`, `cached`,
+  marks it `failed`. A `failed` row carries the endpoint's own message in
+  `new_error`, so you can name a refused field for `--drop-request-param`.
+  Each row records `new_status` (`judged`, `cached`,
   `not_run`, `truncated` or `failed`), the new verdict, its reason, whether the
   reply was fenced, the finish reason, the completion tokens, the body sent
   without its messages, and where each body field came from

@@ -11,12 +11,14 @@ because the endpoint that serves a judge decides which fields it accepts.
 from __future__ import annotations
 
 import json
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
 from asago_orch.qualification.judge_transport import (
+    JudgeTransportError,
     dispatch,
     judge_request_key,
     post_chat_raw,
@@ -61,6 +63,12 @@ UNREADABLE_REPLY = "unreadable_reply"
 
 # The endpoint's own finish reason when the reply hit the token cap.
 LENGTH_FINISH_REASON = "length"
+
+# What a written error text says in place of a credential, and its longest form.
+REDACTED = "[redacted]"
+MAX_ERROR_CHARS = 300
+# A bearer token ends at whitespace or at the JSON punctuation around it.
+_BEARER = re.compile(r"(?i)\bBearer\s+[^\s\"',}]+")
 
 CACHE_SCHEMA = "rejudge-cache-v1"
 ORIGINAL_TOKEN_FIELD = "max_completion_tokens"
@@ -158,6 +166,7 @@ class JudgeCell:
     comparability: str
     adapted_from: dict[str, Any]
     key: str
+    error: str | None = None
 
     def record(self) -> dict[str, Any]:
         """Return the fields the row gains when a judge profile is in use."""
@@ -175,6 +184,7 @@ class JudgeCell:
             "comparability": self.comparability,
             "adapted_from": self.adapted_from,
             "new_key": self.key,
+            "new_error": self.error,
         }
 
 
@@ -524,7 +534,16 @@ def _call_row(
     except _BudgetExhausted:
         return _cell(row, status=NOT_RUN, reason=MAX_CALLS), sent, True
     if error is not None:
-        return _cell(row, status=FAILED, reason=error.label), count, False
+        return (
+            _cell(
+                row,
+                status=FAILED,
+                reason=error.label,
+                error=_error_text(error, judge.api_key),
+            ),
+            count,
+            False,
+        )
     fields = _reply_fields(raw)
     if fields is None:
         return _cell(row, status=FAILED, reason=UNREADABLE_REPLY), count, False
@@ -607,6 +626,7 @@ def _cell(
     content: str | None = None,
     finish_reason: str | None = None,
     completion_tokens: int | None = None,
+    error: str | None = None,
 ) -> JudgeCell:
     request = row.request
     return JudgeCell(
@@ -622,7 +642,30 @@ def _cell(
         comparability=request.comparability,
         adapted_from=request.adapted_from,
         key=row.key,
+        error=error,
     )
+
+
+def _error_text(error: JudgeTransportError, api_key: str) -> str | None:
+    """Return ``<status> <detail>`` with credentials redacted, or None without either.
+
+    The endpoint's text is unredacted as it came, so the judge's ``api_key``
+    and every ``Bearer`` token are replaced before the text is collapsed to one
+    line and cut to ``MAX_ERROR_CHARS``.
+    """
+
+    parts = [
+        str(error.status_code) if error.status_code is not None else None,
+        error.detail,
+    ]
+    text = " ".join(part for part in parts if part)
+    if not text:
+        return None
+    if api_key:
+        text = text.replace(api_key, REDACTED)
+    text = _BEARER.sub(f"Bearer {REDACTED}", text)
+    text = "".join(character if character.isprintable() else " " for character in text)
+    return " ".join(text.split())[:MAX_ERROR_CHARS]
 
 
 def _cached_cell(row: PlannedRow, cached: CachedReply) -> JudgeCell:

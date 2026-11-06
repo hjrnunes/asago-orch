@@ -75,19 +75,40 @@ class JudgeTransportError(Exception):
     (``InternalServerError``, ``APITimeoutError``, ``APIConnectionError``,
     ``RateLimitError``, ...), ``status_code`` is the HTTP status when there was
     one, and ``retryable`` says whether the request earns the one retry.
+    ``detail`` is up to 2048 bytes of the endpoint's own error body, decoded as
+    UTF-8 as it came, and is None when the body was empty or unreadable: a
+    caller that writes it must redact credentials first. ``str(error)`` stays
+    the label.
     """
 
-    def __init__(self, label: str, status_code: int | None, retryable: bool) -> None:
+    def __init__(
+        self,
+        label: str,
+        status_code: int | None,
+        retryable: bool,
+        detail: str | None = None,
+    ) -> None:
         super().__init__(label)
         self.label = label
         self.status_code = status_code
         self.retryable = retryable
+        self.detail = detail
 
 
 def status_label(status_code: int) -> str:
     """Return the OpenAI client's error name for a non-5xx HTTP status."""
 
     return _STATUS_LABELS.get(status_code, "APIStatusError")
+
+
+def _error_detail(error: urllib.error.HTTPError) -> str | None:
+    """Read up to 2048 bytes of an error body; None when unreadable or empty."""
+
+    try:
+        raw = error.read(2048)
+    except (OSError, http.client.HTTPException):
+        return None
+    return raw.decode("utf-8", errors="replace") or None
 
 
 def _is_timeout(error: BaseException) -> bool:
@@ -126,7 +147,9 @@ def post_chat_raw(
     """POST *body* to ``<base_url>/chat/completions`` and return the reply body.
 
     Raises ``JudgeTransportError`` as ``post_chat`` does for a failed request;
-    a 200 reply is returned unread, whatever its shape.
+    a failed request carries up to 2048 bytes of the endpoint's own error body
+    as ``JudgeTransportError.detail``. A 200 reply is returned unread, whatever
+    its shape.
     """
 
     request = urllib.request.Request(
@@ -144,13 +167,14 @@ def post_chat_raw(
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return response.read()
     except urllib.error.HTTPError as error:
+        detail = _error_detail(error)
         error.close()
         if 500 <= error.code <= 599:
             raise JudgeTransportError(
-                "InternalServerError", error.code, True
+                "InternalServerError", error.code, True, detail
             ) from error
         raise JudgeTransportError(
-            status_label(error.code), error.code, False
+            status_label(error.code), error.code, False, detail
         ) from error
     except (urllib.error.URLError, OSError, http.client.HTTPException) as error:
         if _is_timeout(error):

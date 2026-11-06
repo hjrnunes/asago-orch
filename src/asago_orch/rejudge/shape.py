@@ -122,7 +122,7 @@ def judge_verdict(outcome: str | None) -> str | None:
 
 
 def item_verdict(verdicts: Iterable[str | None]) -> str | None:
-    """Return the rejudge's own reading of an item: supported, unresolved, contradicted.
+    """Return rejudge's own reading of an item: supported, unresolved, contradicted.
 
     The item is supported when any row is supported; otherwise unresolved when
     any row is unresolved; otherwise contradicted. None when no row yields a
