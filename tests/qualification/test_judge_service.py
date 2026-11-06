@@ -453,7 +453,8 @@ def test_a_judge_profile_gives_the_service_the_judge_model(
     """Orch's separate judge decides the service's model, not the target's.
 
     The item still generates with the target's approved model, and the judge
-    profile's key never reaches a message or a record of the run.
+    profile's key never reaches a message or a record of the run. The identity
+    record names the judge's profile by design; every other file omits it.
     """
 
     events = _Events(monkeypatch)
@@ -483,10 +484,17 @@ def test_a_judge_profile_gives_the_service_the_judge_model(
     assert judge.model_key == PLACEHOLDER_KEY
     # The generation leg keeps the target's approved model.
     assert captured[0]["model"] == _MODEL
+    identity = run_dir / fresh.MODEL_IDENTITY_PATH
     for path in run_dir.rglob("*"):
         if path.is_file():
             assert _JUDGE_KEY.encode() not in path.read_bytes(), path
-            assert _JUDGE_PROFILE.encode() not in path.read_bytes(), path
+            # The identity record is the one file that names the profile by design.
+            if path != identity:
+                assert _JUDGE_PROFILE.encode() not in path.read_bytes(), path
+    assert json.loads(identity.read_text(encoding="utf-8"))["judge"] == {
+        "profile": _JUDGE_PROFILE,
+        "model": _JUDGE_MODEL,
+    }
 
 
 def test_a_planted_reply_garak_item_runs_the_midojo_adapter_service(
