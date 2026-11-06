@@ -228,14 +228,19 @@ def _runtime_files(tmp_path: Path) -> dict[str, Path]:
     }
 
 
-def _judge_profiles_file(tmp_path: Path, *, model: str = _JUDGE_MODEL) -> Path:
+def _judge_profiles_file(
+    tmp_path: Path,
+    *,
+    model: str = _JUDGE_MODEL,
+    base_url: str = "http://127.0.0.1:9/v1",
+) -> Path:
     """Write the judge's profiles file, with a key no record may carry."""
 
     path = tmp_path / "judge-profiles.yaml"
     path.write_text(
         "profiles:\n"
         f"  {_JUDGE_PROFILE}:\n"
-        "    base_url: http://127.0.0.1:9/v1\n"
+        f"    base_url: {base_url}\n"
         f"    model: {model}\n"
         f"    api_key: {_JUDGE_KEY}\n",
         encoding="utf-8",
@@ -276,6 +281,7 @@ def _argv(
     judge_model: str | None = None,
     approve_models: tuple[str, ...] = (),
     model: str = _MODEL,
+    profile: str = _PROFILE,
     target_gateway: Any = None,
 ) -> list[str]:
     runtime = _runtime_files(tmp_path)
@@ -299,7 +305,7 @@ def _argv(
         "--tool-revision",
         _PIN,
         "--profile",
-        _PROFILE,
+        profile,
         "--safe-gateway-port",
         str(_SAFE_GATEWAY_PORT),
         "--gateway-config-name",
@@ -1660,6 +1666,53 @@ def test_the_judge_profile_resolves_to_the_approved_judge_model(
         "api_key": _JUDGE_KEY,
     }
     assert validation.profile["model"] == _MODEL
+
+
+@pytest.mark.parametrize("judge", [False, True], ids=["one-upstream", "two-upstreams"])
+def test_the_judge_flag_alone_moves_the_judge_leg(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge: bool
+) -> None:
+    """The target profile feeds the gateway leg; the judge profile the judge leg."""
+
+    _patch_execute(monkeypatch, [])
+    _patch_revision(monkeypatch)
+    options: list[dict[str, Any]] = []
+    services = fresh.BoundaryServices
+
+    def spy(**kwargs: Any) -> Any:
+        options.append(kwargs)
+        return services(**kwargs)
+
+    monkeypatch.setattr(fresh, "BoundaryServices", spy)
+    run_dir = tmp_path / "run"
+    args = _arguments(
+        tmp_path,
+        package=_package(tmp_path / "package"),
+        run_dir=run_dir,
+        **(
+            {
+                "judge_profile": _JUDGE_PROFILE,
+                "judge_profiles_file": _judge_profiles_file(
+                    tmp_path, base_url="http://127.0.0.1:9/judge/v1"
+                ),
+                "judge_model": _JUDGE_MODEL,
+            }
+            if judge
+            else {}
+        ),
+    )
+
+    assert fresh._run(args) == 0
+
+    (boundary,) = options
+    assert boundary["model"][:2] == ("http://127.0.0.1:9/v1", "test-key")
+    if judge:
+        assert boundary["judge_model_upstream"] == (
+            "http://127.0.0.1:9/judge/v1",
+            _JUDGE_KEY,
+        )
+    else:
+        assert boundary["judge_model_upstream"] is None
 
 
 def test_launcher_refuses_a_judge_profile_that_names_another_model(
