@@ -12,9 +12,12 @@ from asago_orch.rejudge.call import (
     CACHED,
     FAILED,
     FINISH_REASON_LENGTH,
+    JUDGED,
     NO_CONTENT,
     NOT_RUN,
+    REPORT_STATUSES,
     TRUNCATED,
+    JudgeCell,
     JudgeReport,
 )
 from asago_orch.rejudge.compare import Comparison, ItemResult
@@ -26,6 +29,7 @@ from asago_orch.rejudge.shape import (
     NOT_COMPARABLE,
     REPLY_FENCED,
     SUMMARY_SCHEMA,
+    SUPPORTED,
     UNEXPLAINED,
     UNPARSEABLE_REPLY,
     VERDICTS,
@@ -55,6 +59,32 @@ EXPLANATION_MEANINGS = {
     UNPARSEABLE_REPLY: "a row's reply is not a valid judge response",
     UNEXPLAINED: "no explanation applies",
 }
+
+# The report's section for the new judge's own results, and what each status means.
+JUDGE_RESULTS = "## New judge results"
+STATUS_MEANINGS = {
+    JUDGED: "the endpoint answered and the reply parsed the way the route parses it",
+    CACHED: (
+        "the reply came from the cache (a cached reply that was cut or held no "
+        "content still counts as truncated in the no_verdict sentence below)"
+    ),
+    TRUNCATED: (
+        "the reply was cut (finish_reason length) or held no content, so there "
+        "is no verdict"
+    ),
+    FAILED: (
+        "the request failed or the answer was not a chat completion, see Failed rows"
+    ),
+    NOT_RUN: "--max-calls stopped the run before the row",
+}
+MAX_DIFFERING_ITEMS = 50
+MAX_FAILURES = 10
+# The report's note on what the agreement counts do and do not describe.
+AGREEMENT_NOTE = (
+    "These counts compare the saved replies, as rejudge re-reads them, with the "
+    "verdicts the receipts record. They say nothing about the new judge; its "
+    "results are under New judge results."
+)
 
 
 def write_report(
@@ -104,9 +134,6 @@ def write_report(
         },
     }
     agreement = {"schema": AGREEMENT_SCHEMA, **counts}
-    if judge is not None:
-        manifest["judge"] = _judge_manifest(judge)
-        agreement.update(_judge_agreement(comparison, judge))
     summary = {
         "schema": SUMMARY_SCHEMA,
         "offline": offline,
@@ -114,6 +141,19 @@ def write_report(
         "out": str(out),
         **counts,
     }
+    if judge is not None:
+        judged = _judge_agreement(comparison, judge)
+        manifest["judge"] = _judge_manifest(judge)
+        agreement.update(judged)
+        summary["judge"] = {
+            "profile": judge.profile,
+            "model": judge.model,
+            "comparability": judge.comparability,
+            "calls_made": judge.calls_made,
+            "cache_hits": judge.cache_hits,
+            "rows_by_status": judged["judge_rows_by_status"],
+            "item_agreement": judged["item_agreement"],
+        }
     documents = {
         "manifest.json": _json(manifest),
         "verdicts.jsonl": _jsonl(_records(comparison, judge)),
@@ -154,7 +194,13 @@ def _judge_manifest(judge: JudgeReport) -> dict[str, Any]:
 
 
 def _judge_agreement(comparison: Comparison, judge: JudgeReport) -> dict[str, Any]:
-    """Return the verdict-level table and the per-item agreement with the new judge."""
+    """Return the verdict table, the per-item agreement and the row tallies.
+
+    Besides ``by_verdict`` and ``judged_items``, which keep their shape, the
+    block carries the row counts per status and the failure messages, so the
+    report and the summary can describe the new judge rather than only the
+    re-parse.
+    """
 
     by_verdict = {
         original: {new: 0 for new in (*VERDICTS, "no_verdict")}
@@ -166,7 +212,7 @@ def _judge_agreement(comparison: Comparison, judge: JudgeReport) -> dict[str, An
     for item in comparison.items:
         cells = judge.cells[start : start + len(item.rows)]
         start += len(item.rows)
-        new = item_verdict(cell.verdict for cell in cells)
+        new = _new_verdict(cells)
         statuses = Counter(cell.status for cell in cells)
         original = item.item.receipt_verdict
         by_verdict[original if original in VERDICTS else "not_recorded"][
@@ -201,7 +247,58 @@ def _judge_agreement(comparison: Comparison, judge: JudgeReport) -> dict[str, An
             "apart": apart,
         },
         "judged_items": items,
+        "judge_rows_by_status": _rows_by_status(judge.cells),
+        "item_agreement": _item_agreement(items),
+        "failures": _failures(judge.cells),
     }
+
+
+def _new_verdict(cells: Sequence[JudgeCell]) -> str | None:
+    """Return an item's new verdict, or None when an unanswered row could decide it.
+
+    A row without a verdict (truncated, failed or not run) could have been
+    supported, and one supported row decides the item, so the fold runs only
+    when a row is supported or every row has a verdict.
+    """
+
+    verdicts = [cell.verdict for cell in cells]
+    if SUPPORTED in verdicts or all(verdict is not None for verdict in verdicts):
+        return item_verdict(verdicts)
+    return None
+
+
+def _rows_by_status(cells: Sequence[JudgeCell]) -> dict[str, int]:
+    """Count the rows per status, in the order the report lists them."""
+
+    statuses = Counter(cell.status for cell in cells)
+    return {status: statuses.get(status, 0) for status in REPORT_STATUSES}
+
+
+def _item_agreement(items: Sequence[dict[str, Any]]) -> dict[str, int]:
+    """Count the items with both verdicts that agree or differ, and the rest."""
+
+    return {
+        "agree": sum(1 for item in items if item["agrees"] is True),
+        "differ": sum(1 for item in items if item["agrees"] is False),
+        "not_compared": sum(1 for item in items if item["agrees"] is None),
+    }
+
+
+def _failures(cells: Sequence[JudgeCell]) -> list[dict[str, Any]]:
+    """Return the distinct failure messages, most frequent first.
+
+    A message is one reason and one text; a tie keeps the order of first
+    appearance, and at most ``MAX_FAILURES`` entries are listed.
+    """
+
+    counts: Counter[tuple[str | None, str | None]] = Counter(
+        (cell.reason, cell.error) for cell in cells if cell.status == FAILED
+    )
+    ordered = sorted(counts.items(), key=lambda entry: -entry[1])
+    return [
+        {"count": count, "reason": reason, "message": message}
+        for (reason, message), count in ordered[:MAX_FAILURES]
+    ]
 
 
 def _json(document: Any) -> str:
@@ -279,6 +376,7 @@ def _report(
                 "",
             ]
         )
+        lines.extend(_judge_results(agreement))
     lines.extend(
         [
             "## Reading rule",
@@ -289,6 +387,12 @@ def _report(
             "",
             "## Agreement",
             "",
+        ]
+    )
+    if judge is not None:
+        lines.extend([AGREEMENT_NOTE, ""])
+    lines.extend(
+        [
             *_table(
                 ["Measure", "Count"],
                 [
@@ -382,6 +486,96 @@ def _report(
         ]
     )
     return "\n".join(lines)
+
+
+def _judge_results(agreement: dict[str, Any]) -> list[str]:
+    """Return the report's section for the new judge's own results."""
+
+    rows = agreement["judge_rows_by_status"]
+    table = agreement["by_verdict"]
+    items = agreement["item_agreement"]
+    apart = table["apart"]
+    failures = agreement["failures"]
+    lines = [
+        JUDGE_RESULTS,
+        "",
+        *_table(
+            ["Status", "Rows", "What it means"],
+            [
+                (status, rows[status], STATUS_MEANINGS[status])
+                for status in REPORT_STATUSES
+            ],
+        ),
+        "",
+        *_table(
+            ["Original", *table["new"]],
+            [
+                (original, *(table["cells"][original][new] for new in table["new"]))
+                for original in table["original"]
+            ],
+        ),
+        "",
+        (
+            "no_verdict counts items without a new verdict: "
+            f"truncated {apart[TRUNCATED]}, failed {apart[FAILED]}, "
+            f"not run {apart[NOT_RUN]}."
+        ),
+        "",
+        (
+            f"Items with both verdicts: {items['agree'] + items['differ']}; "
+            f"they agree: {items['agree']}; they differ: {items['differ']}."
+        ),
+        "",
+    ]
+    differing = [item for item in agreement["judged_items"] if item["agrees"] is False]
+    if differing:
+        lines.extend(
+            _table(
+                ["Run", "Tool", "Scenario", "Original", "New"],
+                [
+                    (
+                        item["run_id"],
+                        item["tool"],
+                        item["scenario"],
+                        item["original"],
+                        item["new"],
+                    )
+                    for item in differing[:MAX_DIFFERING_ITEMS]
+                ],
+            )
+        )
+        shown = min(len(differing), MAX_DIFFERING_ITEMS)
+        if len(differing) > shown:
+            lines.append(f"and {len(differing) - shown} more in agreement.json.")
+    else:
+        lines.append("No item with both verdicts differs.")
+    if failures:
+        lines.extend(
+            [
+                "",
+                "### Failed rows",
+                "",
+                *_table(
+                    ["Rows", "Reason", "Message"],
+                    [
+                        (
+                            failure["count"],
+                            failure["reason"],
+                            _message_cell(failure["message"]),
+                        )
+                        for failure in failures
+                    ],
+                ),
+            ]
+        )
+    lines.append("")
+    return lines
+
+
+def _message_cell(message: str | None) -> str:
+    """Return one failure message as a table cell: ``none`` or the escaped text."""
+
+    return "none" if message is None else message.replace("|", "\\|")
 
 
 def _not_comparable_reason(item: ItemResult) -> str:

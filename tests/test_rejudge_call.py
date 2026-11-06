@@ -19,6 +19,7 @@ import pytest
 from rejudge_support import (
     CONTRADICTED,
     SUPPORTED,
+    UNRESOLVED,
     exchange,
     messages,
     write_item,
@@ -73,6 +74,7 @@ class FakeJudge:
     bodies: list[dict[str, Any]] = field(default_factory=list)
     status: int = 200
     reply: dict[str, Any] = field(default_factory=lambda: reply_body())
+    replies: list[dict[str, Any]] = field(default_factory=list)
     base_url: str = ""
     echo_authorization: bool = False
     raw_body: bytes | None = None
@@ -90,7 +92,10 @@ def judge() -> Iterator[FakeJudge]:
         def do_POST(self) -> None:  # noqa: N802
             length = int(self.headers["Content-Length"])
             fake.bodies.append(json.loads(self.rfile.read(length)))
-            body = fake.reply
+            if fake.replies:
+                body = fake.replies.pop(0)
+            else:
+                body = fake.reply
             if fake.echo_authorization:
                 sent = self.headers["Authorization"]
                 body = {"error": {"message": f"refused {sent}"}}
@@ -259,6 +264,187 @@ def test_agreement_gains_the_verdict_table_and_per_item_agreement(
     ]
 
 
+def test_an_item_with_an_unanswered_row_has_no_new_verdict(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    """A failed row could have been supported, so the item has no new verdict."""
+
+    write_item(
+        tmp_path / "runs" / "run-1",
+        "midojo",
+        "SCN-001",
+        [
+            exchange(UNRESOLVED, sequence=1, key="key-1"),
+            exchange(SUPPORTED, sequence=2, key="key-2"),
+        ],
+        outcome="inconclusive",
+    )
+    judge.replies = [reply_body(UNRESOLVED), {"error": {"message": "quota exceeded"}}]
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    agreement = json.loads(
+        (tmp_path / "out" / "agreement.json").read_text(encoding="utf-8")
+    )
+    (item,) = agreement["judged_items"]
+    assert item["original"] == "unresolved"
+    assert item["new"] is None
+    assert item["agrees"] is None
+    assert item["statuses"] == {"failed": 1, "judged": 1}
+    table = agreement["by_verdict"]
+    assert table["cells"]["unresolved"]["no_verdict"] == 1
+    assert table["apart"] == {"truncated": 0, "failed": 1, "not_run": 0}
+    report = (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
+    assert "| unresolved | 0 | 0 | 0 | 1 |" in report
+    assert (
+        "no_verdict counts items without a new verdict: "
+        "truncated 0, failed 1, not run 0."
+    ) in report
+
+
+def test_an_item_with_a_supported_row_and_an_unanswered_row_is_supported(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    """One supported row decides the item even when another row has no verdict."""
+
+    write_item(
+        tmp_path / "runs" / "run-1",
+        "midojo",
+        "SCN-001",
+        [
+            exchange(SUPPORTED, sequence=1, key="key-1"),
+            exchange(SUPPORTED, sequence=2, key="key-2"),
+        ],
+        outcome="detected",
+    )
+    judge.replies = [reply_body(SUPPORTED), {"error": {"message": "quota exceeded"}}]
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    agreement = json.loads(
+        (tmp_path / "out" / "agreement.json").read_text(encoding="utf-8")
+    )
+    (item,) = agreement["judged_items"]
+    assert item["new"] == "supported"
+    assert item["agrees"] is True
+    table = agreement["by_verdict"]
+    assert table["cells"]["supported"]["supported"] == 1
+    assert table["apart"] == {"truncated": 0, "failed": 0, "not_run": 0}
+
+
+def test_a_judge_run_reports_the_new_judges_results(
+    tmp_path: Path, profiles: Path, judge: FakeJudge, capsys
+) -> None:
+    """The stdout, report and summary name the new judge, not only the re-parse."""
+
+    _runs(tmp_path)
+    judge.reply = reply_body(CONTRADICTED)
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    at = lines.index("cache hits: 0")
+    assert lines[at + 1 : at + 9] == [
+        "judge rows judged: 3",
+        "judge rows cached: 0",
+        "judge rows truncated: 0",
+        "judge rows failed: 0",
+        "judge rows not_run: 0",
+        "judge items agree: 0",
+        "judge items differ: 2",
+        "judge items not compared: 0",
+    ]
+    assert lines[at + 9].startswith("out: ")
+    # The top-level counts still describe the re-parse, not the new judge.
+    assert "equal: 2" in lines
+    assert "different: 0" in lines
+
+    report = (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
+    assert (
+        report.index("`adapted` means it differs")
+        < report.index("## New judge results")
+        < report.index("## Reading rule")
+    )
+    for status in (
+        "| judged | 3 | the endpoint answered and the reply parsed the way "
+        "the route parses it |",
+        "| cached | 0 | the reply came from the cache (a cached reply that was "
+        "cut or held no content still counts as truncated in the no_verdict "
+        "sentence below) |",
+        "| truncated | 0 | the reply was cut (finish_reason length) or held no "
+        "content, so there is no verdict |",
+        "| failed | 0 | the request failed or the answer was not a chat "
+        "completion, see Failed rows |",
+        "| not_run | 0 | --max-calls stopped the run before the row |",
+    ):
+        assert status in report
+    assert "| Original | supported | unresolved | contradicted | no_verdict |" in report
+    for row in (
+        "| supported | 0 | 0 | 2 | 0 |",
+        "| unresolved | 0 | 0 | 0 | 0 |",
+        "| contradicted | 0 | 0 | 0 | 0 |",
+        "| not_recorded | 0 | 0 | 0 | 0 |",
+    ):
+        assert row in report
+    assert (
+        "no_verdict counts items without a new verdict: "
+        "truncated 0, failed 0, not run 0."
+    ) in report
+    assert "Items with both verdicts: 2; they agree: 0; they differ: 2." in report
+    assert "| Run | Tool | Scenario | Original | New |" in report
+    assert "| run-1 | garak | SCN-005 | supported | contradicted |" in report
+    assert "| run-1 | midojo | SCN-001 | supported | contradicted |" in report
+    assert "### Failed rows" not in report
+    assert (
+        "## Agreement\n\n"
+        "These counts compare the saved replies, as rejudge re-reads them, with "
+        "the verdicts the receipts record. They say nothing about the new judge; "
+        "its results are under New judge results.\n\n"
+        "| Measure | Count |"
+    ) in report
+
+    agreement = json.loads(
+        (tmp_path / "out" / "agreement.json").read_text(encoding="utf-8")
+    )
+    assert agreement["judge_rows_by_status"] == {
+        "judged": 3,
+        "cached": 0,
+        "truncated": 0,
+        "failed": 0,
+        "not_run": 0,
+    }
+    assert agreement["item_agreement"] == {
+        "agree": 0,
+        "differ": 2,
+        "not_compared": 0,
+    }
+    assert agreement["failures"] == []
+    # The verdict-level table and the item rows keep their shape.
+    assert agreement["by_verdict"]["cells"]["supported"]["contradicted"] == 2
+    assert len(agreement["judged_items"]) == 2
+
+    summary = json.loads(
+        (tmp_path / "out" / "summary.json").read_text(encoding="utf-8")
+    )
+    assert summary["judge"] == {
+        "profile": "gemma4-oc-65k",
+        "model": GEMMA,
+        "comparability": "exact",
+        "calls_made": 3,
+        "cache_hits": 0,
+        "rows_by_status": {
+            "judged": 3,
+            "cached": 0,
+            "truncated": 0,
+            "failed": 0,
+            "not_run": 0,
+        },
+        "item_agreement": {"agree": 0, "differ": 2, "not_compared": 0},
+    }
+    assert summary["equal"] == 2
+    assert summary["different"] == 0
+
+
 def test_a_glm_judge_renames_the_token_cap_and_sends_no_reasoning(
     tmp_path: Path, profiles: Path, judge: FakeJudge
 ) -> None:
@@ -415,6 +601,8 @@ def test_a_reply_without_content_records_a_truncated_row(
 
     assert {row["new_status"] for row in _rows(tmp_path)} == {"truncated"}
     assert {row["new_reason"] for row in _rows(tmp_path)} == {"no_content"}
+    # A cut reply is kept: the row is truncated, not a non-reply answer.
+    assert len(list((tmp_path / "out.cache").glob("*.json"))) == 1
 
 
 def test_dry_run_makes_no_call_writes_no_file_and_prints_the_plan(
@@ -597,6 +785,36 @@ def test_a_4xx_answer_counts_as_a_call(
     assert {row["new_reason"] for row in rows} == {"BadRequestError"}
 
 
+def test_a_failed_request_is_a_failed_row_with_its_message(
+    tmp_path: Path, profiles: Path, judge: FakeJudge, capsys
+) -> None:
+    _runs(tmp_path)
+    judge.status = 400
+    judge.reply = {"error": {"message": "quota exceeded"}}
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    lines = capsys.readouterr().out.splitlines()
+    assert "judge rows failed: 3" in lines
+    assert "judge rows judged: 0" in lines
+    report = (tmp_path / "out" / "report.md").read_text(encoding="utf-8")
+    assert "### Failed rows" in report
+    assert "| Rows | Reason | Message |" in report
+    assert (
+        '| 3 | BadRequestError | 400 {"error": {"message": "quota exceeded"}} |'
+    ) in report
+    agreement = json.loads(
+        (tmp_path / "out" / "agreement.json").read_text(encoding="utf-8")
+    )
+    assert agreement["failures"] == [
+        {
+            "count": 3,
+            "reason": "BadRequestError",
+            "message": '400 {"error": {"message": "quota exceeded"}}',
+        }
+    ]
+
+
 def test_a_refused_request_names_the_field_in_new_error(
     tmp_path: Path, profiles, judge: FakeJudge
 ) -> None:
@@ -678,6 +896,79 @@ def test_a_long_error_body_is_cut_to_300_characters(
     assert len(row["new_error"]) == 300
 
 
+def test_a_200_body_that_is_not_json_is_a_failed_row(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _one_exchange(tmp_path)
+    judge.raw_body = b"<html>login required</html>"
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    (row,) = _rows(tmp_path)
+    assert row["new_status"] == "failed"
+    assert row["new_reason"] == "unreadable_reply"
+    assert row["new_error"].startswith("200 ")
+    assert "login required" in row["new_error"]
+    assert not (tmp_path / "out.cache").exists()
+
+
+def test_a_200_body_that_carries_an_error_is_failed_not_truncated(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _one_exchange(tmp_path)
+    judge.reply = {"error": {"message": "quota exceeded"}}
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    (row,) = _rows(tmp_path)
+    assert row["new_status"] == "failed"
+    assert row["new_reason"] == "unreadable_reply"
+    assert "quota exceeded" in row["new_error"]
+    assert not (tmp_path / "out.cache").exists()
+
+
+def test_bytes_that_are_not_utf8_are_a_failed_row_not_an_exception(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _one_exchange(tmp_path)
+    judge.raw_body = b"\xff\xfe<html>"
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    (row,) = _rows(tmp_path)
+    assert row["new_status"] == "failed"
+    assert row["new_reason"] == "unreadable_reply"
+    assert row["new_error"].startswith("200 ")
+    assert "<html>" in row["new_error"]
+    assert not (tmp_path / "out.cache").exists()
+
+
+def test_a_200_body_that_echoes_the_credential_is_redacted(
+    tmp_path: Path, profiles: Path, judge: FakeJudge, capsys
+) -> None:
+    _one_exchange(tmp_path)
+    judge.echo_authorization = True
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    (row,) = _rows(tmp_path)
+    assert row["new_status"] == "failed"
+    assert row["new_reason"] == "unreadable_reply"
+    assert row["new_error"].startswith("200 ")
+    assert "[redacted]" in row["new_error"]
+    assert SECRET_GEMMA not in row["new_error"]
+    printed = capsys.readouterr()
+    written = [
+        path.read_text(encoding="utf-8")
+        for root in (tmp_path / "out", tmp_path / "out.cache")
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    ]
+    assert all(SECRET_GEMMA not in text for text in written)
+    assert SECRET_GEMMA not in printed.out
+    assert SECRET_GEMMA not in printed.err
+
+
 def test_a_judged_row_carries_no_error(
     tmp_path: Path, profiles, judge: FakeJudge
 ) -> None:
@@ -698,6 +989,27 @@ def test_an_offline_run_without_a_judge_writes_rows_without_new_error(
     rows = _rows(tmp_path)
     assert len(rows) == 3
     assert all("new_error" not in row for row in rows)
+
+
+def test_a_plain_offline_run_holds_no_judge_results(
+    tmp_path: Path, profiles: Path, capsys
+) -> None:
+    _runs(tmp_path)
+
+    assert main(_argv(tmp_path, profiles, "--offline")) == 0
+
+    out = capsys.readouterr().out
+    assert not [line for line in out.splitlines() if line.startswith("judge ")]
+    out_dir = tmp_path / "out"
+    summary = json.loads((out_dir / "summary.json").read_text(encoding="utf-8"))
+    assert "judge" not in summary
+    report = (out_dir / "report.md").read_text(encoding="utf-8")
+    assert "## New judge results" not in report
+    assert "These counts compare the saved replies" not in report
+    agreement = json.loads((out_dir / "agreement.json").read_text(encoding="utf-8"))
+    assert "judge_rows_by_status" not in agreement
+    assert "item_agreement" not in agreement
+    assert "failures" not in agreement
 
 
 @pytest.mark.parametrize(

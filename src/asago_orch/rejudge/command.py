@@ -11,7 +11,12 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import Any
 
-from asago_orch.rejudge.call import JudgeOptions, plan_judge, run_judge
+from asago_orch.rejudge.call import (
+    REPORT_STATUSES,
+    JudgeOptions,
+    plan_judge,
+    run_judge,
+)
 from asago_orch.rejudge.compare import Comparison, compare_runs
 from asago_orch.rejudge.reader import read_runs
 from asago_orch.rejudge.shape import EXPLANATIONS, RejudgeError
@@ -82,8 +87,21 @@ def _run_judged(
     _print_counts(summary)
     print(f"calls: {report.calls_made}")
     print(f"cache hits: {report.cache_hits}")
+    _print_judge_counts(summary)
     print(f"out: {summary['out']}")
     return 0 if summary["unexplained"] == 0 else 1
+
+
+def _print_judge_counts(summary: dict[str, Any]) -> None:
+    """Print the new judge's row and item tallies, after the re-parse counts."""
+
+    block = summary["judge"]
+    for status in REPORT_STATUSES:
+        print(f"judge rows {status}: {block['rows_by_status'][status]}")
+    items = block["item_agreement"]
+    print(f"judge items agree: {items['agree']}")
+    print(f"judge items differ: {items['differ']}")
+    print(f"judge items not compared: {items['not_compared']}")
 
 
 def _print_counts(summary: dict[str, Any]) -> None:
