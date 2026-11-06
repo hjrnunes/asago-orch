@@ -56,6 +56,17 @@ the target. It writes discovery and capture evidence plus top-level
 come from the producer-owned profiles file.
 `author` fans out one consumer invocation per sorted
 `scenarios/<SCN-ID>.yaml` handoff and requires its matching `.feature` file.
+Before it invokes the consumer, `author` skips a handoff that cannot become an
+artifact package and records it as a `skipped` item with a `skip_reason`: a
+duplicate (`deduplication.status: duplicate`, which wins over every other
+mark), an `analytical_only` observation, or a `command_attempt` whose tool-call
+condition did not bind (`tool_call_condition_status.status` is not `bound`; a
+handoff without that block counts as not bound). The last case records reason
+`tool_call_condition_not_bound` and the stage log labels it
+`not_authored:non_executable:tool_call_condition_not_bound`. A reply-claim
+handoff is authored whatever its condition status, because the consumer
+refuses only command attempts. A skipped item counts toward neither the
+successes nor the failures.
 `adapt` runs the selected tool's consumer adapter (`tools.<id>.adapter`)
 once per author package and writes the tool's template to
 `stages/adapt/output/<tool>/<SCN-ID>/`. A package the tool cannot express
@@ -653,7 +664,9 @@ because a run is only usable when all its items completed; an item that
 completed with an inconclusive grade is still a success.
 A `capability_gap` item (`adapt`, `execute`) counts as neither, so a stage of
 gaps alone is `succeeded`; its record adds `counts` of executed, gap, and
-failed items.
+failed items. A skipped item (`author`) counts as neither too, so a stage of
+authored and skipped items is `succeeded` and the skipped items keep their
+`skip_reason`.
 A stage with zero items keeps its earlier behavior: foreach fails with
 `no_items`, and `execute` succeeds. A `partial` foreach stage keeps the same
 `item_failures` failure, `failed_ids`, `failed_items`, and failure signature as

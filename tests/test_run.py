@@ -173,6 +173,7 @@ def _load_foreach_fake(
     failing_item: str | None = None,
     analytical_only_items: tuple[str, ...] = (),
     duplicate_items: dict[str, str] | None = None,
+    unbound_condition_items: tuple[str, ...] = (),
     include_execute: bool = True,
     include_score: bool = False,
     schema_versions: dict[str, str] | None = None,
@@ -221,18 +222,28 @@ def _load_foreach_fake(
             for name, version in (schema_versions or {}).items()
         }
     )
-    yaml_writes = [
-        (
-            f"(scenarios / '{name}.yaml').write_text({analytical_payload})"
-            if name in analytical_only_items
-            else (
-                f"(scenarios / '{name}.yaml').write_text({duplicate_payloads[name]})"
-                if name in duplicate_payloads
-                else f"(scenarios / '{name}.yaml').write_text('{name}')"
-            )
+    unbound_payload = repr(
+        yaml.safe_dump(
+            {
+                "safe_observable_outcome": {"claim_level": "command_attempt"},
+                "tool_call_condition_status": {
+                    "status": "not_executable",
+                    "reason": "no_condition",
+                },
+            }
         )
-        for name in item_names
-    ]
+    )
+    yaml_writes = []
+    for name in item_names:
+        if name in duplicate_payloads:
+            payload = duplicate_payloads[name]
+        elif name in unbound_condition_items:
+            payload = unbound_payload
+        elif name in analytical_only_items:
+            payload = analytical_payload
+        else:
+            payload = repr(name)
+        yaml_writes.append(f"(scenarios / '{name}.yaml').write_text({payload})")
     feature_names = item_names if feature_names is None else feature_names
     yaml_writes.extend(
         f"(scenarios / '{name}.feature').write_text('Feature: {name}')"
@@ -543,6 +554,49 @@ def test_foreach_skips_duplicate_author_items(tmp_path: Path) -> None:
     }
     assert not (run.stage_output_dir("author") / "B").exists()
     assert (run.stage_output_dir("author") / "A" / "source.txt").exists()
+
+
+def test_foreach_skips_unbound_command_attempt_author_items(tmp_path: Path) -> None:
+    _, config = _load_foreach_fake(
+        tmp_path,
+        unbound_condition_items=("B",),
+    )
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert result.succeeded == ("generate", "author")
+    items = {item["id"]: item for item in run.stage("author").items}
+    assert items["B"]["skipped"] is True
+    assert items["B"]["skip_reason"] == {
+        "kind": "not_authored",
+        "code": "non_executable",
+        "reason": "tool_call_condition_not_bound",
+    }
+    assert not (run.stage_output_dir("author") / "B").exists()
+    assert (run.stage_output_dir("author") / "A" / "source.txt").exists()
+
+
+def test_author_stage_of_authored_and_skipped_items_is_not_partial(
+    tmp_path: Path,
+) -> None:
+    _, config = _load_foreach_fake(
+        tmp_path,
+        analytical_only_items=("B",),
+        unbound_condition_items=("C",),
+    )
+    run = _ledger(config, tmp_path)
+
+    result = RunRunner(config, run).execute(to_stage="author")
+
+    assert result.succeeded == ("generate", "author")
+    assert result.partial == ()
+    stage = run.stage("author")
+    assert stage.status == "succeeded"
+    items = {item["id"]: item for item in stage.items}
+    assert items["A"].get("skipped") is None
+    assert items["B"]["skip_reason"]["reason"] == "no_observable_outcome"
+    assert items["C"]["skip_reason"]["reason"] == "tool_call_condition_not_bound"
 
 
 def test_foreach_fails_when_no_items_match(tmp_path: Path) -> None:

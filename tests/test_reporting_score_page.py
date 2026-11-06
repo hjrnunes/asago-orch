@@ -692,6 +692,7 @@ def test_a_case_that_needs_review_is_linked_in_the_review_tone() -> None:
         "not_packaged:author_failed",
         "not_authored:duplicate",
         "not_authored:non_executable:no_state",
+        "not_authored:non_executable:tool_call_condition_not_bound",
     ],
 )
 def test_a_missed_case_carries_its_loss_stage(loss_stage: str) -> None:

@@ -987,6 +987,30 @@ def test_score_preserves_non_executable_skip_reason(tmp_path: Path) -> None:
     )
 
 
+def test_score_preserves_unbound_condition_skip_reason(tmp_path: Path) -> None:
+    gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
+    inputs = _inputs(gold, _stage_outputs(tmp_path))
+    inputs.skipped["SCN-002"] = {
+        "code": "non_executable",
+        "reason": "tool_call_condition_not_bound",
+    }
+
+    score = score_run(inputs, _in_memory_executor([]))
+    row = _rows(score)["T3"]
+
+    assert row["loss_stage"] == (
+        "not_authored:non_executable:tool_call_condition_not_bound"
+    )
+    assert row["related_scenarios"][0]["skip_reason"] == (
+        "tool_call_condition_not_bound"
+    )
+    funnel = score["counts"]["funnel"]
+    assert funnel["not_authored_non_executable_count"] == 1
+    assert funnel["not_authored_non_executable"]["SCN-002"]["loss_stage"] == (
+        "not_authored:non_executable:tool_call_condition_not_bound"
+    )
+
+
 def test_score_labels_duplicate_author_skips(tmp_path: Path) -> None:
     gold = load_gold_set(_spec(_write_gold(tmp_path / "gold")))
     inputs = _inputs(gold, _stage_outputs(tmp_path))

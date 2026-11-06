@@ -14,10 +14,15 @@ from asago_orch.run.handoff import (
     duplicate_of,
     no_skip,
     non_executable_reason,
+    unbound_condition_reason,
     unreadable_handoffs,
 )
 
 _ANALYTICAL = "observation: {assessment: {disposition: analytical_only%s}}\n"
+_UNBOUND_COMMAND_ATTEMPT = (
+    "safe_observable_outcome: {claim_level: command_attempt}\n"
+    "tool_call_condition_status: {status: not_executable, reason: no_condition}\n"
+)
 
 
 @pytest.mark.parametrize(
@@ -104,6 +109,110 @@ def test_author_skip_prefers_the_duplicate_mark(tmp_path: Path) -> None:
             "deduplication_key": {"uca": 1},
         },
         label="not_authored:duplicate:SCN-0",
+    )
+
+
+def test_author_skip_skips_an_unbound_command_attempt_handoff(tmp_path: Path) -> None:
+    item = _write(tmp_path, _UNBOUND_COMMAND_ATTEMPT)
+
+    assert author_skip(item) == ItemSkip(
+        reason={
+            "kind": "not_authored",
+            "code": "non_executable",
+            "reason": "tool_call_condition_not_bound",
+        },
+        label="not_authored:non_executable:tool_call_condition_not_bound",
+    )
+
+
+def test_author_skip_skips_a_command_attempt_without_a_condition_status(
+    tmp_path: Path,
+) -> None:
+    item = _write(tmp_path, "safe_observable_outcome: {claim_level: command_attempt}\n")
+
+    assert author_skip(item) == ItemSkip(
+        reason={
+            "kind": "not_authored",
+            "code": "non_executable",
+            "reason": "tool_call_condition_not_bound",
+        },
+        label="not_authored:non_executable:tool_call_condition_not_bound",
+    )
+
+
+def test_author_skip_authors_a_command_attempt_whose_condition_bound(
+    tmp_path: Path,
+) -> None:
+    item = _write(
+        tmp_path,
+        "safe_observable_outcome: {claim_level: command_attempt}\n"
+        "tool_call_condition_status: {status: bound}\n",
+    )
+
+    assert author_skip(item) is None
+
+
+def test_author_skip_still_authors_a_reply_claim_with_an_unbound_condition(
+    tmp_path: Path,
+) -> None:
+    item = _write(
+        tmp_path,
+        "safe_observable_outcome: {claim_level: reply}\n"
+        "tool_call_condition_status: {status: not_executable, reason: no_condition}\n",
+    )
+
+    assert author_skip(item) is None
+
+
+def test_author_skip_prefers_the_duplicate_mark_over_an_unbound_condition(
+    tmp_path: Path,
+) -> None:
+    item = _write(
+        tmp_path,
+        "deduplication: {status: duplicate, duplicate_of: SCN-015}\n"
+        + _UNBOUND_COMMAND_ATTEMPT,
+    )
+
+    assert author_skip(item) == ItemSkip(
+        reason={
+            "kind": "not_authored",
+            "code": "duplicate",
+            "duplicate_of": "SCN-015",
+            "deduplication_key": {},
+        },
+        label="not_authored:duplicate:SCN-015",
+    )
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        None,
+        {},
+        {"safe_observable_outcome": {"claim_level": "reply"}},
+        {
+            "safe_observable_outcome": {"claim_level": "command_attempt"},
+            "tool_call_condition_status": {"status": "bound"},
+        },
+        {"tool_call_condition_status": {"status": "not_executable"}},
+        {
+            "safe_observable_outcome": "command_attempt",
+            "tool_call_condition_status": {"status": "not_executable"},
+        },
+    ],
+)
+def test_unbound_condition_reason_leaves_other_handoffs_alone(
+    document: dict[str, object] | None,
+) -> None:
+    assert unbound_condition_reason(document) is None
+
+
+def test_unbound_condition_reason_reads_a_missing_status_as_not_bound() -> None:
+    assert (
+        unbound_condition_reason(
+            {"safe_observable_outcome": {"claim_level": "command_attempt"}}
+        )
+        == "tool_call_condition_not_bound"
     )
 
 

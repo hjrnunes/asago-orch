@@ -452,6 +452,11 @@ For `not_recovered` cases, `loss_stage` locates the loss:
   failed.
 - `not_packaged:<status>`: related scenarios exist only as author failures;
   `<status>` is their most common failure status.
+- `not_authored:duplicate` or `not_authored:non_executable:<reason>`: the
+  related scenario was skipped at authoring. `<reason>` is the producer's
+  `analytical_only` reason (or `unspecified`), or
+  `tool_call_condition_not_bound` when a command-attempt handoff's tool-call
+  condition did not bind.
 - `not_generated`: no scenario, failure record, or package mentions a gold
   record, hint, or oracle tool. Records and tools match as exact whole
   tokens; hints use the entity check's inflection rules.
