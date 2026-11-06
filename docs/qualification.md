@@ -991,7 +991,7 @@ the model provider; the other two services do not.
 
 | File | Content |
 | --- | --- |
-| `boundary/model-requests.jsonl` | One row per request: `sequence`, `leg` (`gateway` or `judge`), `method`, `route` (relative to the provider's base path, without query), `class` (`models`, `completion`, or `other`), `item`, `attempt`, then `status` and `done` when it finished, `usage` on a finished `completion` row (see below), `refused: true` for a cap refusal, `rejected: true` for a request outside the base path (answered 404, not counted), `error` for an upstream failure. It holds no header, key, body, or host. |
+| `boundary/model-requests.jsonl` | One row per request: `sequence`, `leg` (`gateway` or `judge`), `method`, `route` (relative to the provider's base path, without query), `class` (`models`, `completion`, or `other`), `item`, `attempt`, then `status` and `done` when it finished, `usage` on a finished `completion` row (see below), `request_model`, `reply_model` and `rewrites` on a finished `completion` row (see [Model identity per request](#model-identity-per-request)), `refused: true` for a cap refusal, `rejected: true` for a request outside the base path (answered 404, not counted), `error` for an upstream failure. It holds no header, key, body, or host. |
 | `boundary/model-accounting.json` | Totals derived from the rows: `forwarded`, `refused`, `rejected`, `unfinished`, `limit`, `by_leg`, `by_class`, `by_leg_class`, `status_counts`, `transport_errors`, `tokens_by_leg` |
 
 `forwarded` is the number the cap counts. It includes the gateway's
@@ -1002,6 +1002,40 @@ above and in the execute item. The launcher's `limits` strings
 `gateway_upstream_model_request_count` and `upstream_model_request_count` stay
 `not separately observable`: they describe what the tool and the gateway log
 show, and the relay's rows are the separate count.
+
+### Model identity per request
+
+Each finished `completion` row records which model each side named and what
+the relay changed:
+
+- `request_model` is the `model` of the request body, or `null` when the body
+  is not JSON or names none.
+- `reply_model` is the first `model` the answer carries, from its JSON body or
+  from the first streamed `data:` line that has one. A model line split across
+  chunks still counts, because the relay reads the whole accumulated answer.
+  It is `null` when no answer names one, and when the answer is longer than
+  the 8 MiB the relay keeps.
+- `rewrites` lists the changes the gateway leg made to the body, in order,
+  and is `[]` when it made none. The judge leg never rewrites, so its rows
+  always hold `[]`. A model list and any other request carry none of the
+  three fields.
+
+The gateway leg takes its settings from the target's `target_gateways` entry,
+never from the model profile, and applies them to JSON bodies posted to
+`/chat/completions` only:
+
+- `reasoning_effort`, when the entry sets one, is set: an absent field is
+  injected as `{"op": "inject", "field": "reasoning_effort", "value": "none"}`,
+  and an existing value is overwritten with the old one recorded as
+  `{"op": "overwrite", "field": "reasoning_effort", "was": "low", "value": "none"}`.
+- `token_param` `max_completion_tokens` renames `max_tokens` as
+  `{"op": "rename", "from": "max_tokens", "to": "max_completion_tokens"}`, or
+  drops it when the body already has both, as
+  `{"op": "drop", "field": "max_tokens"}`.
+
+Every other body reaches the provider byte for byte: the judge leg's, a model
+list's, one that is not JSON, another route's, and the gateway leg's when the
+entry sets nothing to change.
 
 ### Model tokens
 

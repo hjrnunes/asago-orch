@@ -38,6 +38,19 @@ def _ok(payload: Any, status: int = 200) -> httpx.Response:
     )
 
 
+def _streaming(chunks: list[bytes]) -> Callable[[httpx.Request], httpx.Response]:
+    """Answer with the server-sent events in ``chunks``, split where they fall."""
+
+    def handler(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            headers={"content-type": "text/event-stream"},
+            content=iter(chunks),
+        )
+
+    return handler
+
+
 class _Upstream:
     """A stub provider: records what reached it and answers every request."""
 
@@ -59,6 +72,8 @@ def _start(
     limit: int | None = None,
     leg: str = "gateway",
     base: str = _BASE,
+    reasoning_effort: str | None = None,
+    token_param: str | None = None,
 ) -> tuple[ModelRelay, ModelMeter]:
     meter = ModelMeter(tmp_path / _ROWS, limit=limit, item="SCN-1", attempt=1)
     relay = ModelRelay(
@@ -67,6 +82,8 @@ def _start(
         leg=leg,
         meter=meter,
         transport=httpx.MockTransport(upstream),
+        reasoning_effort=reasoning_effort,
+        token_param=token_param,
     )
     relay.start()
     return relay, meter
@@ -583,3 +600,262 @@ def test_a_compressed_answer_missing_its_footer_passes_unchanged_without_usage(
     assert raw == truncated
     finished = _lines(tmp_path)[-1]
     assert (finished["bytes"], finished["usage"]) == (len(truncated), None)
+
+
+# --- The target gateway entry's rewrites and the recorded models -------------
+
+_MAX_COMPLETION = "max_completion_tokens"
+_INJECT = {"op": "inject", "field": "reasoning_effort", "value": "none"}
+_RENAME = {"op": "rename", "from": "max_tokens", "to": _MAX_COMPLETION}
+
+
+def _finish(tmp_path: Path) -> dict[str, Any]:
+    return [row for row in _lines(tmp_path) if row.get("done")][-1]
+
+
+def _sent(upstream: _Upstream) -> Any:
+    return json.loads(upstream.requests[-1].content)
+
+
+def test_a_gateway_body_gets_the_configured_reasoning_effort(
+    tmp_path: Path, started: Any
+) -> None:
+    upstream = _Upstream()
+    relay, _meter = started(upstream, reasoning_effort="none")
+
+    _send(relay, "POST", "/chat/completions", json={"model": "m", "messages": []})
+
+    assert _sent(upstream) == {
+        "model": "m",
+        "messages": [],
+        "reasoning_effort": "none",
+    }
+    assert _finish(tmp_path)["rewrites"] == [_INJECT]
+
+
+def test_an_existing_reasoning_effort_is_overwritten_and_the_old_value_logged(
+    tmp_path: Path, started: Any
+) -> None:
+    upstream = _Upstream()
+    relay, _meter = started(upstream, reasoning_effort="none")
+
+    _send(
+        relay,
+        "POST",
+        "/chat/completions",
+        json={"model": "m", "reasoning_effort": "low"},
+    )
+
+    assert _sent(upstream)["reasoning_effort"] == "none"
+    assert _finish(tmp_path)["rewrites"] == [
+        {"op": "overwrite", "field": "reasoning_effort", "was": "low", "value": "none"}
+    ]
+
+
+def test_max_tokens_is_renamed_when_the_entry_asks_for_max_completion_tokens(
+    tmp_path: Path, started: Any
+) -> None:
+    upstream = _Upstream()
+    relay, _meter = started(upstream, token_param=_MAX_COMPLETION)
+
+    _send(relay, "POST", "/chat/completions", json={"model": "m", "max_tokens": 64})
+
+    assert _sent(upstream) == {"model": "m", "max_completion_tokens": 64}
+    assert _finish(tmp_path)["rewrites"] == [_RENAME]
+
+
+def test_max_tokens_is_dropped_when_both_token_params_are_present(
+    tmp_path: Path, started: Any
+) -> None:
+    upstream = _Upstream()
+    relay, _meter = started(upstream, token_param=_MAX_COMPLETION)
+
+    _send(
+        relay,
+        "POST",
+        "/chat/completions",
+        json={"model": "m", "max_tokens": 64, "max_completion_tokens": 128},
+    )
+
+    assert _sent(upstream) == {"model": "m", "max_completion_tokens": 128}
+    assert _finish(tmp_path)["rewrites"] == [{"op": "drop", "field": "max_tokens"}]
+
+
+def test_the_rewrites_are_logged_in_the_order_the_relay_applied_them(
+    tmp_path: Path, started: Any
+) -> None:
+    upstream = _Upstream()
+    relay, _meter = started(
+        upstream, reasoning_effort="none", token_param=_MAX_COMPLETION
+    )
+
+    _send(relay, "POST", "/chat/completions", json={"max_tokens": 64})
+
+    assert _sent(upstream) == {
+        "reasoning_effort": "none",
+        "max_completion_tokens": 64,
+    }
+    assert _finish(tmp_path)["rewrites"] == [_INJECT, _RENAME]
+
+
+@pytest.mark.parametrize(
+    ("method", "route"),
+    [
+        ("GET", "/models"),
+        ("POST", "/completions"),
+        ("POST", "/responses"),
+        ("POST", "/unrelated"),
+    ],
+)
+def test_every_route_but_a_gateway_chat_completion_forwards_the_body_unchanged(
+    tmp_path: Path, started: Any, method: str, route: str
+) -> None:
+    body = b'{"model": "m", "max_tokens": 64, "reasoning_effort": "low"}'
+    upstream = _Upstream()
+    relay, _meter = started(
+        upstream, reasoning_effort="none", token_param=_MAX_COMPLETION
+    )
+
+    _send(
+        relay,
+        method,
+        route,
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+
+    assert upstream.requests[-1].content == body
+
+
+def test_a_gateway_body_is_byte_identical_when_the_entry_sets_nothing(
+    tmp_path: Path, started: Any
+) -> None:
+    body = b'{"model": "m", "max_tokens": 64, "reasoning_effort": "low"}'
+    upstream = _Upstream()
+
+    relay, _meter = started(upstream, token_param="max_tokens")
+
+    _send(
+        relay,
+        "POST",
+        "/chat/completions",
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+
+    assert upstream.requests[-1].content == body
+    assert _finish(tmp_path)["rewrites"] == []
+
+
+def test_a_body_that_is_not_json_is_forwarded_byte_identical(
+    tmp_path: Path, started: Any
+) -> None:
+    body = b"not a json body"
+    upstream = _Upstream()
+    relay, _meter = started(
+        upstream, reasoning_effort="none", token_param=_MAX_COMPLETION
+    )
+
+    _send(relay, "POST", "/chat/completions", content=body)
+
+    assert upstream.requests[-1].content == body
+    finished = _finish(tmp_path)
+    assert (finished["request_model"], finished["rewrites"]) == (None, [])
+
+
+def test_the_judge_leg_never_rewrites_a_body(tmp_path: Path, started: Any) -> None:
+    body = b'{"model": "m", "max_tokens": 64, "reasoning_effort": "low"}'
+    upstream = _Upstream()
+    relay, _meter = started(
+        upstream,
+        leg="judge",
+        reasoning_effort="none",
+        token_param=_MAX_COMPLETION,
+    )
+
+    _send(
+        relay,
+        "POST",
+        "/chat/completions",
+        content=body,
+        headers={"content-type": "application/json"},
+    )
+
+    assert upstream.requests[-1].content == body
+    assert _finish(tmp_path)["rewrites"] == []
+
+
+@pytest.mark.parametrize("leg", ["gateway", "judge"])
+def test_a_completion_row_records_the_request_and_reply_models(
+    tmp_path: Path, started: Any, leg: str
+) -> None:
+    upstream = _Upstream(lambda _r: _ok(_chat(None) | {"model": "m-reply"}))
+    relay, _meter = started(upstream, leg=leg)
+
+    _send(relay, "POST", "/chat/completions", json={"model": "m-request"})
+
+    admitted, finished = _lines(tmp_path)
+    assert admitted["leg"] == leg
+    assert (
+        finished["request_model"],
+        finished["reply_model"],
+        finished["rewrites"],
+    ) == ("m-request", "m-reply", [])
+
+
+def test_a_streamed_reply_records_the_first_model_it_carries(
+    tmp_path: Path, started: Any
+) -> None:
+    events = [{"model": "m-first"}, {"model": "m-second"}]
+    lines = [f"data: {json.dumps(event)}\n\n".encode() for event in events]
+    upstream = _Upstream(_streaming(lines))
+    relay, _meter = started(upstream)
+
+    _send(relay, "POST", "/chat/completions", json={"model": "m-request"})
+
+    assert _finish(tmp_path)["reply_model"] == "m-first"
+
+
+def test_a_streamed_reply_split_inside_a_json_object_still_records_the_model(
+    tmp_path: Path, started: Any
+) -> None:
+    line = b'data: {"model": "m-split"}\n\n'
+    cut = line.index(b"m-split") + 2
+    upstream = _Upstream(_streaming([line[:cut], line[cut:]]))
+    relay, _meter = started(upstream)
+
+    with httpx.stream(
+        "POST", relay.url + "/chat/completions", json={"model": "m-request"}
+    ) as received:
+        forwarded = b"".join(received.iter_raw())
+
+    assert forwarded == line
+    finished = _finish(tmp_path)
+    assert (finished["request_model"], finished["reply_model"]) == (
+        "m-request",
+        "m-split",
+    )
+
+
+def test_a_completion_row_records_null_models_when_no_body_or_reply_names_one(
+    tmp_path: Path, started: Any
+) -> None:
+    upstream = _Upstream(lambda _r: _ok({"choices": []}))
+    relay, _meter = started(upstream)
+
+    _send(relay, "POST", "/chat/completions", content=b"not json")
+
+    finished = _finish(tmp_path)
+    assert (finished["request_model"], finished["reply_model"]) == (None, None)
+
+
+def test_a_models_row_records_none_of_the_three_fields(
+    tmp_path: Path, started: Any
+) -> None:
+    relay, _meter = started(
+        _Upstream(lambda _r: _ok({"data": []})), reasoning_effort="none"
+    )
+
+    _send(relay, "GET", "/models")
+
+    assert not {"request_model", "reply_model", "rewrites"} & set(_finish(tmp_path))

@@ -709,6 +709,24 @@ def _target_gateway(raw: str | None, *, model: str) -> dict[str, Any] | None:
     return entry
 
 
+def _relay_settings(entry: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return the gateway entry's relay settings: what it asks the relay to do.
+
+    Only ``reasoning_effort`` and ``token_param`` matter to the relay; the
+    entry's provider keys stay with the gateway's render. None when the entry
+    sets neither, so the gateway leg rewrites nothing.
+    """
+
+    if not entry:
+        return None
+    settings = {
+        name: entry[name]
+        for name in ("reasoning_effort", "token_param")
+        if name in entry
+    }
+    return settings or None
+
+
 def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceRequest:
     endpoint = configured_endpoint(args.target, args.config)
     # A free port never takes the configured gateway's or the target's own.
@@ -2202,6 +2220,7 @@ def _run(args: argparse.Namespace) -> int:
         item=route.scenario_id,
         judge_limit=route.max_semantic_judge,
         excluded=_boundary_ports(request),
+        target_gateway=_relay_settings(request.target_gateway),
     )
     with boundary, ExitStack() as judging:
         # The service starts after the relays, and stops before the boundary

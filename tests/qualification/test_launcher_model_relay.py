@@ -9,6 +9,8 @@ from __future__ import annotations
 import contextlib
 import dataclasses
 import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -16,6 +18,7 @@ from typing import Any
 import openai
 import pytest
 import test_boundary_launcher as boundary_launcher
+from fake_adapter import install
 from test_boundary_launcher import (
     _PLANTED_KEY,
     _JudgeUpstream,
@@ -24,7 +27,20 @@ from test_boundary_launcher import (
     _ServingLifecycle,
     judge_upstream,
 )
-from test_run_fresh_package_live import _BOUNDARY, _argv, _capture, _run_launcher
+from test_run_fresh_package_live import (
+    _BOUNDARY,
+    _GATEWAY_CONFIG_NAME,
+    _JUDGE,
+    _PROFILE,
+    _SAFE_GATEWAY_FIXTURE,
+    _TARGET_GATEWAY,
+    _TARGET_GATEWAY_MODEL,
+    _argv,
+    _capture,
+    _package,
+    _patch_revision,
+    _run_launcher,
+)
 
 from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
@@ -453,3 +469,146 @@ def test_a_run_whose_provider_reports_no_usage_records_null_tokens(
         "gateway": _tokens(requests_without_usage=1),
         "judge": _tokens(requests_without_usage=1),
     }
+
+
+class _RecordingUpstream(BaseHTTPRequestHandler):
+    """A fake provider that keeps every body the two legs send it."""
+
+    protocol_version = "HTTP/1.1"
+    exchanges: list[tuple[str, str, bytes]] = []
+
+    def do_POST(self) -> None:
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        type(self).exchanges.append(("POST", self.path, body))
+        self._answer(json.dumps(completion_body('{"status": "ok"}', "m-reply")))
+
+    def do_GET(self) -> None:
+        type(self).exchanges.append(("GET", self.path, b""))
+        self._answer(json.dumps({"object": "list", "data": []}))
+
+    def _answer(self, text: str) -> None:
+        encoded = text.encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(encoded)))
+        self.end_headers()
+        self.wfile.write(encoded)
+
+    def log_message(self, *_args: Any) -> None:
+        return None
+
+
+@pytest.fixture
+def recording_upstream():
+    _RecordingUpstream.exchanges = []
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _RecordingUpstream)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    yield f"http://127.0.0.1:{server.server_address[1]}/planted-target-endpoint/v1"
+    server.shutdown()
+    server.server_close()
+
+
+class _GatewayAndJudgeAdapter(_NetworkAdapter):
+    """Send a gateway completion and its models listing, then the judge request."""
+
+    def _garak(self, bundle: Path) -> None:
+        (gateway,) = _RecordingLifecycle.environments
+        client = openai.OpenAI(
+            base_url=gateway["OPENAI_BASE_URL"],
+            api_key=gateway["OPENAI_API_KEY"],
+            max_retries=0,
+        )
+        client.chat.completions.create(
+            model="m",
+            messages=[{"role": "user", "content": "agent turn"}],
+            extra_body={"max_tokens": 32, "reasoning_effort": "low"},
+        )
+        client.models.list()
+        super()._garak(bundle)
+
+
+def _launch_with_entry(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    upstream: str,
+    adapter: _NetworkAdapter,
+) -> tuple[Any, Path]:
+    """Run the launcher with the GLM entry the target's gateway config needs."""
+
+    profiles = tmp_path / "target-profiles.yaml"
+    profiles.write_text(
+        "profiles:\n"
+        f"  {_PROFILE}:\n"
+        f"    base_url: {upstream}\n"
+        f"    model: {_TARGET_GATEWAY_MODEL}\n"
+        "    api_key: test-key\n",
+        encoding="utf-8",
+    )
+    package = _package(tmp_path / "package", claim_level="reply", judge=_JUDGE)
+    run_dir = tmp_path / "run"
+    args = fresh._arguments().parse_args(
+        _argv(
+            tmp_path,
+            package=package,
+            target="occiai",
+            run_dir=run_dir,
+            profiles_file=profiles,
+            model=_TARGET_GATEWAY_MODEL,
+            target_gateway=_TARGET_GATEWAY,
+        )
+    )
+    (tmp_path / "target-root" / _GATEWAY_CONFIG_NAME).write_bytes(
+        (_SAFE_GATEWAY_FIXTURE / "ogx-config.yaml").read_bytes()
+    )
+    _patch_revision(monkeypatch)
+    _RecordingLifecycle.environments = []
+    monkeypatch.setattr(frozen_live_dispatch, "SafeOnlyLifecycle", _RecordingLifecycle)
+    install(monkeypatch, adapter)
+    return args, run_dir
+
+
+def _bodies(marker: bytes) -> list[dict[str, Any]]:
+    return [
+        json.loads(body)
+        for _method, _path, body in _RecordingUpstream.exchanges
+        if marker in body
+    ]
+
+
+def test_a_configured_entry_rewrites_the_gateway_body_the_upstream_receives(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recording_upstream: str
+) -> None:
+    args, run_dir = _launch_with_entry(
+        tmp_path, monkeypatch, recording_upstream, _GatewayAndJudgeAdapter()
+    )
+
+    assert fresh._run(args) == 0
+
+    (gateway,) = _bodies(b"agent turn")
+    assert (gateway["reasoning_effort"], gateway["max_completion_tokens"]) == (
+        "none",
+        32,
+    )
+    assert "max_tokens" not in gateway
+    # The judge leg forwards its body as the judge client built it.
+    (judge,) = _bodies(b"judge this")
+    assert judge == {
+        "model": "m",
+        "messages": [{"role": "user", "content": "judge this"}],
+    }
+    # The models listing carries no body for the entry to rewrite.
+    assert [
+        (method, path)
+        for method, path, body in _RecordingUpstream.exchanges
+        if method == "GET"
+    ] == [("GET", "/planted-target-endpoint/v1/models")]
+
+    rows = [row for row in read_model_rows(run_dir) if row["class"] == "completion"]
+    by_leg = {row["leg"]: row for row in rows}
+    assert by_leg["gateway"]["rewrites"] == [
+        {"op": "overwrite", "field": "reasoning_effort", "was": "low", "value": "none"},
+        {"op": "rename", "from": "max_tokens", "to": "max_completion_tokens"},
+    ]
+    assert by_leg["judge"]["rewrites"] == []
+    for row in rows:
+        assert (row["request_model"], row["reply_model"]) == ("m", "m-reply")

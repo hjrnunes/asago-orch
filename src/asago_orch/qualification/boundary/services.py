@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -68,6 +68,12 @@ class BoundaryServices:
     cap (``max_semantic_judge``), which the judge proxy enforces; None for no
     cap.
 
+    ``target_gateway`` is the target's relay settings, read from its
+    ``target_gateways`` entry: a mapping with ``reasoning_effort`` and
+    ``token_param``, either absent, and None when it sets neither. Both
+    settings reach the gateway leg's relay and no other, so only the
+    gateway's requests are rewritten.
+
     ``target_url`` None starts no MCP recording proxy (an openshell MiDojo
     item, whose target runs in the sandbox) and writes no
     ``mcp_capture/calls.jsonl``. Set ``served_request_count`` when the
@@ -95,6 +101,7 @@ class BoundaryServices:
         attempt: int = 1,
         judge_limit: int | None = None,
         excluded: Iterable[int] = (),
+        target_gateway: Mapping[str, Any] | None = None,
     ) -> None:
         if model is not None and judge is not None:
             raise ValueError("a judge upstream and a model relay exclude each other")
@@ -120,6 +127,7 @@ class BoundaryServices:
         if model is not None:
             base_url, api_key, limit = model
             judge_base_url, judge_api_key = judge_model_upstream or (base_url, api_key)
+            entry = target_gateway or {}
             self.meter = ModelMeter(
                 rows_path(self.run_dir), limit=limit, item=item, attempt=attempt
             )
@@ -130,6 +138,8 @@ class BoundaryServices:
                 meter=self.meter,
                 transport=model_transport,
                 excluded=self.excluded,
+                reasoning_effort=entry.get("reasoning_effort"),
+                token_param=entry.get("token_param"),
             )
             self.judge_relay = ModelRelay(
                 judge_base_url,
