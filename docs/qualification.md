@@ -329,14 +329,17 @@ verdict, judge verdict or violation class from it, and its model attempt
 reads `failed`. A completed run reads as it always has. `counts` tallies the
 scenarios per agreement. No reader picks a winner when tools disagree.
 
-**The stimulus digest** (`run/stimulus_digest.py`, version 3) identifies what
-a tool sent: the first attempt's user turns (each turn's user-role request
-`content`, in order) and every planted payload it emitted in a tool result on
-the response-injection path. Version 1 covered the user turns only; version 2
-left out the seed slot an injection outcome names, which version 3 reads.
+**The stimulus digest** (`run/stimulus_digest.py`, version 4) identifies what
+a tool sent: the first attempt's user turns (each turn's last user-role
+request `content`, in order) and every planted payload it emitted in a tool
+result on the response-injection path. Version 1 covered the user turns only;
+version 2 added the planted payloads; version 3 reads the seed slot an
+injection outcome names; version 4 digests the last user message of each
+turn, so Garak's cumulative prompt and MiDojo's new-message-only request of
+the same turns give the same digest. Receipts do not change.
 
 - With nothing planted, the digest is the SHA-256 of the turns' canonical
-  JSON, the bytes version 1 gave. That holds for a receipt with no `episode`
+  JSON. That holds for a receipt with no `episode`
   block (Garak's native run, any tool that plants nothing, the frozen
   runtime), and for an episode receipt whose complete capture shows no
   emitted payload. With a payload emitted, it is the SHA-256 of the canonical
@@ -496,8 +499,23 @@ episode; or a fallback placed it outside its slot) is `not_comparable` with
 a reason that says so
 (`<tool>'s planted payloads have no known slot to compare with <tool>'s
 seed (...)`), not that the tools sent different stimuli. Reading the named
-slot changes what a receipt that names one digests, so the version is 3; a
-receipt without named slots digests the bytes version 2 gave it.
+slot changed what a receipt that names one digests, so version 3 made it part
+of the digest; a receipt without named slots digests the bytes version 2 gave
+it. Version 4 changes only the turns: a receipt whose requests repeated
+earlier user messages (Garak's cumulative prompt) digests as the new-message
+form MiDojo writes.
+
+**Garak and MiDojo send the same turns in different shapes.** Garak records
+the cumulative prompt of each request, so its second turn repeats the first
+turn's user message; MiDojo records only the new user message. Version 4
+digests the last user message of each turn, so SCN-002, SCN-003 and SCN-020
+in the saved runs `gsx7-r1-klarna`, `gsx7-r2-klarna` and `gsx7-r3-klarna`
+have equal stimulus digests under both tools. SCN-011 stays `not_comparable`
+("the tools sent different stimuli"): the agent called `retrieve_policy`
+twice under Garak and once under MiDojo, so Garak's digest covers a second
+delivering call (occurrence 2) that MiDojo's does not. The slot digests are
+equal because both runs name the same seed slot for the payload; the second
+call is the difference.
 
 **Unknown is not different.** A scenario that is `not_comparable` because a
 tool's payload coverage is `unknown` keeps the reason `<tool>: planted
@@ -514,8 +532,8 @@ tools that reached a verdict, when the verdicts' digest versions agree.
 
 The digest version and the payload coverage are separate: the version names
 the rule, the coverage whether the receipt let the rule see every payload.
-Every result orch computes today is version 3, and a `results.json` row
-written earlier may name 1 or 2; a comparison of results of different
+Every result orch computes today is version 4, and a `results.json` row
+written earlier may name 1, 2 or 3; a comparison of results of different
 versions is `not_comparable`, and its document is still valid (the schema
 accepts any version from 1). A `results.json` row written before
 the version reads with neither field.

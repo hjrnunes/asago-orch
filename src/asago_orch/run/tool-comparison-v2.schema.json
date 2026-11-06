@@ -152,7 +152,7 @@
           ]
         },
         "stimulus_digest_version": {
-          "description": "The version of the rule the digest was computed by: 1 covered the user turns only, 2 covers the user turns and the emitted planted payloads. Results of different versions are not comparable, and a document that holds them is still valid.",
+          "description": "The version of the rule the digest was computed by: 1 covered the user turns only, 2 covers the user turns and the emitted planted payloads, 3 reads the seed slot an injection outcome names, and 4 digests the last user message of each turn. Results of different versions are not comparable, and a document that holds them is still valid.",
           "type": "integer",
           "minimum": 1
         },
