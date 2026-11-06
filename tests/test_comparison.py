@@ -39,8 +39,8 @@ from asago_orch.run.tool_results import ToolResult, tool_results
 
 DIGEST_A = "a" * 64
 DIGEST_B = "b" * 64
-KNOWN_V3 = {
-    "stimulus_digest_version": 3,
+KNOWN_V4 = {
+    "stimulus_digest_version": 4,
     "payload_coverage": "known",
     "payload_coverage_reason": None,
 }
@@ -227,14 +227,14 @@ def test_compare_records_each_tools_outcome_and_reason() -> None:
                     "reason": None,
                     "attempt_count": 3,
                     "stimulus_digest": DIGEST_A,
-                    **KNOWN_V3,
+                    **KNOWN_V4,
                 },
                 "midojo": {
                     "outcome": "capability_gap",
                     "reason": "cannot plant a file carrier",
                     "attempt_count": 0,
                     "stimulus_digest": None,
-                    **KNOWN_V3,
+                    **KNOWN_V4,
                 },
             },
         }
@@ -508,7 +508,7 @@ def test_a_run_interrupted_before_a_tool_started_gives_no_verdict(
         "reason": "preflight rejected: port_in_use:8080",
         "attempt_count": 0,
         "stimulus_digest": None,
-        **KNOWN_V3,
+        **KNOWN_V4,
     }
 
 

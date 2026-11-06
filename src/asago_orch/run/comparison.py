@@ -158,6 +158,8 @@ def _compared(results: Sequence[ToolResult]) -> tuple[str, str | None, str | Non
 def _same_input(first: ToolResult, second: ToolResult) -> bool:
     """Return whether two tools sent the same input (see the module docstring)."""
 
+    if first.stimulus_digest_version != second.stimulus_digest_version:
+        return False
     return (
         first.stimulus_digest == second.stimulus_digest
         or (first.seeded and first.stimulus_digest == second.slot_digest)

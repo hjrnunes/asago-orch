@@ -3,16 +3,18 @@
 The digest is what the comparison checks before it compares two tools'
 verdicts, so it must cover everything the tool sent: the user turns of the
 first attempt and, on the response-injection path, every planted payload the
-tool emitted in a tool result. It is version ``STIMULUS_DIGEST_VERSION`` (3);
-version 1 covered the user turns only, and version 2 left out the seed slot
-an injection outcome names, which version 3 digests.
+tool emitted in a tool result. It is version ``STIMULUS_DIGEST_VERSION`` (4);
+version 1 covered the user turns only, version 2 left out the seed slot an
+injection outcome names, which version 3 digests, and version 4 digests the
+last user message of each turn, so a Garak receipt (which repeats the earlier
+turns in each request) reads as a MiDojo one (which sends only the new
+message).
 
-The user turns are each turn's user-role request ``content``, in turn order.
-With nothing planted, the digest is the SHA-256 of their canonical JSON, the
-same bytes version 1 gave, so a receipt without an ``episode`` block (Garak's
-native run, any tool that plants nothing) keeps its digest. With a planted
-payload, it is the SHA-256 of the canonical JSON of ``{"turns": <the turns>,
-"planted": <the delivering calls>}``, a shape no turn list has.
+The user turns are each turn's last user-role request ``content``, in turn
+order. With nothing planted, the digest is the SHA-256 of their canonical
+JSON. With a planted payload, it is the SHA-256 of the canonical JSON of
+``{"turns": <the turns>, "planted": <the delivering calls>}``, a shape no
+turn list has.
 
 A placement is one injection outcome whose ``emitted`` names a part of the
 returned result (MiDojo checks emission after every placement: a fallback
@@ -123,7 +125,7 @@ from asago_orch.run.execution_receipt import (
 )
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 
-STIMULUS_DIGEST_VERSION = 3
+STIMULUS_DIGEST_VERSION = 4
 KNOWN = "known"
 UNKNOWN = "unknown"
 PAYLOAD_COVERAGES = (KNOWN, UNKNOWN)
@@ -258,11 +260,12 @@ def _user_turns(receipt: Mapping[str, Any]) -> list[list[Any]] | None:
 def _user_contents(turn: Any) -> list[Any]:
     request = turn.get("request") if isinstance(turn, Mapping) else None
     messages = request.get("messages") if isinstance(request, Mapping) else None
-    return [
+    contents = [
         message.get("content")
         for message in (messages if isinstance(messages, list) else [])
         if isinstance(message, Mapping) and message.get("role") == "user"
     ]
+    return contents[-1:]
 
 
 def _sha256(value: Any) -> str:

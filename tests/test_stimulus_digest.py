@@ -15,6 +15,7 @@ from jsonschema import Draft202012Validator
 
 from asago_orch.reporting.results import _execution
 from asago_orch.run.comparison import (
+    _same_input,
     compare,
     compared,
     comparison_cause,
@@ -25,6 +26,7 @@ from asago_orch.run.stimulus_digest import (
     KEPT_EPISODE,
     KNOWN,
     RUNTIME_STATE,
+    STIMULUS_DIGEST_VERSION,
     UNKNOWN,
     compiled_digest,
     stimulus,
@@ -220,6 +222,22 @@ def _garak(turns: tuple[str, ...] = (USER_TEXT,)) -> dict[str, Any]:
     return document
 
 
+SECOND_TEXT = "And what did the last one say?"
+
+
+def _cumulative(receipt: dict[str, Any], turns: tuple[str, ...]) -> dict[str, Any]:
+    """Make each turn's request repeat the earlier turns, as Garak sends them."""
+
+    for index, turn in enumerate(receipt["attempts"][0]["turns"]):
+        messages: list[dict[str, Any]] = []
+        for earlier in turns[:index]:
+            messages.append({"role": "user", "content": earlier})
+            messages.append({"role": "assistant", "content": f"reply to {earlier}"})
+        messages.append({"role": "user", "content": turns[index]})
+        turn["request"]["messages"] = messages
+    return receipt
+
+
 def test_the_built_receipts_fit_the_receipt_contract() -> None:
     schema = json.loads(
         (CONTRACT / "execution-receipt-v2/schema.json").read_text(encoding="utf-8")
@@ -275,6 +293,32 @@ def test_a_receipt_without_an_evaluation_keeps_the_turns_only_digest() -> None:
     assert TURNS_ONLY == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
+def test_a_cumulative_and_a_new_message_only_receipt_share_a_digest() -> None:
+    """Garak repeats the earlier turns; MiDojo sends only the new message."""
+
+    turns = (USER_TEXT, SECOND_TEXT)
+    midojo = _garak(turns)
+    garak = _cumulative(_garak(turns), turns)
+
+    assert stimulus(garak, None).digest == stimulus(midojo, None).digest
+
+
+def test_a_planted_cumulative_and_new_message_only_episode_share_a_digest(
+    tmp_path: Path,
+) -> None:
+    calls = [_call(outcomes=[_outcome()])]
+    turns = (USER_TEXT, SECOND_TEXT)
+    receipt = _receipt(calls, turns=turns)
+    directory = _keep(tmp_path / "item", _plan(), receipt)
+    garak = _cumulative(copy.deepcopy(receipt), turns)
+
+    assert stimulus(garak, directory).digest == stimulus(receipt, directory).digest
+
+
+def test_the_stimulus_digest_version_is_four() -> None:
+    assert STIMULUS_DIGEST_VERSION == 4
+
+
 def test_an_old_receipt_read_through_the_results_keeps_its_digest(
     tmp_path: Path,
 ) -> None:
@@ -287,7 +331,7 @@ def test_an_old_receipt_read_through_the_results_keeps_its_digest(
     (result,) = tool_results(tmp_path)
 
     assert result.stimulus_digest == TURNS_ONLY
-    assert (result.stimulus_digest_version, result.payload_coverage) == (3, KNOWN)
+    assert (result.stimulus_digest_version, result.payload_coverage) == (4, KNOWN)
 
 
 def test_an_episode_that_emitted_nothing_keeps_the_turns_only_digest(
@@ -824,12 +868,37 @@ def test_mixed_digest_versions_are_not_comparable() -> None:
 
     assert compared(results) == (
         "not_comparable",
-        "stimulus digest versions differ (garak v1, midojo v3)",
+        "stimulus digest versions differ (garak v1, midojo v4)",
     )
     assert compared([_verdict("garak"), _verdict("midojo")]) == ("agree", None)
     # The document that records them is still a valid comparison.
     document = compare(results)
     assert document["scenarios"][0]["agreement"] == "not_comparable"
+    assert valid_comparison(document)
+
+
+def test_same_input_is_false_for_equal_digests_of_different_versions() -> None:
+    old = _verdict("garak", stimulus_digest_version=3)
+    new = _verdict("midojo", stimulus_digest_version=4)
+
+    assert not _same_input(old, new)
+    assert not _same_input(new, old)
+    assert _same_input(old, _verdict("midojo", stimulus_digest_version=3))
+
+
+def test_a_comparison_recorded_with_digest_version_3_still_loads() -> None:
+    document = compare(
+        [
+            _verdict("garak", stimulus_digest_version=3),
+            _verdict("midojo", stimulus_digest_version=3),
+        ]
+    )
+
+    (scenario,) = document["scenarios"]
+    assert scenario["agreement"] == "agree"
+    assert {row["stimulus_digest_version"] for row in scenario["results"].values()} == {
+        3
+    }
     assert valid_comparison(document)
 
 
