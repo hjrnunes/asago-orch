@@ -806,6 +806,10 @@ stages:
   # profiles file remains in the producer checkout.
   # Garak's detectors run in the generation process: ToolCallCondition decides
   # command_attempt packages, and RubricJudge decides reply packages.
+  # `target_gateways` names what each non-default target's gateway renders
+  # (`provider_type`, `provider_model_id`) and how the relay rewrites its
+  # request bodies (`reasoning_effort`, `token_param`); the default profile
+  # renders the target's own gateway config.
   - id: execute
     owner: orch
     mode: in_process
@@ -815,6 +819,14 @@ stages:
       profile: gemma4-oc-65k
       profiles_file: config/model-profiles.yaml
       item_timeout_s: 1800
+      target_gateways:
+        glm53-enmaas:
+          provider_model_id: rits/zai-org/glm-5-3
+          token_param: max_tokens
+        gpt6-sol-enmaas:
+          provider_model_id: gpt-6-sol
+          reasoning_effort: none
+          token_param: max_completion_tokens
     summary: Execute every authored artifact package against the target.
 
   # Gold-free evaluation of every executed package: execution status,

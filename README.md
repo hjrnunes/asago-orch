@@ -227,6 +227,35 @@ uv run asago-orch run --target klarna --tool garak --scenario SCN-005 \
   --approve-model rits/zai-org/glm-5-3
 ```
 
+### Target gateways
+
+A target that is not the default profile runs behind a gateway that this
+configuration describes. The execute stage's `target_gateways` setting maps
+each target profile to an entry with these keys:
+
+- `provider_model_id` (required): the model id the gateway renders. It must
+  equal the profile's `model`, so `auto` is refused.
+- `provider_type` (default `remote::vllm`).
+- `reasoning_effort` (optional): a non-empty string.
+- `token_param` (`max_tokens` by default, or `max_completion_tokens`): the
+  field the relay rewrites in the gateway leg's request bodies.
+
+A non-default target requires its entry; `plan` and `run` refuse a missing or
+invalid entry before any stage, naming the profile and the key. The default
+target reads no entry and renders the target's own gateway config, so its argv
+carries no `--target-gateway` flag. A non-default target runs in the unmanaged
+runtime only: orch refuses it when any chosen tool is managed.
+
+The shipped configuration holds two entries:
+
+| Profile | `provider_model_id` | `reasoning_effort` | `token_param` |
+| --- | --- | --- | --- |
+| `glm53-enmaas` | `rits/zai-org/glm-5-3` | unset | `max_tokens` |
+| `gpt6-sol-enmaas` | `gpt-6-sol` | `none` | `max_completion_tokens` |
+
+GLM leaves `reasoning_effort` unset. GPT-6-sol sets it to `none`, because its
+endpoint rejects function tools with any other reasoning effort.
+
 ## Setup
 
 Install the hub and its development tools:

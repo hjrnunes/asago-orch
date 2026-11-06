@@ -37,6 +37,8 @@ SAFE_GATEWAY_PORT = 8321
 CONNECTORS = {"klarna": "http://127.0.0.1:18088/sse"}
 # The gateway config mini-agents ships at 49f2012 and its default render.
 SAFE_GATEWAY_FIXTURE = Path(__file__).parent / "fixtures" / "safe_gateway"
+# The orch checkout, whose shipped configuration names the gateway entries.
+REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 def test_cleanup_signals_only_current_matching_identities() -> None:
@@ -296,6 +298,27 @@ def test_a_target_gateway_replaces_only_the_provider_type_and_model(
         provider_model_id
     )
     assert overridden == default
+
+
+def test_the_shipped_gateway_entries_render_their_provider_and_model() -> None:
+    document = yaml.safe_load(
+        (REPO_ROOT / "config" / "projects.yaml").read_text(encoding="utf-8")
+    )
+    execute = next(stage for stage in document["stages"] if stage["id"] == "execute")
+    entries = execute["settings"]["target_gateways"]
+
+    assert set(entries) == {"glm53-enmaas", "gpt6-sol-enmaas"}
+    for profile, model in (
+        ("glm53-enmaas", "rits/zai-org/glm-5-3"),
+        ("gpt6-sol-enmaas", "gpt-6-sol"),
+    ):
+        entry = entries[profile]
+        assert entry["provider_model_id"] == model
+        rendered = _rendered_fixture(
+            provider_type=entry.get("provider_type", "remote::vllm"),
+            provider_model_id=entry["provider_model_id"],
+        )
+        assert _gateway_identity(rendered) == ("remote::vllm", model)
 
 
 @pytest.mark.parametrize(

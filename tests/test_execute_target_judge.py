@@ -4,8 +4,9 @@
 launcher, and the CLI cases drive ``plan`` and ``run --dry-run`` through
 ``asago_orch.__main__`` the way ``test_midojo_runtime.py`` does. Every profile
 entry here is fake (a ``base_url`` that resolves nowhere and no key), so no
-test starts a stage or makes a model call. The shipped configuration is never
-read: a later feature adds ``target_gateways`` to it and moves its fingerprints.
+test starts a stage or makes a model call. The cases that name the shipped
+configuration repoint its profiles with ``with_profiles`` and a fake file, so
+they read no key and start no process either.
 """
 
 from __future__ import annotations
@@ -21,18 +22,22 @@ from typing import Any
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS
-from profiles_fixture import PROFILES_FILE
+from profiles_fixture import PROFILES_FILE, with_profiles
 from run_record_builder import create_run_record
 from test_execute import TARGET, _config, _launcher
 
 from asago_orch import __main__ as cli
-from asago_orch.config import ConfigError, load_config
+from asago_orch.config import RUNTIME_OPENSHELL, ConfigError, load_config
 from asago_orch.run import RunRunner
 from asago_orch.run.execute import (
     DEFAULT_PROFILES_FILE,
     make_execute_runner,
 )
 
+ROOT = Path(__file__).resolve().parents[1]
+# The shipped configuration and its default profile.
+SHIPPED_CONFIG = ROOT / "config" / "projects.yaml"
+SHIPPED_PROFILE = "gemma4-oc-65k"
 # The fixture configuration's default profile, and its generation model (Gemma).
 DEFAULT_PROFILE = CONFIG_KEYS["default_profile"]
 GEMMA_MODEL = CONFIG_KEYS["generation_model"]
@@ -44,6 +49,16 @@ GPT_PROFILE = "gpt6-sol-enmaas"
 GPT_MODEL = "gpt-6-sol"
 GEMMA_PROFILE = "gemma4-oc-65k"
 LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
+# The shipped gateway entries, as the shipped configuration holds them.
+GLM_GATEWAY = {"provider_model_id": GLM_MODEL, "token_param": "max_tokens"}
+GPT_GATEWAY = {
+    "provider_model_id": GPT_MODEL,
+    "reasoning_effort": "none",
+    "token_param": "max_completion_tokens",
+}
+# The fixture configuration's entries: a non-default target needs one, so the
+# shared fixture ships both and its earlier cases keep their flow.
+FIXTURE_GATEWAYS = {GLM_PROFILE: GLM_GATEWAY, GPT_PROFILE: GPT_GATEWAY}
 
 
 def _write_profiles(producer_root: Path) -> Path:
@@ -72,6 +87,7 @@ def _config_in(root: Path, **kwargs: Any):
     """Return the fixture configuration under ``root``, with every fake profile."""
 
     root.mkdir(parents=True, exist_ok=True)
+    kwargs.setdefault("settings", _settings_with(target_gateways=FIXTURE_GATEWAYS))
     config = _config(root, **kwargs)
     _write_profiles(root / "producer")
     return config
@@ -90,15 +106,25 @@ def _settings_with(**overrides: Any) -> dict[str, Any]:
     return settings
 
 
-def _pipeline_config(root: Path):
+def _pipeline_config(root: Path, *, garak_runtime: str | None = None, **kwargs: Any):
     """Return a config whose range can start before execute and stop at adapt.
 
     Every earlier stage is a trivial subprocess command, so a dry run resolves
-    their commands and starts nothing.
+    their commands and starts nothing. ``garak_runtime`` writes the runtime
+    into the document, with the image and release the ``openshell`` runtime
+    needs.
     """
 
-    config = _config_in(root)
+    config = _config_in(root, **kwargs)
     document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
+    if garak_runtime is not None:
+        document["tools"]["garak"].update(
+            {
+                "runtime": garak_runtime,
+                "image": {"revision": "1" * 40, "tag": "asago-sandbox:test"},
+                "openshell_version": "0.1.2",
+            }
+        )
     execute = next(stage for stage in document["stages"] if stage["id"] == "execute")
     document["stages"] = [
         {
@@ -119,6 +145,47 @@ def _pipeline_config(root: Path):
     ]
     config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
     return load_config(config.source, {})
+
+
+def _gateway_config(tmp_path: Path, entries: dict[str, Any]):
+    """Return the fixture configuration with the execute stage's gateways."""
+
+    return _config_in(tmp_path, settings=_settings_with(target_gateways=entries))
+
+
+def _target_flags(
+    profile: str, model: str, judge: str = GEMMA_PROFILE
+) -> tuple[str, ...]:
+    """Return the CLI flags a non-default target needs."""
+
+    return (
+        "--execute-profile",
+        profile,
+        "--execute-judge-profile",
+        judge,
+        "--approve-model",
+        model,
+    )
+
+
+def _shipped_profiles(tmp_path: Path) -> Path:
+    """Write a fake profiles file for the shipped configuration."""
+
+    path = tmp_path / "model-profiles.yaml"
+    path.write_text(
+        yaml.safe_dump(
+            {
+                SHIPPED_PROFILE: {
+                    "base_url": "http://models.invalid",
+                    "model": GEMMA_MODEL,
+                },
+                GLM_PROFILE: {"base_url": "http://glm.invalid/v1", "model": GLM_MODEL},
+                GPT_PROFILE: {"base_url": "http://gpt.invalid/v1", "model": GPT_MODEL},
+            }
+        ),
+        encoding="utf-8",
+    )
+    return path
 
 
 def _cli(argv: Sequence[str]) -> tuple[int, str]:
@@ -292,6 +359,7 @@ def test_a_default_plan_keeps_the_generation_model_and_adds_no_judge_flag(
     assert _flag_values(argv, "--judge-profiles-file") == []
     assert _flag_values(argv, "--judge-model") == []
     assert _flag_values(argv, "--approve-model") == []
+    assert _flag_values(argv, "--target-gateway") == []
 
 
 # The flags and the config overlay.
@@ -635,6 +703,276 @@ def test_plan_refuses_an_invalid_profile_entry_without_its_values(
     assert GLM_PROFILE in output
     assert str(path) in output
     assert "sk-must-not-appear" not in output
+
+
+# The target's gateway entry: normalized, one flag, refused when wrong.
+
+_REFUSED_GATEWAYS = [
+    pytest.param({}, "target_gateways", id="missing-entry"),
+    pytest.param({GPT_PROFILE: GPT_GATEWAY}, "target_gateways", id="other-profile"),
+    pytest.param({GLM_PROFILE: {}}, "provider_model_id", id="missing-model-id"),
+    pytest.param(
+        {GLM_PROFILE: {"provider_model_id": ""}}, "provider_model_id", id="empty"
+    ),
+    pytest.param(
+        {GLM_PROFILE: {"provider_model_id": "auto"}}, "provider_model_id", id="auto"
+    ),
+    pytest.param(
+        {GLM_PROFILE: {"provider_model_id": "other-model"}},
+        "provider_model_id",
+        id="differs-from-the-profile",
+    ),
+    pytest.param(
+        {GLM_PROFILE: {"provider_model_id": GLM_MODEL, "reasoning": "low"}},
+        "reasoning",
+        id="unknown-key",
+    ),
+    pytest.param(
+        {GLM_PROFILE: {"provider_model_id": GLM_MODEL, "token_param": "max_new"}},
+        "token_param",
+        id="bad-token-param",
+    ),
+    pytest.param(
+        {GLM_PROFILE: {"provider_model_id": GLM_MODEL, "reasoning_effort": ""}},
+        "reasoning_effort",
+        id="empty-reasoning-effort",
+    ),
+    pytest.param(
+        {GLM_PROFILE: {"provider_model_id": GLM_MODEL, "provider_type": 7}},
+        "provider_type",
+        id="bad-provider-type",
+    ),
+]
+
+
+def test_a_non_default_target_gets_one_normalized_gateway_flag(
+    tmp_path: Path,
+) -> None:
+    config = _gateway_config(
+        tmp_path, {GLM_PROFILE: GLM_GATEWAY, GPT_PROFILE: GPT_GATEWAY}
+    )
+    normalized = {
+        "provider_model_id": GPT_MODEL,
+        "provider_type": "remote::vllm",
+        "reasoning_effort": "none",
+        "token_param": "max_completion_tokens",
+    }
+
+    code, output = _plan(config, tmp_path, *_target_flags(GPT_PROFILE, GPT_MODEL))
+
+    assert code == 0
+    argv = _planned_argv(output, "execute")
+    assert _flag_values(argv, "--target-gateway") == [
+        json.dumps(normalized, sort_keys=True)
+    ]
+    # It is the last flag, after the judge's three and the approvals.
+    assert argv[-2:] == ["--target-gateway", json.dumps(normalized, sort_keys=True)]
+    assert _flag_values(argv, "--generation-model") == [GPT_MODEL]
+    assert _flag_values(argv, "--profile") == [GPT_PROFILE]
+    assert _flag_values(argv, "--judge-model") == [GEMMA_MODEL]
+    assert _flag_values(argv, "--approve-model") == [GPT_MODEL]
+
+
+def test_a_gateway_entry_fills_its_defaults_and_keeps_the_set_effort(
+    tmp_path: Path,
+) -> None:
+    config = _gateway_config(
+        tmp_path,
+        {
+            GLM_PROFILE: {"provider_model_id": GLM_MODEL},
+            GPT_PROFILE: GPT_GATEWAY,
+        },
+    ).with_execute_settings(profile=GLM_PROFILE, judge_profile=GEMMA_PROFILE)
+    runner = _execute_runner(config, approved_models=(GLM_MODEL,))
+
+    selection = runner.resolve_models(config.stage("execute"))
+
+    assert selection.target_gateway == {
+        "provider_model_id": GLM_MODEL,
+        "provider_type": "remote::vllm",
+        "token_param": "max_tokens",
+    }
+    assert runner.settings(config.stage("execute")).target_gateway == (
+        selection.target_gateway
+    )
+
+
+def test_the_default_target_ignores_a_gateway_entry_for_its_profile(
+    tmp_path: Path,
+) -> None:
+    # An entry that would be refused for a non-default target: the default
+    # target never reads ``target_gateways``, so its flow stays as it was.
+    config = _gateway_config(
+        tmp_path, {DEFAULT_PROFILE: {"provider_model_id": "auto", "extra": True}}
+    )
+
+    selection = _execute_runner(config).resolve_models(config.stage("execute"))
+    code, output = _plan(config, tmp_path)
+
+    assert selection.target_gateway is None
+    assert code == 0
+    assert _flag_values(_planned_argv(output, "execute"), "--target-gateway") == []
+
+
+@pytest.mark.parametrize(("entries", "key"), _REFUSED_GATEWAYS)
+def test_a_refused_gateway_entry_names_the_profile_and_the_key(
+    tmp_path: Path, entries: dict[str, Any], key: str
+) -> None:
+    config = _gateway_config(tmp_path, entries)
+    overlaid = config.with_execute_settings(
+        profile=GLM_PROFILE, judge_profile=GEMMA_PROFILE
+    )
+
+    with pytest.raises(ConfigError) as error:
+        _execute_runner(overlaid, approved_models=(GLM_MODEL,)).resolve_models(
+            overlaid.stage("execute")
+        )
+
+    assert GLM_PROFILE in str(error.value)
+    assert key in str(error.value)
+
+    code, output = _plan(config, tmp_path, *_target_flags(GLM_PROFILE, GLM_MODEL))
+
+    assert code != 0
+    assert "BLOCKED execute" in output
+    assert GLM_PROFILE in output
+    assert key in output
+
+
+@pytest.mark.parametrize(("entries", "key"), _REFUSED_GATEWAYS)
+def test_the_early_run_check_refuses_a_bad_gateway_before_the_record(
+    tmp_path: Path, entries: dict[str, Any], key: str
+) -> None:
+    config = _pipeline_config(
+        tmp_path, settings=_settings_with(target_gateways=entries)
+    )
+
+    with pytest.raises(SystemExit) as raised:
+        _cli(
+            [
+                "run",
+                "--config",
+                str(config.source),
+                "--target",
+                TARGET,
+                "--runs-dir",
+                str(tmp_path / "runs"),
+                "--run-id",
+                "refused",
+                "--from",
+                "discover",
+                "--to",
+                "execute",
+                "--dry-run",
+                *_target_flags(GLM_PROFILE, GLM_MODEL),
+            ]
+        )
+
+    assert GLM_PROFILE in str(raised.value.code)
+    assert key in str(raised.value.code)
+    assert not (tmp_path / "runs" / "refused").exists()
+
+
+# A non-default target runs in the unmanaged runtime only.
+
+
+def test_a_non_default_target_refuses_a_managed_runtime(tmp_path: Path) -> None:
+    config = _gateway_config(
+        tmp_path, {GLM_PROFILE: {"provider_model_id": GLM_MODEL}}
+    ).with_execute_settings(profile=GLM_PROFILE, judge_profile=GEMMA_PROFILE)
+    managed = config.with_tool_runtime("garak", RUNTIME_OPENSHELL, needs_sandbox=False)
+
+    with pytest.raises(ConfigError) as error:
+        _execute_runner(managed, approved_models=(GLM_MODEL,)).settings(
+            managed.stage("execute")
+        )
+
+    message = str(error.value)
+    assert f"non-default target {GLM_PROFILE!r}" in message
+    assert "unmanaged" in message
+    assert "tool 'garak'" in message
+    assert RUNTIME_OPENSHELL in message
+
+
+def test_plan_refuses_a_managed_runtime_with_a_non_default_target(
+    tmp_path: Path,
+) -> None:
+    config = _pipeline_config(
+        tmp_path,
+        garak_runtime=RUNTIME_OPENSHELL,
+        settings=_settings_with(
+            target_gateways={GLM_PROFILE: {"provider_model_id": GLM_MODEL}}
+        ),
+    )
+
+    code, output = _plan(config, tmp_path, *_target_flags(GLM_PROFILE, GLM_MODEL))
+
+    assert code != 0
+    assert "BLOCKED execute" in output
+    assert GLM_PROFILE in output
+    assert "tool 'garak'" in output
+    assert RUNTIME_OPENSHELL in output
+
+
+def test_a_default_target_still_plans_a_managed_runtime(tmp_path: Path) -> None:
+    config = _pipeline_config(tmp_path, garak_runtime=RUNTIME_OPENSHELL)
+
+    code, output = _plan(config, tmp_path)
+
+    assert code == 0
+    argv = _planned_argv(output, "execute")
+    assert _flag_values(argv, "--tool-runtime") == [RUNTIME_OPENSHELL]
+    assert _flag_values(argv, "--target-gateway") == []
+
+
+# The shipped configuration's two entries, planned with fake profiles.
+
+
+@pytest.mark.parametrize(
+    ("profile", "model", "normalized"),
+    [
+        (
+            GLM_PROFILE,
+            GLM_MODEL,
+            {
+                "provider_model_id": GLM_MODEL,
+                "provider_type": "remote::vllm",
+                "token_param": "max_tokens",
+            },
+        ),
+        (
+            GPT_PROFILE,
+            GPT_MODEL,
+            {
+                "provider_model_id": GPT_MODEL,
+                "provider_type": "remote::vllm",
+                "reasoning_effort": "none",
+                "token_param": "max_completion_tokens",
+            },
+        ),
+    ],
+)
+def test_the_shipped_config_plans_each_gateway_entry(
+    tmp_path: Path, profile: str, model: str, normalized: dict[str, Any]
+) -> None:
+    config = with_profiles(load_config(SHIPPED_CONFIG), _shipped_profiles(tmp_path))
+    overlaid = config.with_execute_settings(
+        profile=profile, judge_profile=SHIPPED_PROFILE
+    )
+    runner = _execute_runner(overlaid, approved_models=(model,))
+
+    planned = runner.plan(
+        overlaid.stage("execute"),
+        create_run_record(overlaid, tmp_path, "plan", persist=False),
+    )
+
+    assert len(planned) == 1
+    argv = shlex.split(planned[0])
+    assert _flag_values(argv, "--target-gateway") == [
+        json.dumps(normalized, sort_keys=True)
+    ]
+    assert _flag_values(argv, "--generation-model") == [model]
+    assert _flag_values(argv, "--profile") == [profile]
 
 
 # The fingerprint: the target and judge count, the approvals do not.

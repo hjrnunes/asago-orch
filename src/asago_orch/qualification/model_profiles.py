@@ -87,6 +87,30 @@ def read_profile_settings(
     }
 
 
+def read_target_settings(
+    profiles_file: Path | None,
+    profile: str,
+) -> dict[str, Any]:
+    """Read a profile's non-secret settings for the target relay.
+
+    ``reasoning_effort`` and ``max_completion_tokens`` are what the relay
+    needs; the endpoint and the key stay in-process with
+    :func:`read_profile_settings`. An absent field reads as None, and nothing
+    here returns or names a credential.
+    """
+
+    profiles_file = _require_profiles_file(profiles_file)
+    entry = profile_entry(
+        profiles_file,
+        profile,
+        missing=f"profile {profile!r} has no settings in {profiles_file}",
+    )
+    return {
+        "reasoning_effort": entry.get("reasoning_effort"),
+        "max_completion_tokens": entry.get("max_completion_tokens"),
+    }
+
+
 def check_profile_entry(entry: dict[str, Any], profile: str) -> None:
     """Reject an unknown, missing or invalid field, naming it and not its value."""
 
@@ -186,4 +210,5 @@ __all__ = [
     "profile_entry",
     "profile_lookup",
     "read_profile_settings",
+    "read_target_settings",
 ]

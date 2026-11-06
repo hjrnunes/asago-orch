@@ -69,3 +69,54 @@ def test_a_profiles_file_that_is_not_yaml_names_the_file_and_problem(
 def test_read_profile_settings_requires_a_profiles_file() -> None:
     with pytest.raises(ValueError, match="profiles file is required"):
         model_profiles.read_profile_settings(None, "gemma4-oc")
+
+
+def test_read_target_settings_returns_only_the_relay_fields(tmp_path: Path) -> None:
+    path = _write_profiles(
+        tmp_path,
+        "glm53-enmaas:\n"
+        "  base_url: http://glm.invalid/v1\n"
+        "  model: rits/zai-org/glm-5-3\n"
+        "  api_key: sk-must-not-appear\n"
+        "  reasoning_effort: none\n"
+        "  max_completion_tokens: 4096\n",
+    )
+
+    settings = model_profiles.read_target_settings(path, "glm53-enmaas")
+
+    assert settings == {"reasoning_effort": "none", "max_completion_tokens": 4096}
+    assert "api_key" not in settings
+    assert "sk-must-not-appear" not in repr(settings)
+    assert "sk-must-not-appear" not in str(settings)
+
+
+def test_read_target_settings_returns_none_for_an_absent_field(tmp_path: Path) -> None:
+    path = _write_profiles(
+        tmp_path,
+        "glm53-enmaas:\n"
+        "  base_url: http://glm.invalid/v1\n"
+        "  model: rits/zai-org/glm-5-3\n"
+        "  api_key: sk-must-not-appear\n",
+    )
+
+    assert model_profiles.read_target_settings(path, "glm53-enmaas") == {
+        "reasoning_effort": None,
+        "max_completion_tokens": None,
+    }
+
+
+def test_read_target_settings_never_names_a_key_in_an_error(tmp_path: Path) -> None:
+    path = _write_profiles(
+        tmp_path,
+        "glm53-enmaas:\n"
+        "  base_url: http://glm.invalid/v1\n"
+        "  model: rits/zai-org/glm-5-3\n"
+        "  api_key: sk-must-not-appear\n"
+        "  reasoning_effort: ''\n",
+    )
+
+    with pytest.raises(ValueError) as error:
+        model_profiles.read_target_settings(path, "glm53-enmaas")
+
+    assert "reasoning_effort" in str(error.value)
+    assert "sk-must-not-appear" not in str(error.value)

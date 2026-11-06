@@ -79,6 +79,22 @@ def test_shipped_config_carries_the_qualification_keys(config: ProjectsConfig) -
     assert config.generation_model == "gemma-4-26b-a4b-it"
 
 
+def test_the_shipped_execute_stage_ships_the_two_target_gateways(
+    config: ProjectsConfig,
+) -> None:
+    assert config.stage("execute").settings["target_gateways"] == {
+        "glm53-enmaas": {
+            "provider_model_id": "rits/zai-org/glm-5-3",
+            "token_param": "max_tokens",
+        },
+        "gpt6-sol-enmaas": {
+            "provider_model_id": "gpt-6-sol",
+            "reasoning_effort": "none",
+            "token_param": "max_completion_tokens",
+        },
+    }
+
+
 def test_default_config_path_points_at_the_shipped_file() -> None:
     assert default_config_path() == REPO_ROOT / "config" / "projects.yaml"
     assert default_config_path().is_file()
