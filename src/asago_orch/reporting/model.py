@@ -126,16 +126,32 @@ class Package:
 
 
 @dataclass(frozen=True)
+class RecordedRuntime:
+    """The runtime a scenario's execution receipt records for one tool.
+
+    *type* is ``unmanaged`` (the tool ran on the host as it is) or
+    ``openshell`` (the item ran in an OpenShell sandbox). *evidence* holds the
+    launcher's facts for the record, in the order the receipt lists them.
+    """
+
+    type: str
+    evidence: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class Bundle:
     """What one tool compiled from one package.
 
     *files* holds the parsed content of ``bundle.json`` and the tool's other
-    template files, keyed by file name.
+    template files, keyed by file name. *runtime* is the runtime the tool's
+    execution receipt for this scenario records: None when there is no receipt
+    or it records none.
     """
 
     tool: str
     scenario_id: str
     files: Mapping[str, Any]
+    runtime: RecordedRuntime | None = None
 
 
 @dataclass(frozen=True)

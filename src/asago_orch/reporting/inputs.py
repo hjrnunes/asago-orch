@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass
 from pathlib import Path
 
-from asago_orch.reporting.model import Backbone
+from asago_orch.reporting.model import Backbone, RecordedRuntime
 from asago_orch.reporting.readers import (
     collect_unreadable,
     read_attack_flows,
@@ -18,6 +18,7 @@ from asago_orch.reporting.readers import (
     read_gaps,
     read_model_spend,
     read_packages,
+    read_runtimes,
     read_scenarios,
     read_stage_summaries,
 )
@@ -101,7 +102,7 @@ def _shown(path: Path, inputs: ReportInputs) -> str:
 
 def _join(inputs: ReportInputs) -> Backbone:
     coverage = read_coverage(inputs.generate)
-    return Backbone(
+    backbone = Backbone(
         coverage_version=coverage.version,
         entry_count=coverage.entry_count,
         risk_count=coverage.risk_count,
@@ -125,3 +126,23 @@ def _join(inputs: ReportInputs) -> Backbone:
             }
         ),
     )
+    return _with_runtimes(backbone, read_runtimes(inputs.execute))
+
+
+def _with_runtimes(
+    backbone: Backbone, runtimes: dict[tuple[str, str], RecordedRuntime]
+) -> Backbone:
+    """Give each bundle the runtime its scenario's execution receipt records."""
+
+    if not runtimes:
+        return backbone
+    bundles = {
+        scenario_id: tuple(
+            dataclasses.replace(
+                bundle, runtime=runtimes.get((bundle.tool, scenario_id))
+            )
+            for bundle in found
+        )
+        for scenario_id, found in backbone.bundles.items()
+    }
+    return dataclasses.replace(backbone, bundles=bundles)

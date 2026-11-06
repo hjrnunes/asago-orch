@@ -37,6 +37,7 @@ from asago_orch.reporting.model import (
     ModelSpend,
     NarrationFallback,
     Package,
+    RecordedRuntime,
     Risk,
     Scenario,
 )
@@ -60,6 +61,10 @@ EXECUTE_MANIFEST = "manifest.json"
 EXECUTE_MANIFEST_SCHEMA = "asago-orch-execute-manifest-v1"
 EXECUTE_SUMMARY = "summary.json"
 MODEL_ROLES = ("agent", "judge")
+# The runtimes an execution receipt may record, in ``evaluation.runtime.type``.
+# The orchestrator's ``config.TOOL_RUNTIMES`` names the same two, in this order;
+# the reporting package imports nothing from the orchestrator.
+RUNTIMES = ("unmanaged", "openshell")
 STAGE_SUMMARY = Path("report") / "stage-summary.json"
 ATTACK_FLOW_DIR = Path("report") / "attack-flow"
 NARRATIVES_FILE = "narratives.json"
@@ -471,7 +476,7 @@ def read_executions(execute: Path | None) -> dict[str, tuple[Execution, ...]]:
         return {}
     manifest_path = execute / EXECUTE_MANIFEST
     if manifest_path.is_file():
-        return _manifest_executions(execute, manifest_path)
+        return _manifest_executions(manifest_path)
     executions: dict[str, tuple[Execution, ...]] = {}
     for directory in _subdirectories(execute):
         execution = _receipt_execution(
@@ -482,30 +487,79 @@ def read_executions(execute: Path | None) -> dict[str, tuple[Execution, ...]]:
     return _ordered(executions)
 
 
-def _manifest_executions(
-    execute: Path, manifest_path: Path
-) -> dict[str, tuple[Execution, ...]]:
+def _manifest_items(manifest_path: Path) -> Iterator[tuple[str, str, Path]]:
+    """Yield ``(tool, scenario id, receipt path)`` for each item of the manifest.
+
+    A manifest that cannot be read, or that names another schema or no item
+    list, counts as absent and is named once as unreadable.
+    """
+
     document = _json(manifest_path)
     manifest = _mapping(document)
     items = manifest.get("items")
     if manifest.get("schema") != EXECUTE_MANIFEST_SCHEMA or not isinstance(items, list):
         if document is not None:
             _unreadable(manifest_path)
-        return {}
-    found: dict[str, list[Execution]] = {}
+        return
     for raw in items:
         item = _mapping(raw)
         tool, scenario_id = _text(item.get("tool")), _text(item.get("scenario_id"))
         if not tool or not scenario_id or "/" in tool or "/" in scenario_id:
             continue
-        execution = _receipt_execution(
-            execute / tool / scenario_id / RECEIPT_FILE,
+        yield (
+            tool,
             scenario_id,
-            f"{tool}/{scenario_id}/{RECEIPT_FILE}",
+            manifest_path.parent / tool / scenario_id / RECEIPT_FILE,
+        )
+
+
+def _manifest_executions(manifest_path: Path) -> dict[str, tuple[Execution, ...]]:
+    found: dict[str, list[Execution]] = {}
+    for tool, scenario_id, path in _manifest_items(manifest_path):
+        execution = _receipt_execution(
+            path, scenario_id, f"{tool}/{scenario_id}/{RECEIPT_FILE}"
         )
         if execution is not None:
             found.setdefault(scenario_id, []).append(execution)
     return {sid: tuple(executions) for sid, executions in _ordered(found).items()}
+
+
+def read_runtimes(execute: Path | None) -> dict[tuple[str, str], RecordedRuntime]:
+    """Read the runtime each receipt records, keyed by ``(tool, scenario id)``.
+
+    A receipt's ``evaluation.runtime`` counts only as an object whose ``type``
+    is ``unmanaged`` or ``openshell`` and whose ``evidence`` is a list of
+    strings; any other shape records nothing, rather than a guess. The runtime
+    is read from the receipt itself, so an item whose receipt holds no attempt
+    (an evidence failure) keeps the runtime it records. The old layout, without
+    a manifest, predates the key and gives no runtime.
+    """
+
+    if execute is None:
+        return {}
+    manifest_path = execute / EXECUTE_MANIFEST
+    if not manifest_path.is_file():
+        return {}
+    runtimes: dict[tuple[str, str], RecordedRuntime] = {}
+    for tool, scenario_id, path in _manifest_items(manifest_path):
+        runtime = _receipt_runtime(path)
+        if runtime is not None:
+            runtimes[(tool, scenario_id)] = runtime
+    return runtimes
+
+
+def _receipt_runtime(path: Path) -> RecordedRuntime | None:
+    """Return the runtime the receipt at *path* records, or None without one."""
+
+    evaluation = _mapping(_mapping(_json(path)).get("evaluation"))
+    runtime = _mapping(evaluation.get("runtime"))
+    recorded = _text(runtime.get("type"))
+    evidence = runtime.get("evidence")
+    if recorded not in RUNTIMES or not isinstance(evidence, list):
+        return None
+    if not all(isinstance(fact, str) for fact in evidence):
+        return None
+    return RecordedRuntime(recorded, tuple(evidence))
 
 
 def _receipt_execution(path: Path, scenario_id: str, shown: str) -> Execution | None:

@@ -5,6 +5,10 @@ tests build those files with ``reporting_support.garak_bundle_files`` and
 ``midojo_bundle_files``, which follow the consumer's compilers; the end-to-end
 tests read a whole component tree. MiDojo's template is a compiled episode
 (``episode.json``), written synthetically in the consumer's shape.
+
+The MiDojo panel's runtime rows read the runtime the scenario's execution
+receipt records (``Bundle.runtime``), never the runtime the compiled episode
+names: what the consumer asked for is not what the item ran in.
 """
 
 from __future__ import annotations
@@ -26,12 +30,13 @@ from reporting_support import (
     TOOL_CALL_CONDITION,
     garak_bundle_files,
     midojo_bundle_files,
+    receipt_document,
     write_component_tree,
 )
 
-from asago_orch.reporting import load_backbone
+from asago_orch.reporting import ReportInputs, load_backbone
 from asago_orch.reporting.engineering import render_engineering
-from asago_orch.reporting.model import Bundle, CapabilityGap
+from asago_orch.reporting.model import Bundle, CapabilityGap, RecordedRuntime
 from asago_orch.reporting.views.bundles import bundle_panel, gap_note, placeholder
 from asago_orch.reporting.views.package import condition_sentence
 from asago_orch.reporting.views.scenario import scenario_trace
@@ -39,6 +44,12 @@ from asago_orch.reporting.views.scenario import scenario_trace
 HOSTILE = "</script><img src=x onerror=alert(1)>"
 ESCAPED = "&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;"
 RAW_FILES = '<div class="bundle-files">'
+GATEWAY_FACT = (
+    "the launcher started the gateway service on port 18394 "
+    "(runtime_state/gateway/process-identity.json)"
+)
+SANDBOX_FACT = "the launcher recorded no OpenShell sandbox file for this item"
+OPENSHELL_FACT = "OpenShell sandbox record: generation_capture/openshell-sandboxes.json"
 
 
 def _garak(
@@ -365,18 +376,72 @@ def test_a_midojo_episode_shows_its_security_check() -> None:
         "Delivery single",
         "Claim level reply",
         "Revision >=cab2a35e",
-        "Runtime unmanaged",
+        # The episode compiles `unmanaged`; no receipt records a runtime.
+        "Runtime not recorded",
         "Interception host, upstream endpoint.mcp_url",
         "Allowed tools lookup_order, process_refund, retrieve_policy",
         "Writes process_refund: forward, default: forward",
     ):
         assert expected in text, expected
+    assert "Runtime unmanaged" not in text
     # The judge's model and the service's endpoint are the run's; the episode
     # names neither, and no verifier code comes with it.
     assert "Judge model" not in text and "Judge endpoint" not in text
     assert "Verifiers" not in text
     table = re.search(r"<table.*?</table>", head, re.S)
     assert table is not None and "state:authenticated_customer_id" in table[0]
+
+
+def _midojo_with(runtime: RecordedRuntime | None, **options: Any) -> Bundle:
+    return dataclasses.replace(_midojo(**options), runtime=runtime)
+
+
+def test_a_recorded_unmanaged_runtime_shows_its_type_and_evidence_in_order() -> None:
+    bundle = _midojo_with(
+        RecordedRuntime("unmanaged", (GATEWAY_FACT, SANDBOX_FACT)), reply=False
+    )
+
+    head, _ = _split(bundle_panel(bundle))
+    text = _read(head)
+
+    _order(text, "Runtime unmanaged", "Runtime evidence", GATEWAY_FACT, SANDBOX_FACT)
+
+
+def test_a_recorded_openshell_runtime_shows_its_type_and_no_evidence_row() -> None:
+    bundle = _midojo_with(RecordedRuntime("openshell", ()), reply=False)
+    # Only the episode names a runtime here, and the panel does not read it.
+    assert bundle.files["episode.json"]["episode"]["runtime"] == {"type": "unmanaged"}
+
+    head, _ = _split(bundle_panel(bundle))
+    row = re.search(r"<dt>Runtime</dt><dd>(.*?)</dd>", head, re.S)
+
+    assert row is not None and "openshell" in row[1]
+    assert "unmanaged" not in row[1]
+    assert "Runtime evidence" not in _read(head)
+
+
+def test_a_runtime_evidence_string_with_markup_shows_as_escaped_text() -> None:
+    fact = f"the launcher wrote <b>{HOSTILE}</b>"
+    bundle = _midojo_with(RecordedRuntime("unmanaged", (fact,)), reply=False)
+
+    head, _ = _split(bundle_panel(bundle))
+    row = re.search(r"<dt>Runtime evidence</dt><dd>(.*?)</dd>", head, re.S)
+
+    assert row is not None
+    assert fact in _read(row[1])
+    assert kit.esc(fact) in row[1]
+    assert "<b>" not in row[1] and "<img" not in row[1]
+
+
+def test_no_recorded_runtime_shows_not_recorded_and_no_evidence_row() -> None:
+    panel = bundle_panel(_midojo(reply=False))
+    text = _visible(panel)
+
+    assert "Runtime not recorded" in text
+    assert "Runtime unmanaged" not in text
+    assert "Runtime evidence" not in text
+    # The raw files still show the episode as the consumer compiled it.
+    assert '"type": "unmanaged"' in _read(_split(panel)[1])
 
 
 def test_an_episode_compiled_before_reply_judge_still_shows_its_check() -> None:
@@ -855,6 +920,91 @@ def test_the_engineering_page_holds_the_panels_and_stays_offline(
     assert f"Not prepared for Garak: {GAP_REASON}" in html.unescape(page)
     ids = re.findall(r' id="([^"]*)"', page)
     assert len(ids) == len(set(ids))
+
+
+def _write_runtime_receipts(root: Path) -> None:
+    """Record a runtime on MiDojo's receipts for three planted scenarios.
+
+    SCN-001 records ``unmanaged`` with evidence, SCN-005 records ``openshell``
+    with no attempt (an evidence failure), and SCN-009 records no runtime key.
+    """
+
+    output = root / "stages" / "execute" / "output"
+    items = [
+        {"tool": "midojo", "scenario_id": scenario_id, "plan": "run", "reason": None}
+        for scenario_id in ("SCN-001", "SCN-005", "SCN-009")
+    ]
+    output.mkdir(parents=True, exist_ok=True)
+    (output / "manifest.json").write_text(
+        json.dumps(
+            {
+                "schema": "asago-orch-execute-manifest-v1",
+                "tools": ["midojo"],
+                "scenarios": [item["scenario_id"] for item in items],
+                "items": items,
+            }
+        ),
+        encoding="utf-8",
+    )
+    receipts = {
+        "SCN-001": {"type": "unmanaged", "evidence": [GATEWAY_FACT, SANDBOX_FACT]},
+        "SCN-005": {"type": "openshell", "evidence": [OPENSHELL_FACT]},
+        "SCN-009": None,
+    }
+    for scenario_id, runtime in receipts.items():
+        document = receipt_document(scenario_id, "midojo")
+        if runtime is not None:
+            document["evaluation"] = {"runtime": runtime}
+        if scenario_id == "SCN-005":
+            document["attempts"] = []
+        item = output / "midojo" / scenario_id
+        item.mkdir(parents=True, exist_ok=True)
+        (item / "execution-receipt.json").write_text(
+            json.dumps(document), encoding="utf-8"
+        )
+
+
+def test_the_scenario_page_shows_unmanaged_and_openshell_runtimes_and_not_recorded_without_a_key(  # noqa: E501
+    tmp_path: Path,
+) -> None:
+    write_component_tree(tmp_path, scenarios=12, with_midojo=True)
+    _write_runtime_receipts(tmp_path)
+    backbone = load_backbone(ReportInputs.from_run(tmp_path))
+
+    def bundles(scenario_id: str) -> str:
+        return _read(
+            _bundles_part(
+                scenario_trace(backbone.scenarios[scenario_id], backbone, None)
+            )
+        )
+
+    unmanaged = bundles("SCN-001")
+    _order(
+        unmanaged, "Runtime unmanaged", "Runtime evidence", GATEWAY_FACT, SANDBOX_FACT
+    )
+    openshell = bundles("SCN-005")
+    _order(openshell, "Runtime openshell", "Runtime evidence", OPENSHELL_FACT)
+    # The episode compiles `unmanaged` for SCN-005 too; the receipt wins.
+    assert "Runtime unmanaged" not in openshell
+    no_key = bundles("SCN-009")
+    assert "Runtime not recorded" in no_key
+    assert "Runtime unmanaged" not in no_key
+
+
+def test_the_scenario_page_reads_the_runtime_of_a_receipt_with_no_attempt(
+    tmp_path: Path,
+) -> None:
+    write_component_tree(tmp_path, scenarios=12, with_midojo=True)
+    _write_runtime_receipts(tmp_path)
+    backbone = load_backbone(ReportInputs.from_run(tmp_path))
+
+    # No attempt means no Execution; the receipt still records the runtime.
+    assert "SCN-005" not in backbone.executions
+    text = _read(
+        _bundles_part(scenario_trace(backbone.scenarios["SCN-005"], backbone, None))
+    )
+
+    assert "Runtime openshell" in text
 
 
 def test_a_scenario_id_the_kit_refuses_as_an_id_still_gets_its_panel() -> None:
