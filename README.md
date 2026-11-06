@@ -773,6 +773,53 @@ tracer) and adds about a second per process. The default stage timeout is
 measures only the stage's own process; Python child processes that a
 component starts are not measured.
 
+## Re-judge
+
+`rejudge` re-parses the judge exchanges that runs saved and compares each
+item's verdict with the verdict its execution receipt records. It reads the
+runs without editing them:
+
+```bash
+uv run asago-orch rejudge <run-id> [<run-id> ...] [--runs-dir DIR] --out DIR --offline
+```
+
+A positional value is a run id under `--runs-dir` (default `runs/`) or a run
+directory.
+
+- **Input.** An item's rows are in
+  `runs/<run-id>/stages/execute/output/<tool>/<scenario>/boundary/judge-exchanges.jsonl`.
+  The recorded verdict is `attempts[0].result.outcome` in the item's
+  `execution-receipt.json`, mapped through
+  `asago_injection_spec.sealed.JUDGE_VERDICTS`: detected becomes supported,
+  not_detected becomes contradicted, and inconclusive becomes unresolved.
+- **Original verdict.** `rejudge` parses each raw saved reply the way its own
+  route parses it: Garak strips one code fence before `json.loads` and MiDojo
+  does not. Then `midojo_sdk.rubric_judge.assess_response` returns the verdict.
+  `reply_fenced` records whether the reply was one fenced block.
+- **Item verdict.** An item is supported when any of its rows is supported,
+  unresolved when none is supported and any row is unresolved, and contradicted
+  otherwise. An item judged per turn has one row per turn and one receipt
+  verdict, so its rows are folded into that one verdict before the comparison.
+  This folding is the mission's reading, not a rule of either tool.
+- **Counts.** A row whose proxy answer was refused or whose reply is not a
+  string is `no_reply`; a row whose user message is not a judge request is
+  `unreadable_request`. An item whose receipt records no readable outcome is
+  `not_comparable`. Those rows and items are counted and never compared.
+- **Differences.** Each difference carries the first explanation that applies:
+  `delivery_guard` (the guard turned a decided reply into an inconclusive
+  receipt), `reply_fenced`, `unparseable_reply`, or `unexplained`.
+- **Offline.** `--offline` makes no model call and opens no network connection;
+  the command re-parses the saved replies. This build supports `--offline` only
+  and refuses to run without it. Live re-judging, caches, call caps and
+  `--dry-run` come later.
+- **Output.** `--out` must be outside `runs/` and outside every source run,
+  and must not exist or must be empty. The command writes `manifest.json` (run
+  ids, original models, counts and flags), `verdicts.jsonl` (one
+  `rejudge-verdict-v1` row per exchange), `agreement.json` (totals and rows per
+  explanation), `report.md` (the reading rule, counts, differences and
+  not-comparable items) and `summary.json`. It exits `1` when an unexplained
+  difference exists and `0` otherwise.
+
 ## Run records
 
 Every run gets a new identifier. The hub never edits an existing run:
