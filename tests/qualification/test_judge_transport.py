@@ -62,6 +62,33 @@ def _http_error(status: int) -> urllib.error.HTTPError:
     )
 
 
+def _http_error_with_body(status: int, body: bytes) -> urllib.error.HTTPError:
+    return urllib.error.HTTPError(
+        "https://judge.invalid/v1/chat/completions",
+        status,
+        "failure",
+        Message(),
+        io.BytesIO(body),
+    )
+
+
+class _UnreadableBody(io.BytesIO):
+    """A response body whose read raises the way a cut-off response does."""
+
+    def __init__(self, failure: BaseException) -> None:
+        super().__init__()
+        self._failure = failure
+
+    def read(self, size: int = -1) -> bytes:
+        raise self._failure
+
+
+_REFUSED_CHAT_TEMPLATE = (
+    b'{"error": {"message": "Unrecognized request argument supplied: '
+    b'chat_template_kwargs"}}'
+)
+
+
 def _connection_error() -> urllib.error.URLError:
     return urllib.error.URLError(ConnectionResetError("connection reset"))
 
@@ -214,6 +241,111 @@ class _CutOffReply(_Reply):
 
     def read(self) -> bytes:
         raise self._failure
+
+
+def test_a_400_answer_carries_the_endpoints_json_body_as_its_detail(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    urlopen, (reply, error, count, retries) = _judge(
+        monkeypatch, [_http_error_with_body(400, _REFUSED_CHAT_TEMPLATE)]
+    )
+
+    assert len(urlopen.requests) == 1
+    assert reply is None
+    assert error is not None
+    assert (error.label, error.status_code, error.retryable) == (
+        "BadRequestError",
+        400,
+        False,
+    )
+    assert error.detail == _REFUSED_CHAT_TEMPLATE.decode("utf-8")
+    assert (count, retries) == (1, [])
+
+
+def test_a_500_answer_carries_its_plain_text_body_and_is_retried_once(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    body = b"upstream gateway unavailable"
+    urlopen, (reply, error, count, retries) = _judge(
+        monkeypatch,
+        [_http_error_with_body(500, body), _http_error_with_body(500, body)],
+    )
+
+    assert len(urlopen.requests) == 2
+    assert reply is None
+    assert error is not None
+    assert (error.label, error.status_code, error.retryable) == (
+        "InternalServerError",
+        500,
+        True,
+    )
+    assert error.detail == "upstream gateway unavailable"
+    assert (count, retries) == (
+        2,
+        [
+            {
+                "attempt": 2,
+                "retry_of": {"type": "InternalServerError", "status_code": 500},
+            }
+        ],
+    )
+
+
+def test_an_empty_error_body_gives_no_detail(monkeypatch: pytest.MonkeyPatch) -> None:
+    urlopen, (reply, error, count, retries) = _judge(
+        monkeypatch, [_http_error_with_body(400, b"")]
+    )
+
+    assert len(urlopen.requests) == 1
+    assert reply is None
+    assert error is not None
+    assert (error.label, error.detail) == ("BadRequestError", None)
+    assert (count, retries) == (1, [])
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [http.client.IncompleteRead(b"", 10), OSError("body already read")],
+    ids=["incomplete-read", "os-error"],
+)
+def test_an_unreadable_error_body_gives_no_detail_and_no_other_error(
+    monkeypatch: pytest.MonkeyPatch, failure: BaseException
+) -> None:
+    def urlopen(request: object, timeout: float = 0) -> _Reply:
+        raise urllib.error.HTTPError(
+            "https://judge.invalid/v1/chat/completions",
+            400,
+            "failure",
+            Message(),
+            _UnreadableBody(failure),
+        )
+
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+    with pytest.raises(JudgeTransportError) as caught:
+        post_chat("https://judge.invalid/v1", "k", _BODY, timeout=5)
+
+    assert (caught.value.label, caught.value.detail) == ("BadRequestError", None)
+
+
+def test_a_long_error_body_is_read_up_to_2048_bytes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    urlopen, (reply, error, count, retries) = _judge(
+        monkeypatch, [_http_error_with_body(400, b"x" * 3000)]
+    )
+
+    assert len(urlopen.requests) == 1
+    assert reply is None
+    assert error is not None
+    assert error.detail == "x" * 2048
+    assert (count, retries) == (1, [])
+
+
+def test_a_transport_error_still_reads_as_its_label() -> None:
+    error = JudgeTransportError("BadRequestError", 400, False)
+
+    assert (str(error), error.detail) == ("BadRequestError", None)
 
 
 @pytest.mark.parametrize(

@@ -9,7 +9,10 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.rejudge.call import (
+    CACHED,
     FAILED,
+    FINISH_REASON_LENGTH,
+    NO_CONTENT,
     NOT_RUN,
     TRUNCATED,
     JudgeReport,
@@ -31,12 +34,12 @@ from asago_orch.rejudge.shape import (
 )
 
 READING_RULE = (
-    "An item's re-parsed verdict is the rejudge's own reading of the item: "
+    "An item's re-parsed verdict is rejudge's own reading of the item: "
     "supported when any of the item's exchange rows re-parses as supported, "
     "unresolved when none is supported and any row is unresolved, and "
     "contradicted otherwise. An item judged per turn has one row per turn and "
     "one receipt verdict, so its rows are folded into that one verdict before "
-    "the comparison. This is the rejudge's own reading, not a rule of either "
+    "the comparison. This is rejudge's own reading, not a rule of either "
     "tool."
 )
 ROW_KINDS = (
@@ -173,6 +176,12 @@ def _judge_agreement(comparison: Comparison, judge: JudgeReport) -> dict[str, An
             for status in apart:
                 if statuses.get(status):
                     apart[status] += 1
+            if not statuses.get(TRUNCATED) and any(
+                cell.status == CACHED
+                and cell.reason in (FINISH_REASON_LENGTH, NO_CONTENT)
+                for cell in cells
+            ):
+                apart[TRUNCATED] += 1
         items.append(
             {
                 "run_id": item.item.run_id,

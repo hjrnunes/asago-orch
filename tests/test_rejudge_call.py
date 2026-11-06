@@ -74,6 +74,8 @@ class FakeJudge:
     status: int = 200
     reply: dict[str, Any] = field(default_factory=lambda: reply_body())
     base_url: str = ""
+    echo_authorization: bool = False
+    raw_body: bytes | None = None
 
     @property
     def calls(self) -> int:
@@ -88,7 +90,15 @@ def judge() -> Iterator[FakeJudge]:
         def do_POST(self) -> None:  # noqa: N802
             length = int(self.headers["Content-Length"])
             fake.bodies.append(json.loads(self.rfile.read(length)))
-            payload = json.dumps(fake.reply).encode("utf-8")
+            body = fake.reply
+            if fake.echo_authorization:
+                sent = self.headers["Authorization"]
+                body = {"error": {"message": f"refused {sent}"}}
+            payload = (
+                fake.raw_body
+                if fake.raw_body is not None
+                else json.dumps(body).encode("utf-8")
+            )
             self.send_response(fake.status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
@@ -159,6 +169,18 @@ def _runs(tmp_path: Path) -> Path:
         outcome="detected",
     )
     return runs
+
+
+def _one_exchange(tmp_path: Path) -> None:
+    """Write one run with one judged item, so one request answers it."""
+
+    write_item(
+        tmp_path / "runs" / "run-1",
+        "midojo",
+        "SCN-001",
+        [exchange(SUPPORTED)],
+        outcome="detected",
+    )
 
 
 def _argv(tmp_path: Path, profiles: Path, *extra: str) -> list[str]:
@@ -573,6 +595,152 @@ def test_a_4xx_answer_counts_as_a_call(
     rows = _rows(tmp_path)
     assert {row["new_status"] for row in rows} == {"failed"}
     assert {row["new_reason"] for row in rows} == {"BadRequestError"}
+
+
+def test_a_refused_request_names_the_field_in_new_error(
+    tmp_path: Path, profiles, judge: FakeJudge
+) -> None:
+    _one_exchange(tmp_path)
+    judge.status = 400
+    judge.reply = {
+        "error": {
+            "message": "Unrecognized request argument supplied: chat_template_kwargs"
+        }
+    }
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    assert judge.calls == 1
+    assert _manifest(tmp_path)["judge"]["calls_made"] == 1
+    (row,) = _rows(tmp_path)
+    assert row["new_status"] == "failed"
+    assert row["new_reason"] == "BadRequestError"
+    assert row["new_error"].startswith("400 ")
+    assert "chat_template_kwargs" in row["new_error"]
+
+
+def test_an_error_body_that_echoes_the_credential_is_redacted(
+    tmp_path: Path, profiles, judge: FakeJudge, capsys
+) -> None:
+    _runs(tmp_path)
+    judge.status = 400
+    judge.echo_authorization = True
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    rows = _rows(tmp_path)
+    assert {row["new_status"] for row in rows} == {"failed"}
+    assert all("[redacted]" in row["new_error"] for row in rows)
+    assert all(SECRET_GEMMA not in row["new_error"] for row in rows)
+    printed = capsys.readouterr()
+    written = [
+        path.read_text(encoding="utf-8")
+        for root in (tmp_path / "out", tmp_path / "out.cache")
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    ]
+    assert all(SECRET_GEMMA not in text for text in written)
+    assert SECRET_GEMMA not in printed.out
+    assert SECRET_GEMMA not in printed.err
+
+
+def test_an_error_body_is_redacted_and_collapsed_to_one_line(
+    tmp_path: Path, profiles, judge: FakeJudge
+) -> None:
+    _one_exchange(tmp_path)
+    judge.status = 400
+    judge.raw_body = (
+        b'{"error": "refused BEARER other-token\n\tat field\n\nline\x01end"}'
+    )
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    (row,) = _rows(tmp_path)
+    error = row["new_error"]
+    assert error.startswith("400 ")
+    assert "Bearer [redacted]" in error
+    assert "other-token" not in error
+    assert "\n" not in error and "\t" not in error and "\x01" not in error
+    assert "at field line end" in error
+
+
+def test_a_long_error_body_is_cut_to_300_characters(
+    tmp_path: Path, profiles, judge: FakeJudge
+) -> None:
+    _one_exchange(tmp_path)
+    judge.status = 400
+    judge.reply = {"error": {"message": "x" * 400}}
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    (row,) = _rows(tmp_path)
+    assert row["new_status"] == "failed"
+    assert len(row["new_error"]) == 300
+
+
+def test_a_judged_row_carries_no_error(
+    tmp_path: Path, profiles, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    assert [row["new_error"] for row in _rows(tmp_path)] == [None, None, None]
+
+
+def test_an_offline_run_without_a_judge_writes_rows_without_new_error(
+    tmp_path: Path, profiles
+) -> None:
+    _runs(tmp_path)
+
+    assert main(_argv(tmp_path, profiles, "--offline")) == 0
+
+    rows = _rows(tmp_path)
+    assert len(rows) == 3
+    assert all("new_error" not in row for row in rows)
+
+
+@pytest.mark.parametrize(
+    ("reply", "reason"),
+    [
+        (reply_body(SUPPORTED, finish_reason="length"), "finish_reason_length"),
+        (reply_body(None), "no_content"),
+    ],
+    ids=["finish-reason-length", "no-content"],
+)
+def test_a_truncated_reply_served_from_the_cache_stays_apart(
+    tmp_path: Path, profiles, judge: FakeJudge, reply: dict[str, Any], reason: str
+) -> None:
+    _one_exchange(tmp_path)
+    judge.reply = reply
+    cache = tmp_path / "cache"
+
+    first = [*_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")]
+    assert main([*first, "--cache-dir", str(cache)]) == 0
+    calls = judge.calls
+    assert calls == 1
+    first_agreement = json.loads(
+        (tmp_path / "out" / "agreement.json").read_text(encoding="utf-8")
+    )
+    assert first_agreement["by_verdict"]["apart"]["truncated"] == 1
+
+    second = _argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")
+    second[second.index(str(tmp_path / "out"))] = str(tmp_path / "second")
+    assert main([*second, "--cache-dir", str(cache)]) == 0
+
+    assert judge.calls == calls
+    rows = [
+        json.loads(line)
+        for line in (tmp_path / "second" / "verdicts.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert {row["new_status"] for row in rows} == {"cached"}
+    assert {row["new_reason"] for row in rows} == {reason}
+    second_agreement = json.loads(
+        (tmp_path / "second" / "agreement.json").read_text(encoding="utf-8")
+    )
+    assert second_agreement["by_verdict"]["apart"]["truncated"] == 1
 
 
 def test_no_credential_appears_in_a_file_or_the_output(
