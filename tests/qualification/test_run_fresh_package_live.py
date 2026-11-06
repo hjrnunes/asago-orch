@@ -15,6 +15,7 @@ import socket
 import subprocess
 import sys
 import time
+from itertools import combinations
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -70,6 +71,16 @@ _JUDGE = {
     "facts": [],
 }
 _CONDITION = {"comparisons": [{"kind": "called", "operation": "process_refund"}]}
+# The judge orch approves separately from the target: its profile, model and
+# the key the launcher must never write anywhere.
+_JUDGE_PROFILE = "judge-profile"
+_JUDGE_MODEL = "judge-approved-model"
+_JUDGE_KEY = "judge-sentinel-key-0000"
+_JUDGE_ARGUMENTS = {
+    "judge_profile": "--judge-profile",
+    "judge_profiles_file": "--judge-profiles-file",
+    "judge_model": "--judge-model",
+}
 
 
 def _operation(
@@ -207,6 +218,21 @@ def _runtime_files(tmp_path: Path) -> dict[str, Path]:
     }
 
 
+def _judge_profiles_file(tmp_path: Path, *, model: str = _JUDGE_MODEL) -> Path:
+    """Write the judge's profiles file, with a key no record may carry."""
+
+    path = tmp_path / "judge-profiles.yaml"
+    path.write_text(
+        "profiles:\n"
+        f"  {_JUDGE_PROFILE}:\n"
+        "    base_url: http://127.0.0.1:9/v1\n"
+        f"    model: {model}\n"
+        f"    api_key: {_JUDGE_KEY}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
 def _argv(
     tmp_path: Path,
     *,
@@ -218,6 +244,10 @@ def _argv(
     profiles_file: Path | None = None,
     gateway_port: int | None = None,
     target_port: int | None = None,
+    judge_profile: str | None = None,
+    judge_profiles_file: Path | None = None,
+    judge_model: str | None = None,
+    approve_models: tuple[str, ...] = (),
 ) -> list[str]:
     runtime = _runtime_files(tmp_path)
     argv = [
@@ -258,6 +288,14 @@ def _argv(
         argv.extend(["--run-dir", str(run_dir)])
     if preflight_only:
         argv.append("--preflight-only")
+    if judge_profile is not None:
+        argv.extend(["--judge-profile", judge_profile])
+    if judge_profiles_file is not None:
+        argv.extend(["--judge-profiles-file", str(judge_profiles_file)])
+    if judge_model is not None:
+        argv.extend(["--judge-model", judge_model])
+    for model in approve_models:
+        argv.extend(["--approve-model", model])
     return argv
 
 
@@ -1491,6 +1529,152 @@ def test_the_approved_model_is_the_request_model(
     assert capture.model == "other-model"
 
 
+def test_a_default_invocation_names_no_judge_and_approves_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Without the judge flags the item is its own judge, as it always was."""
+
+    _patch_revision(monkeypatch)
+    args = _arguments(tmp_path, package=_package(tmp_path / "package"))
+
+    request = fresh._pre_service_request(args, model=_MODEL)
+
+    assert request.judge_profile is None
+    assert request.judge_profiles_file is None
+    assert request.judge_model is None
+    assert request.approvals == ()
+    # The item's own profile is its judge, as it has always been.
+    assert fresh.validate_pre_service(request).judge_profile is None
+
+
+@pytest.mark.parametrize(
+    "given",
+    [
+        dict(combination)
+        for count in (1, 2)
+        for combination in combinations(
+            zip(
+                _JUDGE_ARGUMENTS,
+                (_JUDGE_PROFILE, Path("judge-profiles.yaml"), "m"),
+                strict=True,
+            ),
+            count,
+        )
+    ],
+    ids=lambda given: "+".join(given),
+)
+def test_launcher_refuses_a_partial_judge_flag_set(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], given: dict[str, Any]
+) -> None:
+    """The three judge flags name one judge: one or two of them is an error."""
+
+    with pytest.raises(SystemExit) as stopped:
+        _arguments(tmp_path, package=_package(tmp_path / "package"), **given)
+
+    assert stopped.value.code == 2
+    message = capsys.readouterr().err
+    for name, flag in _JUDGE_ARGUMENTS.items():
+        if name not in given:
+            assert flag in message
+
+
+def test_the_judge_flags_and_approvals_reach_the_request(tmp_path: Path) -> None:
+    args = _arguments(
+        tmp_path,
+        package=_package(tmp_path / "package"),
+        judge_profile=_JUDGE_PROFILE,
+        judge_profiles_file=_judge_profiles_file(tmp_path),
+        judge_model=_JUDGE_MODEL,
+        approve_models=("glm-5.3", "gpt-6-sol"),
+    )
+
+    request = fresh._pre_service_request(args, model=_MODEL)
+
+    assert request.judge_profile == _JUDGE_PROFILE
+    assert request.judge_profiles_file == tmp_path / "judge-profiles.yaml"
+    assert request.judge_model == _JUDGE_MODEL
+    assert request.approvals == ("glm-5.3", "gpt-6-sol")
+
+
+def test_the_judge_profile_resolves_to_the_approved_judge_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Orch approves the judge at config time; the launcher checks its profile."""
+
+    _patch_revision(monkeypatch)
+    args = _arguments(
+        tmp_path,
+        package=_package(tmp_path / "package"),
+        judge_profile=_JUDGE_PROFILE,
+        judge_profiles_file=_judge_profiles_file(tmp_path),
+        judge_model=_JUDGE_MODEL,
+    )
+
+    validation = fresh.validate_pre_service(
+        fresh._pre_service_request(args, model=_MODEL)
+    )
+
+    # The judge's settings hold its own endpoint, model and key, in memory
+    # only; the target's approved profile is unchanged beside it.
+    assert validation.judge_profile == {
+        "base_url": "http://127.0.0.1:9/v1",
+        "model": _JUDGE_MODEL,
+        "api_key": _JUDGE_KEY,
+    }
+    assert validation.profile["model"] == _MODEL
+
+
+def test_launcher_refuses_a_judge_profile_that_names_another_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_revision(monkeypatch)
+    judge_profiles = _judge_profiles_file(tmp_path, model="another-judge-model")
+    run_dir = tmp_path / "run"
+    args = _arguments(
+        tmp_path,
+        package=_package(tmp_path / "package"),
+        run_dir=run_dir,
+        judge_profile=_JUDGE_PROFILE,
+        judge_profiles_file=judge_profiles,
+        judge_model=_JUDGE_MODEL,
+    )
+
+    with pytest.raises(ValueError) as refused:
+        fresh._run(args)
+
+    message = str(refused.value)
+    assert _JUDGE_PROFILE in message
+    assert "another-judge-model" in message
+    assert _JUDGE_MODEL in message
+    assert "--judge-model" in message
+    # The judge's key never reaches a message, and nothing ran.
+    assert _JUDGE_KEY not in message
+    assert not run_dir.exists()
+
+
+def test_readmission_keeps_the_judge_entry(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _patch_revision(monkeypatch)
+    args = _arguments(
+        tmp_path,
+        package=_package(tmp_path / "package"),
+        judge_profile=_JUDGE_PROFILE,
+        judge_profiles_file=_judge_profiles_file(tmp_path),
+        judge_model=_JUDGE_MODEL,
+    )
+    validation = fresh.validate_pre_service(
+        fresh._pre_service_request(args, model=_MODEL)
+    )
+
+    readmitted = fresh._readmit(validation, judge_asks=3)
+
+    assert readmitted.request is validation.request
+    assert readmitted.judge_profile == validation.judge_profile
+    assert readmitted.judge_profile is not None
+    assert readmitted.judge_profile["model"] == _JUDGE_MODEL
+
+
 @pytest.mark.parametrize(
     ("status", "package_kwargs", "expected"),
     [
@@ -1734,6 +1918,7 @@ def _capture(
     allowed_tools: list[str] | None = None,
     template: Path | None = None,
     setup: list[dict[str, Any]] | None = None,
+    judge_profile: dict[str, str] | None = None,
     **package_options: Any,
 ) -> Any:
     run_dir = tmp_path / "run"
@@ -1788,6 +1973,7 @@ def _capture(
         },
         allowed_tools=allowed_tools or ["get_referral"],
         request=SimpleNamespace(tool="garak", tool_revision=_PIN, model=_MODEL),
+        judge_profile=judge_profile,
     )
     return fresh._LiveRunCapture(
         args,
@@ -1882,6 +2068,39 @@ def _as_document(preparation: Any) -> dict[str, Any]:
         "stimulus": preparation.stimulus,
         "judge_facts": preparation.judge_facts,
     }
+
+
+def test_the_judge_profile_names_the_model_the_judge_side_sends(
+    tmp_path: Path,
+) -> None:
+    """The generation leg keeps the target's model; the judge sends its own."""
+
+    capture = _capture(
+        tmp_path,
+        judge_profile={
+            "base_url": "http://judge.invalid/v1",
+            "model": _JUDGE_MODEL,
+            "api_key": "judge-key",
+        },
+    )
+    capture.entry = SimpleNamespace(requires=lambda package: [])
+
+    settings = capture._run_settings(_preparation_request())
+    values = capture._values(_request())
+
+    assert settings["model"] == _MODEL
+    assert settings["judge_model"] == _JUDGE_MODEL
+    assert values["model"] == _MODEL
+    assert values["judge_model"] == _JUDGE_MODEL
+
+    # Without a judge profile of its own the item's own profile judges.
+    default_dir = tmp_path / "default"
+    default_dir.mkdir()
+    default = _capture(default_dir)
+    default.entry = SimpleNamespace(requires=lambda package: [])
+
+    assert default._run_settings(_preparation_request())["judge_model"] == "judge-model"
+    assert default._values(_request())["judge_model"] == "judge-model"
 
 
 def test_an_incomplete_garak_preparation_writes_no_bundle(
