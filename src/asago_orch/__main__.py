@@ -208,6 +208,44 @@ def _add_midojo_runtime_flag(parser: argparse.ArgumentParser) -> None:
     )
 
 
+def _add_execute_profile_flags(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--execute-profile",
+        dest="execute_profile",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Run the execute stage's target with this model profile instead of "
+            "the one projects.yaml names. A target that is not the default "
+            "profile needs --execute-judge-profile."
+        ),
+    )
+    parser.add_argument(
+        "--execute-judge-profile",
+        dest="execute_judge_profile",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Judge the execute stage with this model profile, read from the "
+            "stage's profiles file. A judge that is not the configured "
+            "generation model needs --approve-model."
+        ),
+    )
+    parser.add_argument(
+        "--approve-model",
+        action="append",
+        default=None,
+        dest="approve_model",
+        metavar="MODEL",
+        help=(
+            "Approve this exact model name for the execute stage's target or "
+            "judge. Repeat the flag for several models; one approval covers "
+            "every use of the name, and a model equal to generation_model "
+            "needs none. Approvals enter no fingerprint."
+        ),
+    )
+
+
 def parse_stage_args(
     values: Sequence[str] | None, config: ProjectsConfig
 ) -> dict[str, list[str]]:
@@ -265,6 +303,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_scenario_flag(plan)
     _add_profile_override_flag(plan)
     _add_midojo_runtime_flag(plan)
+    _add_execute_profile_flags(plan)
     plan.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
     )
@@ -295,6 +334,7 @@ def build_parser() -> argparse.ArgumentParser:
     _add_scenario_flag(run)
     _add_profile_override_flag(run)
     _add_midojo_runtime_flag(run)
+    _add_execute_profile_flags(run)
     run.add_argument(
         "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
     )
@@ -484,7 +524,22 @@ def _load(args: argparse.Namespace) -> ProjectsConfig:
         runtime = getattr(args, "midojo_runtime", None)
         if runtime is not None:
             config = _with_run_runtime(config, runtime)
-        return config
+        # The execute profile flags overlay one stage's settings; without one
+        # the config comes back as it was loaded, digest included.
+        profile = getattr(args, "execute_profile", None)
+        judge_profile = getattr(args, "execute_judge_profile", None)
+        for flag, value in (
+            ("--execute-profile", profile),
+            ("--execute-judge-profile", judge_profile),
+        ):
+            if value is not None and not value.strip():
+                raise SystemExit(f"error: {flag} must not be empty")
+        for model in getattr(args, "approve_model", None) or ():
+            if not model.strip():
+                raise SystemExit("error: --approve-model must not be empty")
+        return config.with_execute_settings(
+            profile=profile, judge_profile=judge_profile
+        )
     except ConfigError as exc:
         raise SystemExit(f"configuration error: {exc}") from exc
 
@@ -606,6 +661,7 @@ def default_registry(
     stage_timeout: float = DEFAULT_STAGE_TIMEOUT,
     tools: Sequence[str] = (),
     scenarios: tuple[str, ...] = (),
+    approved_models: tuple[str, ...] = (),
 ) -> dict[str, StageRunner]:
     """Return the runners of the hub-owned in-process stages the config declares."""
 
@@ -632,6 +688,7 @@ def default_registry(
             extra_argv=extra_argv.get("execute", ()),
             tools=tools,
             scenarios=scenarios,
+            approved_models=approved_models,
         )
     if config.has_stage("evaluate"):
         from asago_orch.run.evaluate import make_evaluate_runner
@@ -678,6 +735,7 @@ def command_plan(args: argparse.Namespace) -> int:
             extra_argv=extra_argv,
             tools=tools,
             scenarios=scenarios,
+            approved_models=tuple(args.approve_model or ()),
         ),
         extra_argv=extra_argv,
         use_case=use_case,
@@ -755,6 +813,14 @@ def command_run(args: argparse.Namespace) -> int:
     # After coverage prep, whose stage-name checks win; before the record.
     _check_run_range(args, config, use_case, reuse=reuse_path)
     _check_reuse_source(args, config, use_case, extra_argv=extra_argv, reuse=reuse_path)
+    _check_execute_models(
+        args,
+        config,
+        use_case,
+        extra_argv=extra_argv,
+        tools=tools,
+        scenarios=scenarios,
+    )
     run = _new_run(
         config,
         args,
@@ -778,6 +844,7 @@ def command_run(args: argparse.Namespace) -> int:
             stage_timeout=stage_timeout,
             tools=tools,
             scenarios=scenarios,
+            approved_models=tuple(args.approve_model or ()),
         ),
         dry_run=args.dry_run,
         retry=args.retry,
@@ -877,6 +944,47 @@ def _check_reuse_source(
             from_stage=args.from_stage, to_stage=args.to_stage, reuse=reuse
         )
     except (ConfigError, RunRecordError) as exc:
+        raise SystemExit(f"error: {exc}") from exc
+
+
+def _check_execute_models(
+    args: argparse.Namespace,
+    config: ProjectsConfig,
+    use_case: UseCase | None,
+    *,
+    extra_argv: Mapping[str, Sequence[str]],
+    tools: Sequence[str],
+    scenarios: tuple[str, ...],
+) -> None:
+    """Refuse an unapproved execute model before the run record exists.
+
+    Execute resolves its settings when the stage starts, after discover,
+    generate and author and their model calls; a refused combination must
+    cost nothing and must not leave a plan-only run folder, so a dry run is
+    checked too. Building the runner starts no process and reads only the
+    profile entries the stage names.
+    """
+
+    if use_case is None:
+        return
+    stages = select_run_range(
+        config, use_case, from_stage=args.from_stage, to_stage=args.to_stage
+    )
+    if not any(stage.id == "execute" for stage in stages):
+        return
+    runner = default_registry(
+        config,
+        use_case,
+        extra_argv=extra_argv,
+        tools=tools,
+        scenarios=scenarios,
+        approved_models=tuple(args.approve_model or ()),
+    ).get("execute")
+    if runner is None:
+        return
+    try:
+        runner.resolve_models(config.stage("execute"))
+    except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
 
 

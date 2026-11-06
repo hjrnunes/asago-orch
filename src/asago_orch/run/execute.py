@@ -43,6 +43,7 @@ from jsonschema import Draft202012Validator
 from jsonschema.exceptions import best_match
 
 from asago_orch.config import (
+    DEFAULT_PROFILES_FILE,
     RUNTIME_OPENSHELL,
     RUNTIME_UNMANAGED,
     ConfigError,
@@ -81,6 +82,7 @@ from asago_orch.qualification.midojo_openshell import (
     item_timeout,
 )
 from asago_orch.qualification.midojo_package import compiled_document_path
+from asago_orch.qualification.model_profiles import ProfileNotFoundError, profile_entry
 from asago_orch.qualification.package_loader import load_artifact_package
 from asago_orch.qualification.tool_entry import (
     ToolIdentity,
@@ -130,7 +132,6 @@ _GAP_CONTRACT_VERSION = "capability-gap-v1"
 _VIOLATION_LIMIT = 200
 SUMMARY_SCHEMA = "asago-orch-execute-summary-v2"
 DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
-DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
 JUDGE_TURNS_FINAL = "final"
 # The files a compiled template holds: a tool bundle's manifest, or MiDojo's
@@ -173,6 +174,29 @@ class ToolSettings:
 
 
 @dataclass(frozen=True)
+class ModelSelection:
+    """Which profiles and models the execute stage runs the target and judge with.
+
+    ``target_default`` records that the target is the configuration's default
+    profile: it needs no judge profile and no approval, and it reads no
+    profile entry. ``judge_explicit`` records a judge the stage names, whose
+    model an approval must cover like any other model that is not the
+    configured generation model (the Gemma judge). ``approvals`` holds the
+    models the run approved, in the order given, de-duplicated: one approval
+    covers every use of that exact string and enters no fingerprint.
+    """
+
+    target_profile: str
+    target_model: str
+    target_default: bool
+    judge_profile: str
+    judge_profiles_file: Path
+    judge_model: str
+    judge_explicit: bool
+    approvals: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class ExecuteSettings:
     """Resolved paths and limits shared by every package invocation."""
 
@@ -203,6 +227,15 @@ class ExecuteSettings:
     # The projects configuration the run selected with ``--config``; None for
     # the default, which the launcher resolves the same way.
     config_path: Path | None = None
+    # The target model when the target is not the default profile, and the
+    # judge's profile and model when the stage names one; a default flow
+    # leaves them None and passes no judge flag.
+    target_model: str | None = None
+    judge_profile: str | None = None
+    judge_profiles_file: Path | None = None
+    judge_model: str | None = None
+    # The models the run approved with ``--approve-model``, in order.
+    approvals: tuple[str, ...] = ()
 
 
 @dataclass
@@ -216,6 +249,9 @@ class ExecuteRunner(StageDefaults):
     tools: Sequence[str] = ()
     # Run only these packages; empty runs every package.
     scenarios: tuple[str, ...] = ()
+    # The models the run approved with ``--approve-model``; every other model
+    # than the configured generation model must be here to run.
+    approved_models: tuple[str, ...] = ()
 
     # The launcher runs orch qualification code against the target checkout.
     # The owner repository (orch) is already in the in-process fingerprint.
@@ -258,10 +294,142 @@ class ExecuteRunner(StageDefaults):
         return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
-        """Return the model profile the launcher resolves for target and judge."""
+        """Return the model profiles the launcher resolves for target and judge.
+
+        The judge is a role of its own only when the stage names one, so a
+        default run keeps the one profile role it always had.
+        """
 
         settings = self.settings(stage)
-        return {"profile": (settings.profile, settings.profiles_file)}
+        profiles = {"profile": (settings.profile, settings.profiles_file)}
+        if (
+            settings.judge_profile is not None
+            and settings.judge_profiles_file is not None
+        ):
+            profiles["judge"] = (settings.judge_profile, settings.judge_profiles_file)
+        return profiles
+
+    def resolve_models(self, stage: Stage) -> ModelSelection:
+        """Resolve the target and judge profiles and refuse an unapproved model.
+
+        Configuration time only: it reads the profile entries the stage needs
+        and no other file, starts no process and makes no model call. A
+        default target with no judge profile reads no entry at all, so a
+        default run keeps its inputs. A target that is not the configuration's
+        default profile must name the profile that judges it; every model that
+        is not the configured generation model (the Gemma judge) must be
+        approved by its exact name.
+        """
+
+        options = stage.settings
+        target_profile = _setting(options, ("profile",), self.config.default_profile)
+        if not isinstance(target_profile, str) or not target_profile:
+            raise ConfigError("execute profile must be a non-empty string")
+        target_default = target_profile == self.config.default_profile
+        producer = self.config.repository("producer")
+        approvals = tuple(dict.fromkeys(self.approved_models))
+        judge = _setting(options, ("judge",), None)
+        if judge is None:
+            if not target_default:
+                raise ConfigError(
+                    f"execute target profile {target_profile!r} is not the "
+                    f"default profile {self.config.default_profile!r}; pass "
+                    "--execute-judge-profile <profile> to name the profile that "
+                    "judges it"
+                )
+            return ModelSelection(
+                target_profile=target_profile,
+                target_model=self.config.generation_model,
+                target_default=True,
+                judge_profile=target_profile,
+                judge_profiles_file=self._target_profiles_file(producer.path, options),
+                judge_model=self.config.generation_model,
+                judge_explicit=False,
+                approvals=approvals,
+            )
+        if not isinstance(judge, Mapping):
+            raise ConfigError("execute judge must be a mapping")
+        judge_profile = judge.get("profile")
+        if not isinstance(judge_profile, str) or not judge_profile:
+            raise ConfigError("execute judge.profile must be a non-empty string")
+        judge_profiles_file = _producer_path(
+            producer.path,
+            _setting(
+                judge,
+                ("profiles_file", "model_profiles_file"),
+                _setting(
+                    options,
+                    ("profiles_file", "model_profiles_file"),
+                    DEFAULT_PROFILES_FILE,
+                ),
+            ),
+            "judge profiles_file",
+        )
+        target_model = self.config.generation_model
+        if not target_default:
+            target_model = self._profile_model(
+                self._target_profiles_file(producer.path, options), target_profile
+            )
+            self._refuse_unapproved(target_model, target_profile, approvals)
+        judge_model = self._profile_model(judge_profiles_file, judge_profile)
+        self._refuse_unapproved(judge_model, judge_profile, approvals)
+        return ModelSelection(
+            target_profile=target_profile,
+            target_model=target_model,
+            target_default=target_default,
+            judge_profile=judge_profile,
+            judge_profiles_file=judge_profiles_file,
+            judge_model=judge_model,
+            judge_explicit=True,
+            approvals=approvals,
+        )
+
+    def _target_profiles_file(
+        self, producer_root: Path, options: Mapping[str, Any]
+    ) -> Path:
+        """Return the target's profiles file, relative to the producer checkout."""
+
+        return _producer_path(
+            producer_root,
+            _setting(
+                options,
+                ("profiles_file", "model_profiles_file"),
+                DEFAULT_PROFILES_FILE,
+            ),
+            "profiles_file",
+        )
+
+    def _profile_model(self, profiles_file: Path, profile: str) -> str:
+        """Return one profile entry's model, naming only the profile and file.
+
+        The entry holds endpoints and keys, so a refusal never quotes a value.
+        """
+
+        try:
+            entry = profile_entry(
+                profiles_file,
+                profile,
+                missing=f"model profile {profile!r} has no entry in {profiles_file}",
+            )
+        except ProfileNotFoundError as exc:
+            raise ConfigError(str(exc)) from None
+        except ValueError as exc:
+            raise ConfigError(
+                f"cannot read model profile {profile!r} from {profiles_file}: {exc}"
+            ) from None
+        return entry["model"]
+
+    def _refuse_unapproved(
+        self, model: str, profile: str, approvals: tuple[str, ...]
+    ) -> None:
+        """Refuse a model that is neither the Gemma judge nor approved by name."""
+
+        if model == self.config.generation_model or model in approvals:
+            return
+        raise ConfigError(
+            f"model {model!r} (profile {profile}) is not approved; pass "
+            f"--approve-model {model}"
+        )
 
     def settings(
         self, stage: Stage, ledger: RunRecord | None = None
@@ -294,9 +462,7 @@ class ExecuteRunner(StageDefaults):
             if hooks.runtime_options is None and gaps.get(tool) is None:
                 raise ConfigError(f"{tool} has no {entry.runtime} runtime")
         options = stage.settings
-        profile = _setting(options, ("profile",), self.config.default_profile)
-        if not isinstance(profile, str) or not profile:
-            raise ConfigError("execute profile must be a non-empty string")
+        selection = self.resolve_models(stage)
         timeout = _item_timeout(options, "execute", DEFAULT_ITEM_TIMEOUT_S)
         launcher = _execute_launcher(options)
         judge_turns = _judge_turns(options)
@@ -305,16 +471,8 @@ class ExecuteRunner(StageDefaults):
             orch_root=orch.path,
             launcher=launcher,
             target=self.use_case.target.key,
-            profile=profile,
-            profiles_file=_producer_path(
-                producer.path,
-                _setting(
-                    options,
-                    ("profiles_file", "model_profiles_file"),
-                    DEFAULT_PROFILES_FILE,
-                ),
-                "profiles_file",
-            ),
+            profile=selection.target_profile,
+            profiles_file=self._target_profiles_file(producer.path, options),
             target_root=target_repository.path,
             target_python=target_repository.interpreter,
             tools=tools,
@@ -340,6 +498,13 @@ class ExecuteRunner(StageDefaults):
             config_path=(
                 self.config.source.resolve() if self.config.explicit_source else None
             ),
+            target_model=None if selection.target_default else selection.target_model,
+            judge_profile=selection.judge_profile if selection.judge_explicit else None,
+            judge_profiles_file=(
+                selection.judge_profiles_file if selection.judge_explicit else None
+            ),
+            judge_model=selection.judge_model if selection.judge_explicit else None,
+            approvals=selection.approvals,
         )
 
     def _selected_tool(self) -> tuple[str, ...]:
@@ -447,7 +612,11 @@ class ExecuteRunner(StageDefaults):
             "--gateway-config-name",
             settings.gateway_config_name,
             "--generation-model",
-            settings.generation_model,
+            (
+                settings.target_model
+                if settings.target_model is not None
+                else settings.generation_model
+            ),
             *(
                 ("--config", str(settings.config_path))
                 if settings.config_path is not None
@@ -466,6 +635,29 @@ class ExecuteRunner(StageDefaults):
                 else ()
             ),
             *_runtime_argv(tool_settings, image_id),
+            # A named judge adds its three flags together; a default flow adds
+            # none, so its argv stays as it was.
+            *(
+                (
+                    "--judge-profile",
+                    settings.judge_profile,
+                    "--judge-profiles-file",
+                    str(settings.judge_profiles_file),
+                    "--judge-model",
+                    settings.judge_model,
+                )
+                if (
+                    settings.judge_profile is not None
+                    and settings.judge_profiles_file is not None
+                    and settings.judge_model is not None
+                )
+                else ()
+            ),
+            *(
+                part
+                for model in settings.approvals
+                for part in ("--approve-model", model)
+            ),
         )
 
     def plan(self, stage: Stage, ledger: RunRecord) -> tuple[str, ...]:
@@ -1367,6 +1559,7 @@ make_execute_runner = ExecuteRunner
 __all__ = [
     "ExecuteRunner",
     "ExecuteSettings",
+    "ModelSelection",
     "ToolSettings",
     "SUMMARY_FILENAME",
     "make_execute_runner",
