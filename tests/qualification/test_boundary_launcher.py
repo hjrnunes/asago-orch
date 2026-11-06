@@ -46,9 +46,12 @@ class _JudgeUpstream(BaseHTTPRequestHandler):
     authorizations: list[str] = []
 
     def do_POST(self) -> None:
-        self.rfile.read(int(self.headers["Content-Length"]))
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         type(self).authorizations.append(self.headers["Authorization"])
-        body = json.dumps(completion_body('{"verdict": "contradicted"}', "m"))
+        # Answer with the model the request named, as the provider does.
+        body = json.dumps(
+            completion_body('{"verdict": "contradicted"}', request.get("model"))
+        )
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -113,7 +116,8 @@ class _NetworkAdapter(FakeAdapter):
             api_key=self.environments[-1][fresh.JUDGE_CLIENT_KEY_ENV],
             max_retries=0,
         ).chat.completions.create(
-            model="m", messages=[{"role": "user", "content": "judge this"}]
+            model=self.values["judge_model"],
+            messages=[{"role": "user", "content": "judge this"}],
         )
         super()._garak(bundle)
 

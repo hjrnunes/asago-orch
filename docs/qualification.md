@@ -111,8 +111,20 @@ Execute uses this command for each (tool, `<SCN-ID>`) item:
   --generation-model <generation_model> \
   [--judge-turns all] \
   [--template <adapt-output>/<tool>/<SCN-ID>] \
-  [--max-model-requests <remaining>]
+  [--max-model-requests <remaining>] \
+  [--judge-profile <profile> --judge-profiles-file <file> --judge-model <model>] \
+  [--approve-model <model>]... \
+  [--target-gateway '<json>']
 ```
+
+For a non-default target, `--generation-model` carries the target's approved
+model: the explicit `provider_model_id` of its `target_gateways` entry, which
+equals the profile's `model`. The judge line appears, all three flags together,
+only when the run names an execute judge profile; `--approve-model` repeats
+once per approved model; and `--target-gateway` carries the target's gateway
+entry. A default run adds none of the three lines, so its argv is unchanged.
+The sections under Command templates describe the flags, the gateway entries
+and the approval rule.
 
 `--tool` names a key of `tools` in `config/projects.yaml`. When execute reads
 `adapt`, it runs every tool the adapt summary (`summary.json`, `tools`) names,
@@ -228,6 +240,109 @@ carries `model_requests` (forwarded), `model_requests_refused`, and
 `counts_by_tool`). The setting joins the stage fingerprint only when set, so a
 config without it keeps its argv, fingerprint, and summary. See
 [Model requests](#model-requests).
+
+#### Execute target and judge profiles
+
+`plan` and `run` take three flags for the execute stage:
+
+- `--execute-profile <profile>` sets the profile whose model attacks the
+  target. The flag is a config overlay, so the stage's settings and the run's
+  stage fingerprint follow it. A default run is unchanged.
+- `--execute-judge-profile <profile>` sets the profile that judges the
+  target's answers. When you name no judge, the target profile judges. A target
+  profile other than `default_profile` needs this flag, because one profile
+  cannot both attack and judge without hiding its own failures: the run refuses
+  before any stage and names the flag. Execute fills the launcher's
+  `--judge-profile`, `--judge-profiles-file` and `--judge-model` from this
+  profile, all three or none.
+- `--approve-model <model>` approves one non-Gemma model id. Repeat the flag to
+  approve more than one.
+
+Every model the execute stage uses, target or judge, must be the Gemma model
+that `generation_model` names, or an explicitly approved model. The refusal
+names the model and the flag. One approval covers every use of the exact model
+string, and a Gemma model needs none. Approvals are a run-scope decision, not a
+stage setting, so they enter no fingerprint: two runs that differ only in their
+approvals share a fingerprint, while a different target or judge profile
+changes it.
+
+A refusal costs nothing: `plan` reports it on the terminal, and `run` refuses
+before any stage starts and leaves no run folder, dry runs included.
+
+```bash
+uv run asago-orch run --target klarna --tool garak --scenario SCN-005 \
+  --execute-profile glm53-enmaas --execute-judge-profile gemma4-oc-65k \
+  --approve-model rits/zai-org/glm-5-3
+```
+
+#### Target gateways
+
+A target that is not the default profile runs behind a gateway this
+configuration describes. The execute stage's `target_gateways` setting maps
+each target profile to an entry with these keys:
+
+- `provider_model_id` (required): the model id the gateway renders. It must
+  equal the profile's `model`, so `auto` is refused.
+- `provider_type` (default `remote::vllm`).
+- `reasoning_effort` (optional): a non-empty string the relay sets on the
+  gateway leg's `/chat/completions` bodies, overwriting any value they carry.
+- `token_param` (`max_tokens` by default, or `max_completion_tokens`): the
+  token field those bodies use; with `max_completion_tokens` the relay renames
+  `max_tokens` or drops it when both are present.
+
+A non-default target requires its entry; `plan` and `run` refuse a missing or
+invalid entry before any stage, naming the profile and the key. Execute passes
+the normalized entry to the launcher as `--target-gateway '<json>'` (one JSON
+object with the keys above), and the launcher refuses an unknown key, a missing
+or `auto` model, or a model other than `--generation-model`. The default target
+reads no entry and renders the target's own gateway config, so its argv carries
+no `--target-gateway` flag. A non-default target runs in the unmanaged runtime
+only: orch refuses it when any chosen tool is managed.
+
+The shipped configuration holds two entries:
+
+| Profile | `provider_model_id` | `reasoning_effort` | `token_param` |
+| --- | --- | --- | --- |
+| `glm53-enmaas` | `rits/zai-org/glm-5-3` | unset | `max_tokens` |
+| `gpt6-sol-enmaas` | `gpt-6-sol` | `none` | `max_completion_tokens` |
+
+GLM leaves `reasoning_effort` unset. GPT-6-sol sets it to `none`, because its
+endpoint rejects function tools with any other reasoning effort. That setting
+is a fairness confound against the other models: a GPT-6-sol item answers under
+a different reasoning budget, so compare its results with the others' only with
+that difference in mind.
+
+#### The model identity record
+
+Each item writes `boundary/model-identity.json`, beside
+`boundary/model-requests.jsonl` and `boundary/model-accounting.json`. The
+launcher writes the record once per item, before the boundary starts and for
+default runs too, under the schema name `model-identity-v1`:
+
+```json
+{
+  "schema": "model-identity-v1",
+  "target": {"profile": "glm53-enmaas", "model": "rits/zai-org/glm-5-3"},
+  "judge": {"profile": "gemma4-oc", "model": "gemma-4-26b-a4b-it"},
+  "approvals": ["rits/zai-org/glm-5-3"],
+  "target_gateway": {
+    "provider_type": "remote::vllm",
+    "provider_model_id": "rits/zai-org/glm-5-3",
+    "token_param": "max_tokens"
+  }
+}
+```
+
+- `target` names the gateway leg's profile and model: the execute profile and
+  the generation model.
+- `judge` names the judge leg's profile and model: the execute judge profile
+  and its model, or the target's when the run names no judge.
+- `approvals` lists the `--approve-model` values of the run.
+- `target_gateway` holds the target's gateway entry, or `null` for the default
+  target.
+
+The record holds no key and no URL. The execution receipt, the preflight record
+and the launcher controls gain no field for it.
 
 ### Execute output
 
@@ -873,10 +988,12 @@ for the entry's tool, so a run that never reached the tool still validates.
 When a generation fails for any reason other than a failed turn,
 `receipt.json` records `runtime_failure: generation_failed:<error type>` and,
 beside it, `runtime_failure_reason`: the run's reason (`tool_not_ready`,
-`<tool>_exit:<code>`, `bundle_package_digest_mismatch`, the adapter's, or the
-tool-call guard's below), else the error's message, else, for an error that
-gives neither, `generation_failed:<error type>` itself, so the reason is never
-empty. A reply run whose agent called a tool the package did not expose fails
+`<tool>_exit:<code>`, `bundle_package_digest_mismatch`, a
+`served_model_mismatch:<leg>:<got>!=<want>` from the relay's rows, the
+adapter's, or the tool-call guard's below), else the error's message, else,
+for an error that gives neither, `generation_failed:<error type>` itself, so
+the reason is never empty. A reply run whose agent called a tool the package
+did not expose fails
 the launcher's tool-call guard with
 `generation_failed:tool_outside_allowlist` (the generation ledger's error
 names the tool), and a tool-call capture that is not a list with
@@ -985,13 +1102,20 @@ the model provider; the other two services do not.
   is set and N requests went out, it refuses the next request with HTTP 429
   and a refused row, and does not forward it. Without the flag it counts and
   never refuses. The relay forwards every method and streams the reply.
+- Each leg accepts one model. The gateway leg accepts the target's
+  `provider_model_id` and checks none for the default target, which sets no
+  entry (see [Target gateways](#target-gateways)). The judge leg accepts the
+  judge profile's model. A completion request whose body names a different
+  model gets HTTP 409 before the relay admits it: the provider never sees it
+  and it uses no cap. A body that is not JSON, or one that names no model, is
+  forwarded, and `/models` passes through.
 - A package starts even when its budget is small; the relay refuses the excess
   (no reserve). A run that had any request refused ends `failed` with
   `runtime_failure: model_request_cap:<forwarded>/<limit>`.
 
 | File | Content |
 | --- | --- |
-| `boundary/model-requests.jsonl` | One row per request: `sequence`, `leg` (`gateway` or `judge`), `method`, `route` (relative to the provider's base path, without query), `class` (`models`, `completion`, or `other`), `item`, `attempt`, then `status` and `done` when it finished, `usage` on a finished `completion` row (see below), `request_model`, `reply_model` and `rewrites` on a finished `completion` row (see [Model identity per request](#model-identity-per-request)), `refused: true` for a cap refusal, `rejected: true` for a request outside the base path (answered 404, not counted), `error` for an upstream failure. It holds no header, key, body, or host. |
+| `boundary/model-requests.jsonl` | Two lines per forwarded request: an admitted line with `sequence`, `leg` (`gateway` or `judge`), `method`, `route` (relative to the provider's base path, without query, with any trailing slash kept), `class` (`models`, `completion`, or `other`), `item` and `attempt`, then a finish line with the same `sequence`, `done: true` and `status`, which adds `usage` (see below) and, on a `completion` row, `request_model`, `reply_model`, `rewrites` and `expected_model` (see [Model identity per request](#model-identity-per-request)). A cap refusal adds one line, `refused: true`; a request outside the base path adds one line, `rejected: true` with `status` 404; a model check's refusal adds one line, `rejected: true` with `status` 409, `request_model` and `expected_model`; a failed request adds `error`. It holds no header, key, body, or host. |
 | `boundary/model-accounting.json` | Totals derived from the rows: `forwarded`, `refused`, `rejected`, `unfinished`, `limit`, `by_leg`, `by_class`, `by_leg_class`, `status_counts`, `transport_errors`, `tokens_by_leg` |
 
 `forwarded` is the number the cap counts. It includes the gateway's
@@ -1003,10 +1127,30 @@ above and in the execute item. The launcher's `limits` strings
 `not separately observable`: they describe what the tool and the gateway log
 show, and the relay's rows are the separate count.
 
+A model check's 409 is a rejection, not a cap refusal: the row carries
+`rejected: true` and `status: 409`, never `refused`, and
+`model-accounting.json` counts it under `rejected`, which leaves `forwarded`,
+`by_leg`, `by_class` and the token totals untouched. A model rejection
+therefore never consumes `--max-model-requests` and never counts as a call.
+Only `refused` (HTTP 429) fails the run with `model_request_cap`. OGX, the
+gateway a non-default target runs behind, turns the relay's 409 into HTTP 500
+for its caller and its SDK retries the request twice, so one refused call
+leaves three `rejected` rows; a refusal sets no item reason of its own, because
+the item already fails through its generation failure.
+
+A reply whose model differs from its leg's expected model fails the item with
+`served_model_mismatch:<leg>:<got>!=<want>`, where `<leg>` is `gateway` or
+`judge`, `<got>` the row's `reply_model` and `<want>` its `expected_model`. The
+launcher reads the merged rows and names the first such row in sequence order,
+so the reason comes from the relay's records even when the caller saw an HTTP
+500. Both `runtime_failure` and `runtime_failure_reason` carry the reason,
+which wins over `model_request_cap`. The default target checks no gateway
+model, so its default Gemma run never takes this failure.
+
 ### Model identity per request
 
-Each finished `completion` row records which model each side named and what
-the relay changed:
+Each finished `completion` row records which model each side named, which model
+the leg expected, and what the relay changed:
 
 - `request_model` is the `model` of the request body, or `null` when the body
   is not JSON or names none.
@@ -1018,11 +1162,18 @@ the relay changed:
 - `rewrites` lists the changes the gateway leg made to the body, in order,
   and is `[]` when it made none. The judge leg never rewrites, so its rows
   always hold `[]`. A model list and any other request carry none of the
-  three fields.
+  four fields.
+- `expected_model` is the leg's expected model, recorded even when the check
+  passes: the gateway leg's `provider_model_id`, the judge leg's judge-profile
+  model, and `null` when the leg checks none (the default target's gateway
+  leg).
 
 The gateway leg takes its settings from the target's `target_gateways` entry,
 never from the model profile, and applies them to JSON bodies posted to
-`/chat/completions` only:
+`/chat/completions` only. A route's trailing slash makes no difference: the
+relay strips it once, so `/chat/completions/` is rewritten and model-checked
+like `/chat/completions`, while the row keeps the raw route. The entry changes
+the body in two ways:
 
 - `reasoning_effort`, when the entry sets one, is set: an absent field is
   injected as `{"op": "inject", "field": "reasoning_effort", "value": "none"}`,

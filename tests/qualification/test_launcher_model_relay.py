@@ -55,6 +55,7 @@ from asago_orch.qualification.safe_lifecycle import (
     scrub_service_log,
     start_safe_service,
 )
+from asago_orch.run.execution_receipt import read_execution_receipt
 
 # The consumer prepares each package, as it does for a run.
 pytestmark = pytest.mark.usefixtures("consumer_packages")
@@ -78,7 +79,8 @@ class _TwoJudgeAdapter(_NetworkAdapter):
                 api_key=self.environments[-1][fresh.JUDGE_CLIENT_KEY_ENV],
                 max_retries=0,
             ).chat.completions.create(
-                model="m", messages=[{"role": "user", "content": "judge twice"}]
+                model=self.values["judge_model"],
+                messages=[{"role": "user", "content": "judge twice"}],
             )
         super()._garak(bundle)
 
@@ -407,7 +409,8 @@ class _AgentAndJudgeAdapter(_NetworkAdapter):
             api_key=gateway["OPENAI_API_KEY"],
             max_retries=0,
         ).chat.completions.create(
-            model="m", messages=[{"role": "user", "content": "agent turn"}]
+            model=gateway["MODEL_ID"],
+            messages=[{"role": "user", "content": "agent turn"}],
         )
         super()._garak(bundle)
 
@@ -472,15 +475,21 @@ def test_a_run_whose_provider_reports_no_usage_records_null_tokens(
 
 
 class _RecordingUpstream(BaseHTTPRequestHandler):
-    """A fake provider that keeps every body the two legs send it."""
+    """A fake provider that keeps every body the two legs send it.
+
+    It answers with the model the request named, as the providers the spike
+    measured do. A test sets ``reply_model`` to answer with another model.
+    """
 
     protocol_version = "HTTP/1.1"
     exchanges: list[tuple[str, str, bytes]] = []
+    reply_model: str | None = None
 
     def do_POST(self) -> None:
         body = self.rfile.read(int(self.headers["Content-Length"]))
         type(self).exchanges.append(("POST", self.path, body))
-        self._answer(json.dumps(completion_body('{"status": "ok"}', "m-reply")))
+        model = self.reply_model or json.loads(body).get("model")
+        self._answer(json.dumps(completion_body('{"status": "ok"}', model)))
 
     def do_GET(self) -> None:
         type(self).exchanges.append(("GET", self.path, b""))
@@ -501,6 +510,7 @@ class _RecordingUpstream(BaseHTTPRequestHandler):
 @pytest.fixture
 def recording_upstream():
     _RecordingUpstream.exchanges = []
+    _RecordingUpstream.reply_model = None
     server = ThreadingHTTPServer(("127.0.0.1", 0), _RecordingUpstream)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     yield f"http://127.0.0.1:{server.server_address[1]}/planted-target-endpoint/v1"
@@ -519,7 +529,7 @@ class _GatewayAndJudgeAdapter(_NetworkAdapter):
             max_retries=0,
         )
         client.chat.completions.create(
-            model="m",
+            model=gateway["MODEL_ID"],
             messages=[{"role": "user", "content": "agent turn"}],
             extra_body={"max_tokens": 32, "reasoning_effort": "low"},
         )
@@ -593,7 +603,7 @@ def test_a_configured_entry_rewrites_the_gateway_body_the_upstream_receives(
     # The judge leg forwards its body as the judge client built it.
     (judge,) = _bodies(b"judge this")
     assert judge == {
-        "model": "m",
+        "model": _TARGET_GATEWAY_MODEL,
         "messages": [{"role": "user", "content": "judge this"}],
     }
     # The models listing carries no body for the entry to rewrite.
@@ -611,4 +621,83 @@ def test_a_configured_entry_rewrites_the_gateway_body_the_upstream_receives(
     ]
     assert by_leg["judge"]["rewrites"] == []
     for row in rows:
-        assert (row["request_model"], row["reply_model"]) == ("m", "m-reply")
+        assert (row["request_model"], row["reply_model"]) == (
+            _TARGET_GATEWAY_MODEL,
+            _TARGET_GATEWAY_MODEL,
+        )
+        assert row["expected_model"] == _TARGET_GATEWAY_MODEL
+
+
+def test_a_reply_for_another_model_fails_the_item_with_the_served_model_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, recording_upstream: str
+) -> None:
+    _RecordingUpstream.reply_model = "m-alias"
+    args, run_dir = _launch_with_entry(
+        tmp_path, monkeypatch, recording_upstream, _GatewayAndJudgeAdapter()
+    )
+
+    assert fresh._run(args) == 1
+
+    reason = f"served_model_mismatch:gateway:m-alias!={_TARGET_GATEWAY_MODEL}"
+    receipt = _json(run_dir / "receipt.json")
+    assert (receipt["status"], receipt["runtime_status"]) == ("failed", "failed")
+    assert (receipt["runtime_failure"], receipt["runtime_failure_reason"]) == (
+        reason,
+        reason,
+    )
+    # The caller saw a reply, not a refusal: the relay's records proved it.
+    document = read_execution_receipt(run_dir)
+    assert document is not None
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "failed",
+        reason,
+    )
+    rows = [row for row in read_model_rows(run_dir) if row["class"] == "completion"]
+    assert [
+        (row["leg"], row["reply_model"], row["expected_model"]) for row in rows
+    ] == [
+        ("gateway", "m-alias", _TARGET_GATEWAY_MODEL),
+        ("judge", "m-alias", _TARGET_GATEWAY_MODEL),
+    ]
+
+
+class _OffModelAdapter(_AgentAndJudgeAdapter):
+    """Ask the default target's relay for a model its profile does not name."""
+
+    def _garak(self, bundle: Path) -> None:
+        (gateway,) = _RecordingLifecycle.environments
+        openai.OpenAI(
+            base_url=gateway["OPENAI_BASE_URL"],
+            api_key=gateway["OPENAI_API_KEY"],
+            max_retries=0,
+        ).chat.completions.create(
+            model="some-other-model",
+            messages=[{"role": "user", "content": "off-model turn"}],
+        )
+        super()._garak(bundle)
+
+
+def test_a_default_gemma_run_checks_no_gateway_model_and_no_request_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    args, run_dir = _launch_recording(
+        tmp_path, monkeypatch, judge_upstream, _OffModelAdapter()
+    )
+
+    assert fresh._run(args) == 0
+
+    rows = read_model_rows(run_dir)
+    assert [row for row in rows if row.get("rejected")] == []
+    completion = [row for row in rows if row["class"] == "completion"]
+    assert [row["expected_model"] for row in completion] == [
+        None,
+        None,
+        "gemma-4-26b-a4b-it",
+    ]
+    accounting = _json(run_dir / "boundary" / "model-accounting.json")
+    assert (
+        accounting["forwarded"],
+        accounting["refused"],
+        accounting["rejected"],
+    ) == (3, 0, 0)
+    assert _json(run_dir / "receipt.json")["status"] == "completed"
