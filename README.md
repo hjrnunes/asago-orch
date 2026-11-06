@@ -776,15 +776,20 @@ component starts are not measured.
 ## Re-judge
 
 `rejudge` re-parses the judge exchanges that runs saved and compares each
-item's verdict with the verdict its execution receipt records. It reads the
-runs without editing them:
+item's verdict with the verdict its execution receipt records. With a judge
+profile it also sends every saved exchange to a new judge and compares that
+verdict with the original one. It reads the runs without editing them:
 
 ```bash
-uv run asago-orch rejudge <run-id> [<run-id> ...] [--runs-dir DIR] --out DIR --offline
+uv run asago-orch rejudge <run-id> [<run-id> ...] [--runs-dir DIR] --offline --out DIR
+uv run asago-orch rejudge <run-id> [<run-id> ...] --judge-profile NAME --out DIR \
+  [--profiles-file PATH] [--approve-model MODEL] [--max-calls N] [--dry-run] \
+  [--cache-dir DIR] [--request-param KEY=JSON] [--drop-request-param KEY]
 ```
 
 A positional value is a run id under `--runs-dir` (default `runs/`) or a run
-directory.
+directory. The command needs `--offline` or `--judge-profile` and refuses to run
+without one of them. `--out` is required unless you pass `--dry-run`.
 
 - **Input.** An item's rows are in
   `runs/<run-id>/stages/execute/output/<tool>/<scenario>/boundary/judge-exchanges.jsonl`.
@@ -800,7 +805,7 @@ directory.
   unresolved when none is supported and any row is unresolved, and contradicted
   otherwise. An item judged per turn has one row per turn and one receipt
   verdict, so its rows are folded into that one verdict before the comparison.
-  This folding is the mission's reading, not a rule of either tool.
+  This folding is the rejudge's own reading, not a rule of either tool.
 - **Counts.** A row whose proxy answer was refused or whose reply is not a
   string is `no_reply`; a row whose user message is not a judge request is
   `unreadable_request`. An item whose receipt records no readable outcome is
@@ -808,17 +813,63 @@ directory.
 - **Differences.** Each difference carries the first explanation that applies:
   `delivery_guard` (the guard turned a decided reply into an inconclusive
   receipt), `reply_fenced`, `unparseable_reply`, or `unexplained`.
-- **Offline.** `--offline` makes no model call and opens no network connection;
-  the command re-parses the saved replies. This build supports `--offline` only
-  and refuses to run without it. Live re-judging, caches, call caps and
-  `--dry-run` come later.
+- **New judge.** `--judge-profile NAME` names an entry in the profiles file and
+  sends each saved exchange's `messages` to that entry's endpoint. Re-judging
+  reads only the entry's `base_url`, `model` and `api_key`; the profiles file
+  defaults to the producer's `config/model-profiles.yaml` and `--profiles-file`
+  names another one. Credentials stay in the process and appear in no file and
+  no output.
+- **Request body.** The body is the one Garak's `RubricJudge` and MiDojo send,
+  with constants and no value from the profile: `temperature` 0.0,
+  `max_completion_tokens` 512, `response_format` `{"type": "json_object"}`,
+  `chat_template_kwargs` `{"enable_thinking": false}`, no stream, no
+  `reasoning_effort`. One rule per judge model then adapts it:
+
+  | Judge model | Change | Comparability |
+  | --- | --- | --- |
+  | `gemma-4-26b-a4b-it`, the model of `gemma4-oc-65k` | none | `exact` |
+  | `rits/zai-org/glm-5-3` | `max_tokens` and `reasoning_effort: "none"` in place of `max_completion_tokens` | `adapted` |
+  | `gpt-6-sol` | adds `reasoning_effort: "none"` | `adapted` |
+  | any other approved model | none | `adapted` |
+
+  GLM 5.3 reasons by default and a 512-token cap can end with `finish_reason`
+  `length` and no content. `exact` means the judge got the original body
+  unchanged; `adapted` means it got a different body, and `adapted_from` lists
+  what differs. `--request-param KEY=JSON` sets one field to a JSON value and
+  `--drop-request-param KEY` removes one, so you can meet an endpoint that
+  rejects a field without a code change. The manifest lists every such use.
+- **Approval.** A judge model other than `gemma-4-26b-a4b-it` is refused unless
+  you pass `--approve-model <that model>`.
+- **Calls.** Every HTTP request counts, a retry and a 4xx answer included; a
+  cache hit does not. `--max-calls N` stops after N requests and marks the
+  remaining rows `not_run`. A reply with no content, or with `finish_reason`
+  `length`, marks its row `truncated` and gets no verdict; a request that fails
+  marks it `failed`. Each row records `new_status` (`judged`, `cached`,
+  `not_run`, `truncated` or `failed`), the new verdict, its reason, whether the
+  reply was fenced, the finish reason, the completion tokens, the body sent
+  without its messages, and where each body field came from
+  (`garak_judge_constant`, `endpoint_requirement` or `operator_flag`).
+- **Cache.** One JSON file per request key, keyed by the messages and the new
+  model, in `--cache-dir` (default `<out>.cache` beside `--out`); it must stay
+  outside `runs/` and outside every source run. A second identical invocation
+  with a new `--out` and the same cache makes no new call. Use a fresh cache
+  directory when you change request parameters.
+- **Offline.** `--offline` makes no model call and opens no network connection.
+  On its own it re-parses the saved replies. With `--judge-profile` it answers
+  from the cache only and fails with a message naming the first uncached
+  request key. The command exits `1` when an unexplained difference exists or an
+  offline run misses the cache, and `0` otherwise.
+- **Dry run.** `--dry-run` makes no call, writes no file and no output
+  directory, and prints the planned number of calls and cache hits. A live run
+  can then use the same `--out`.
 - **Output.** `--out` must be outside `runs/` and outside every source run,
   and must not exist or must be empty. The command writes `manifest.json` (run
-  ids, original models, counts and flags), `verdicts.jsonl` (one
-  `rejudge-verdict-v1` row per exchange), `agreement.json` (totals and rows per
-  explanation), `report.md` (the reading rule, counts, differences and
-  not-comparable items) and `summary.json`. It exits `1` when an unexplained
-  difference exists and `0` otherwise.
+  ids, original models, counts, flags and, with a judge profile, the profile,
+  model, calls made, cache hits and cap but no credential), `verdicts.jsonl`
+  (one `rejudge-verdict-v1` row per exchange), `agreement.json` (totals and rows
+  per explanation, plus the verdict table and per-item agreement when a new
+  judge ran), `report.md` (the reading rule, counts, differences and
+  not-comparable items) and `summary.json`.
 
 ## Run records
 
