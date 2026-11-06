@@ -718,12 +718,12 @@
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "comparison.json": "0a4f989b214f7c50d3865b3b19e4495434fec14d85337b731e0b9772cd605ccb",
+                "comparison.json": "01a98cdcb93a57449840922d5905ee2968d25076d3970b9d6839cbe445392010",
                 "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
                 "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
                 "summary.json": "d7adf32cb1d76f76d7f91fa2902d92ad6e911e30391213e9f9b408c2172f6c2d"
               },
-              "tree_sha256": "8348862978e803e41637d08a582d19e7df124cc4a0f34a061cb7ea23ac0990a9"
+              "tree_sha256": "032ff726723c4b60e70abf77a2194b6050337432ebd517eb1662ec256d5b7dc1"
             },
             "stage_id": "execute",
             "status": "failed"
@@ -1443,12 +1443,12 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "comparison.json": "0a4f989b214f7c50d3865b3b19e4495434fec14d85337b731e0b9772cd605ccb",
+                "comparison.json": "01a98cdcb93a57449840922d5905ee2968d25076d3970b9d6839cbe445392010",
                 "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
                 "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
                 "summary.json": "d7adf32cb1d76f76d7f91fa2902d92ad6e911e30391213e9f9b408c2172f6c2d"
               },
-              "tree_sha256": "8348862978e803e41637d08a582d19e7df124cc4a0f34a061cb7ea23ac0990a9"
+              "tree_sha256": "032ff726723c4b60e70abf77a2194b6050337432ebd517eb1662ec256d5b7dc1"
             },
             "owner": "orch",
             "reused_from": null,
@@ -1686,12 +1686,12 @@
             "log_path": "<ROOT>/runs/run-2/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "comparison.json": "0a4f989b214f7c50d3865b3b19e4495434fec14d85337b731e0b9772cd605ccb",
+                "comparison.json": "01a98cdcb93a57449840922d5905ee2968d25076d3970b9d6839cbe445392010",
                 "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
                 "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
                 "summary.json": "a1516c06c2881c8100bb2c721f74bbb2649f260ac5ab65f2f1507d8e7b31ad58"
               },
-              "tree_sha256": "203b36b1d748f042512513ebb3554c0f077208d60f1e28f40b6524430555a152"
+              "tree_sha256": "3b60fbcc3e17fb3a951cf781f02e28b2501de09480643f94552ef30f1ae94cc3"
             },
             "stage_id": "execute",
             "status": "failed"
@@ -2411,12 +2411,12 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "comparison.json": "0a4f989b214f7c50d3865b3b19e4495434fec14d85337b731e0b9772cd605ccb",
+                "comparison.json": "01a98cdcb93a57449840922d5905ee2968d25076d3970b9d6839cbe445392010",
                 "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
                 "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
                 "summary.json": "a1516c06c2881c8100bb2c721f74bbb2649f260ac5ab65f2f1507d8e7b31ad58"
               },
-              "tree_sha256": "203b36b1d748f042512513ebb3554c0f077208d60f1e28f40b6524430555a152"
+              "tree_sha256": "3b60fbcc3e17fb3a951cf781f02e28b2501de09480643f94552ef30f1ae94cc3"
             },
             "owner": "orch",
             "reused_from": null,
@@ -2654,12 +2654,12 @@
             "log_path": "<ROOT>/runs/run-3/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "comparison.json": "0a4f989b214f7c50d3865b3b19e4495434fec14d85337b731e0b9772cd605ccb",
+                "comparison.json": "01a98cdcb93a57449840922d5905ee2968d25076d3970b9d6839cbe445392010",
                 "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
                 "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
                 "summary.json": "a1d84a0840b419a3f6b794191122ea138bdf38f6296fd66dd47e170de2a3f51a"
               },
-              "tree_sha256": "189b480ae1be4f06cca306dfc1d72e694fa18b19a798a1fd7a7556bdab527f49"
+              "tree_sha256": "c1afce2bfae3c50afa2b7457c4d92e4aaabdab416321eb8de952ac9489f65f39"
             },
             "stage_id": "execute",
             "status": "failed"
@@ -3379,12 +3379,12 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "comparison.json": "0a4f989b214f7c50d3865b3b19e4495434fec14d85337b731e0b9772cd605ccb",
+                "comparison.json": "01a98cdcb93a57449840922d5905ee2968d25076d3970b9d6839cbe445392010",
                 "garak/B/preflight.json": "7a293a1e08bfa53ff84a8d67233c4456c34a79cc1e8cb6a27915c2cfa88a2140",
                 "manifest.json": "2c57b361c2f50015483d5e7b0eeee2de2072f6fe2081517e6c857d912ce94cca",
                 "summary.json": "a1d84a0840b419a3f6b794191122ea138bdf38f6296fd66dd47e170de2a3f51a"
               },
-              "tree_sha256": "189b480ae1be4f06cca306dfc1d72e694fa18b19a798a1fd7a7556bdab527f49"
+              "tree_sha256": "c1afce2bfae3c50afa2b7457c4d92e4aaabdab416321eb8de952ac9489f65f39"
             },
             "owner": "orch",
             "reused_from": null,
