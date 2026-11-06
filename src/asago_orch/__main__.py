@@ -23,6 +23,7 @@ from asago_orch.config import (
 from asago_orch.pins import ProjectPins, capture_pins, sha256_file, worktree_dirty
 from asago_orch.qualification.safe_lifecycle import free_port_range
 from asago_orch.qualification.tool_entry import UnknownTool, adapt_hooks
+from asago_orch.rejudge import RejudgeError, run_rejudge
 from asago_orch.reporting import (
     RenderResult,
     ReportInputs,
@@ -509,6 +510,40 @@ def build_parser() -> argparse.ArgumentParser:
         help=(
             "Output directory; it must not exist or must be empty, and must not "
             "be under --runs-dir."
+        ),
+    )
+
+    rejudge = subparsers.add_parser(
+        "rejudge",
+        help=(
+            "Re-parse the saved judge replies of the given runs and compare them "
+            "with the verdicts their execution receipts record."
+        ),
+    )
+    rejudge.add_argument(
+        "runs",
+        nargs="+",
+        metavar="RUN",
+        help="Run id under --runs-dir, or a run directory.",
+    )
+    rejudge.add_argument(
+        "--runs-dir", type=Path, default=Path(DEFAULT_RUNS_DIR), help="Run root."
+    )
+    rejudge.add_argument(
+        "--out",
+        type=Path,
+        required=True,
+        help=(
+            "Output directory; it must not exist or must be empty, and must not "
+            "be under --runs-dir or inside a source run."
+        ),
+    )
+    rejudge.add_argument(
+        "--offline",
+        action="store_true",
+        help=(
+            "Re-parse the saved replies only: make no model call and open no "
+            "network connection."
         ),
     )
 
@@ -1306,6 +1341,20 @@ def _coverage_run_dir(runs_dir: Path, value: str) -> Path:
     return path
 
 
+def command_rejudge(args: argparse.Namespace) -> int:
+    run_dirs = [_coverage_run_dir(args.runs_dir, value) for value in args.runs]
+    roots = [("the runs directory", args.runs_dir.resolve())]
+    roots.extend(("the run", run_dir.resolve()) for run_dir in run_dirs)
+    out = args.out.resolve()
+    _check_report_out(out, roots)
+    try:
+        return run_rejudge(
+            run_dirs, out=out, runs_dir=args.runs_dir, offline=args.offline
+        )
+    except RejudgeError as exc:
+        raise SystemExit(f"error: {exc}") from exc
+
+
 def command_report(args: argparse.Namespace) -> int:
     if args.report_command == "twin-pairing":
         return _report_twin_pairing(args)
@@ -1586,6 +1635,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "coverage": command_coverage,
         "report": command_report,
         "reports": command_report,
+        "rejudge": command_rejudge,
     }
     return handlers[args.command](args)
 
