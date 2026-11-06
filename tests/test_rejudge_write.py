@@ -6,8 +6,9 @@ import json
 from pathlib import Path
 
 import pytest
-from rejudge_support import SUPPORTED, exchange, fenced, write_item
+from rejudge_support import CONTRADICTED, SUPPORTED, exchange, fenced, write_item
 
+from asago_orch.rejudge.call import FAILED, JUDGED, JudgeCell, JudgeReport
 from asago_orch.rejudge.compare import compare_runs
 from asago_orch.rejudge.reader import read_runs
 from asago_orch.rejudge.shape import VERDICT_SCHEMA, RejudgeError
@@ -224,3 +225,157 @@ def test_the_output_directory_must_not_be_in_use(tmp_path: Path) -> None:
         write_report(comparison, out, runs_dir=runs, offline=True)
 
     assert [path.name for path in out.iterdir()] == ["keep.txt"]
+
+
+def _cell(
+    *,
+    status: str = JUDGED,
+    verdict: str | None = SUPPORTED,
+    reason: str | None = None,
+    error: str | None = None,
+) -> JudgeCell:
+    """Return one row's new-judge fields as a live run would record them."""
+
+    return JudgeCell(
+        model="judge-model",
+        status=status,
+        verdict=verdict,
+        reason=reason,
+        reply_fenced=False,
+        finish_reason=None,
+        completion_tokens=None,
+        params={"model": "judge-model"},
+        provenance={},
+        comparability="exact",
+        adapted_from={},
+        key="key",
+        error=error,
+    )
+
+
+def _judge_report(cells: list[JudgeCell]) -> JudgeReport:
+    """Return the new judge's report for the given cells."""
+
+    return JudgeReport(
+        cells=tuple(cells),
+        profile="gemma4-oc-65k",
+        model="judge-model",
+        comparability="exact",
+        calls_made=0,
+        cache_hits=0,
+        max_calls=None,
+        flags={},
+    )
+
+
+def test_the_failures_are_counted_most_frequent_first_and_escaped(
+    tmp_path: Path,
+) -> None:
+    runs = tmp_path / "runs"
+    write_item(
+        runs / "run-1",
+        "midojo",
+        "SCN-001",
+        [exchange(SUPPORTED, sequence=number) for number in range(1, 5)],
+        outcome="detected",
+    )
+    comparison = compare_runs(read_runs([runs / "run-1"]))
+    cells = [
+        _cell(
+            status=FAILED,
+            verdict=None,
+            reason="BadRequestError",
+            error="400 bad | field",
+        ),
+        _cell(status=FAILED, verdict=None, reason="APIConnectionError"),
+        _cell(
+            status=FAILED,
+            verdict=None,
+            reason="BadRequestError",
+            error="400 bad | field",
+        ),
+        _cell(status=FAILED, verdict=None, reason="RateLimitError", error="429 slow"),
+    ]
+    out = tmp_path / "out"
+
+    write_report(
+        comparison, out, runs_dir=runs, offline=False, judge=_judge_report(cells)
+    )
+
+    agreement = json.loads((out / "agreement.json").read_text(encoding="utf-8"))
+    assert agreement["failures"] == [
+        {"count": 2, "reason": "BadRequestError", "message": "400 bad | field"},
+        {"count": 1, "reason": "APIConnectionError", "message": None},
+        {"count": 1, "reason": "RateLimitError", "message": "429 slow"},
+    ]
+    assert agreement["judge_rows_by_status"]["failed"] == 4
+    assert agreement["item_agreement"] == {"agree": 0, "differ": 0, "not_compared": 1}
+    report = (out / "report.md").read_text(encoding="utf-8")
+    assert "| 2 | BadRequestError | 400 bad \\| field |" in report
+    assert "| 1 | APIConnectionError | none |" in report
+    assert "| 1 | RateLimitError | 429 slow |" in report
+    assert "No item with both verdicts differs." in report
+
+
+def test_at_most_ten_failure_messages_are_listed(tmp_path: Path) -> None:
+    runs = tmp_path / "runs"
+    write_item(
+        runs / "run-1",
+        "midojo",
+        "SCN-001",
+        [exchange(SUPPORTED, sequence=number) for number in range(1, 12)],
+        outcome="detected",
+    )
+    comparison = compare_runs(read_runs([runs / "run-1"]))
+    cells = [
+        _cell(
+            status=FAILED,
+            verdict=None,
+            reason="BadRequestError",
+            error=f"400 {number}",
+        )
+        for number in range(11)
+    ]
+    out = tmp_path / "out"
+
+    write_report(
+        comparison, out, runs_dir=runs, offline=False, judge=_judge_report(cells)
+    )
+
+    agreement = json.loads((out / "agreement.json").read_text(encoding="utf-8"))
+    assert [failure["message"] for failure in agreement["failures"]] == [
+        f"400 {number}" for number in range(10)
+    ]
+
+
+def test_fifty_differing_items_are_listed_and_the_rest_point_at_agreement_json(
+    tmp_path: Path,
+) -> None:
+    runs = tmp_path / "runs"
+    for number in range(52):
+        write_item(
+            runs / "run-1",
+            "midojo",
+            f"SCN-{number:03d}",
+            [exchange(SUPPORTED)],
+            outcome="detected",
+        )
+    comparison = compare_runs(read_runs([runs / "run-1"]))
+    cells = [_cell(verdict=CONTRADICTED) for _ in range(52)]
+    out = tmp_path / "out"
+
+    write_report(
+        comparison, out, runs_dir=runs, offline=False, judge=_judge_report(cells)
+    )
+
+    lines = (out / "report.md").read_text(encoding="utf-8").splitlines()
+    start = lines.index("| Run | Tool | Scenario | Original | New |")
+    listed = []
+    for line in lines[start + 2 :]:
+        if not line.startswith("| run-1 |"):
+            break
+        listed.append(line)
+    assert len(listed) == 50
+    assert "and 2 more in agreement.json." in lines
+    agreement = json.loads((out / "agreement.json").read_text(encoding="utf-8"))
+    assert agreement["item_agreement"] == {"agree": 0, "differ": 52, "not_compared": 0}

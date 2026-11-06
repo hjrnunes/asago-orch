@@ -845,12 +845,20 @@ without one of them. `--out` is required unless you pass `--dry-run`.
   remaining rows `not_run`. A reply with no content, or with `finish_reason`
   `length`, marks its row `truncated` and gets no verdict; a request that fails
   marks it `failed`. A `failed` row carries the endpoint's own message in
-  `new_error`, so you can name a refused field for `--drop-request-param`.
-  Each row records `new_status` (`judged`, `cached`,
-  `not_run`, `truncated` or `failed`), the new verdict, its reason, whether the
-  reply was fenced, the finish reason, the completion tokens, the body sent
-  without its messages, and where each body field came from
-  (`garak_judge_constant`, `endpoint_requirement` or `operator_flag`).
+  `new_error`, so you can name a refused field for `--drop-request-param`. A
+  200 answer that is not a chat completion (not JSON, not UTF-8, or without a
+  `choices[0]` object) is also a `failed` row: its reason is
+  `unreadable_reply`, its `new_error` starts with `200` and holds the body, and
+  nothing is cached. A judge run prints, after `cache hits`, eight `judge ...`
+  lines: the row count for each of `judged`, `cached`, `truncated`, `failed`
+  and `not_run`, and the items that agree, differ and are not compared. Each
+  row records `new_status` (`judged`, `cached`, `not_run`, `truncated` or
+  `failed`), the new verdict, its reason, whether the reply was fenced, the
+  finish reason, the completion tokens, the body sent without its messages, and
+  where each body field came from (`garak_judge_constant`,
+  `endpoint_requirement` or `operator_flag`). An item whose rows are not all
+  answered has a new verdict only when one of its rows is supported; a row
+  without a verdict could have been supported.
 - **Cache.** One JSON file per request key, keyed by the messages and the new
   model, in `--cache-dir` (default `<out>.cache` beside `--out`); it must stay
   outside `runs/` and outside every source run. A second identical invocation
@@ -869,9 +877,16 @@ without one of them. `--out` is required unless you pass `--dry-run`.
   ids, original models, counts, flags and, with a judge profile, the profile,
   model, calls made, cache hits and cap but no credential), `verdicts.jsonl`
   (one `rejudge-verdict-v1` row per exchange), `agreement.json` (totals and rows
-  per explanation, plus the verdict table and per-item agreement when a new
-  judge ran), `report.md` (the reading rule, counts, differences and
-  not-comparable items) and `summary.json`.
+  per explanation plus, when a new judge ran, the verdict table, the per-item
+  agreement, `judge_rows_by_status`, `item_agreement` and `failures`),
+  `report.md` (the reading rule, counts, differences, not-comparable items and,
+  when a new judge ran, `## New judge results` with the rows per status, the
+  verdict-level table, the item counts, the differing items and `### Failed
+  rows`) and `summary.json` (the same totals with the output path and, with a
+  judge profile, a `judge` block naming the profile, model, comparability,
+  calls, cache hits, rows by status and item agreement). The top-level `equal`
+  and `different` counts compare the saved replies, as rejudge re-reads them,
+  with the verdicts the receipts record; they do not describe the new judge.
 
 ## Run records
 

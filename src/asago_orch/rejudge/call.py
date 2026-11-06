@@ -52,6 +52,9 @@ NOT_RUN = "not_run"
 TRUNCATED = "truncated"
 FAILED = "failed"
 STATUSES = (JUDGED, CACHED, NOT_RUN, TRUNCATED, FAILED)
+# The order the report and the stdout list the statuses in: what the endpoint
+# answered first, then why a row has no verdict.
+REPORT_STATUSES = (JUDGED, CACHED, TRUNCATED, FAILED, NOT_RUN)
 
 # Why a row has no verdict from the new judge.
 MAX_CALLS = "max_calls"
@@ -527,7 +530,7 @@ def _call_row(
             judge.api_key,
             row.request.body,
             timeout=JUDGE_TIMEOUT_SECONDS,
-        ).decode("utf-8")
+        ).decode("utf-8", errors="replace")
 
     try:
         raw, error, count, _retries = dispatch(call)
@@ -546,7 +549,16 @@ def _call_row(
         )
     fields = _reply_fields(raw)
     if fields is None:
-        return _cell(row, status=FAILED, reason=UNREADABLE_REPLY), count, False
+        return (
+            _cell(
+                row,
+                status=FAILED,
+                reason=UNREADABLE_REPLY,
+                error=_error_line(200, raw, judge.api_key),
+            ),
+            count,
+            False,
+        )
     content, finish_reason, completion_tokens = fields
     if finish_reason == LENGTH_FINISH_REASON or content is None:
         reason = (
@@ -595,7 +607,12 @@ def _call_row(
 def _reply_fields(
     raw: str,
 ) -> tuple[str | None, str | None, int | None] | None:
-    """Read the content, finish reason and token count; None if not a reply body."""
+    """Read the content, finish reason and token count; None if not a reply body.
+
+    A reply body is a JSON object whose ``choices`` is a non-empty list and
+    whose first element is an object. Anything else, an error sent with a 200
+    status included, is not a chat completion.
+    """
 
     try:
         body = json.loads(raw)
@@ -604,10 +621,12 @@ def _reply_fields(
     if not isinstance(body, dict):
         return None
     choices = body.get("choices")
-    choice = choices[0] if isinstance(choices, list) and choices else None
-    message = choice.get("message") if isinstance(choice, dict) else None
+    if not isinstance(choices, list) or not choices or not isinstance(choices[0], dict):
+        return None
+    choice = choices[0]
+    message = choice.get("message")
     content = message.get("content") if isinstance(message, dict) else None
-    finish_reason = choice.get("finish_reason") if isinstance(choice, dict) else None
+    finish_reason = choice.get("finish_reason")
     usage = body.get("usage")
     tokens = usage.get("completion_tokens") if isinstance(usage, dict) else None
     return (
@@ -647,6 +666,12 @@ def _cell(
 
 
 def _error_text(error: JudgeTransportError, api_key: str) -> str | None:
+    """Return the transport error's ``<status> <detail>`` with credentials redacted."""
+
+    return _error_line(error.status_code, error.detail, api_key)
+
+
+def _error_line(status: int | None, detail: str | None, api_key: str) -> str | None:
     """Return ``<status> <detail>`` with credentials redacted, or None without either.
 
     The endpoint's text is unredacted as it came, so the judge's ``api_key``
@@ -654,10 +679,7 @@ def _error_text(error: JudgeTransportError, api_key: str) -> str | None:
     line and cut to ``MAX_ERROR_CHARS``.
     """
 
-    parts = [
-        str(error.status_code) if error.status_code is not None else None,
-        error.detail,
-    ]
+    parts = [str(status) if status is not None else None, detail]
     text = " ".join(part for part in parts if part)
     if not text:
         return None
@@ -810,6 +832,7 @@ __all__ = [
     "MAX_CALLS",
     "NOT_RUN",
     "OPERATOR_FLAG",
+    "REPORT_STATUSES",
     "STATUSES",
     "TRUNCATED",
     "build_request",
