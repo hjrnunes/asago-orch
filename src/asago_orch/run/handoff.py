@@ -3,11 +3,14 @@
 The producer marks a scenario it does not want authored in the handoff
 YAML: ``observation.assessment.disposition: analytical_only`` (with an
 optional ``reason``), or ``deduplication.status: duplicate`` (with
-``duplicate_of`` and an optional ``key``). Each handoff also names its
-``schema_version``. This module owns those fields. The runner applies the
-item filter registered for a stage to each matched item and records the
-returned skip, and it runs the reuse check registered for a stage before
-it copies that stage from a saved run; it knows nothing about the fields.
+``duplicate_of`` and an optional ``key``). A command-attempt handoff also
+cannot be authored when its tool-call condition did not bind
+(``tool_call_condition_status.status`` is not ``bound``), because the
+consumer refuses it. Each handoff also names its ``schema_version``. This
+module owns those fields. The runner applies the item filter registered for
+a stage to each matched item and records the returned skip, and it runs the
+reuse check registered for a stage before it copies that stage from a saved
+run; it knows nothing about the fields.
 """
 
 from __future__ import annotations
@@ -42,9 +45,10 @@ def no_skip(item: Path) -> ItemSkip | None:
 
 
 def author_skip(item: Path) -> ItemSkip | None:
-    """Skip a scenario the producer marked duplicate or analytical-only.
+    """Skip a scenario that authoring cannot turn into an artifact package.
 
-    A duplicate mark wins over an analytical-only assessment.
+    A duplicate mark wins over an analytical-only assessment, and both win
+    over an unbound command-attempt condition.
     """
 
     document = _load(item)
@@ -60,7 +64,7 @@ def author_skip(item: Path) -> ItemSkip | None:
             },
             label=f"not_authored:duplicate:{canonical}",
         )
-    reason = non_executable_reason(document)
+    reason = non_executable_reason(document) or unbound_condition_reason(document)
     if reason is None:
         return None
     return ItemSkip(
@@ -79,6 +83,24 @@ def non_executable_reason(document: Any) -> str | None:
     return (
         reason.strip() if isinstance(reason, str) and reason.strip() else "unspecified"
     )
+
+
+def unbound_condition_reason(document: Any) -> str | None:
+    """Return why a command-attempt handoff's tool-call condition cannot bind.
+
+    Authoring refuses a command-attempt handoff unless the producer's
+    ``tool_call_condition_status.status`` is ``bound``; a handoff without the
+    status block counts as not bound. Every other claim level is authored as
+    the producer chose, whatever its condition status.
+    """
+
+    outcome = _section(document, "safe_observable_outcome")
+    if outcome is None or outcome.get("claim_level") != "command_attempt":
+        return None
+    status = _section(document, "tool_call_condition_status")
+    if status is not None and status.get("status") == "bound":
+        return None
+    return "tool_call_condition_not_bound"
 
 
 def duplicate_of(document: Any) -> tuple[str, dict[str, Any]] | None:
@@ -178,5 +200,6 @@ __all__ = [
     "duplicate_of",
     "no_skip",
     "non_executable_reason",
+    "unbound_condition_reason",
     "unreadable_handoffs",
 ]

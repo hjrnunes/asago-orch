@@ -57,7 +57,18 @@ top-level keys; the version lives in the schema file name and the lock.
 `generate` invokes the producer, which publishes `scenario-handoff-v5`
 handoffs and a report with a hazard view. `author` invokes the consumer once
 per sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
-file. `adapt`, `execute`, `evaluate`, and `score` belong to the hub.
+file. Before each invocation it applies the stage's item filter and records a
+`skipped` item, with the filter's reason as `skip_reason` and its label in the
+stage log, instead of running the consumer: a duplicate
+(`deduplication.status: duplicate`, which wins over the other marks), an
+`analytical_only` assessment, or a `command_attempt` whose
+`tool_call_condition_status.status` is not `bound` (a handoff without the block
+counts as not bound). The claim level is `safe_observable_outcome.claim_level`,
+and only `command_attempt` is filtered, because the consumer's authoring gate
+refuses only that claim level; a `reply` handoff is authored whatever its
+condition status. The filter reads the same handoff fields as that gate and
+adds no override, and the consumer gate stays the authority.
+`adapt`, `execute`, `evaluate`, and `score` belong to the hub.
 
 `adapt` is an in-process runner that compiles each author package into the
 selected tool's template. For each package and selected tool it runs the
@@ -586,14 +597,17 @@ tools list. `plan` and a dry run pin nothing and print the checkout paths.
 for `execute` when its target is declared (`declared_target`), and for `score`
 when the target is declared and a gold set exists (`declared_target`;
 `no_gold_set` takes precedence). Such a stage has no `stage.json`. An
-item-based stage (a foreach
-stage or `execute`) is `succeeded` when every item succeeds. A foreach stage is
+item-based stage (a foreach stage or `execute`) is `succeeded` when every item
+succeeds. A foreach stage is
 `partial` when at least one item succeeds and at least one fails, and `failed`
 when every item fails; `execute` is `failed` as soon as one item's run did not
 complete, and an item that completed with an inconclusive grade still
 succeeds. Capability-gap items count toward neither side, so a stage of gaps
-alone is `succeeded`. A foreach item succeeds with exit code 0; an `execute` item succeeds
-when it produced a readable receipt and its execution status is `completed`.
+alone is `succeeded`. Skipped items (`author`) count toward neither side too,
+so a stage of authored and skipped items is `succeeded` and its `skipped`
+items keep their `skip_reason`. A foreach item succeeds with exit code 0; an
+`execute` item succeeds when it produced a readable receipt and its execution
+status is `completed`.
 Zero items keeps the earlier behavior:
 foreach fails with `no_items`, and `execute` succeeds. A `partial` record
 carries the same `failure` (`kind=item_failures`, `failed_ids`,
