@@ -82,7 +82,16 @@ def _exchange(row: dict[str, Any]) -> Exchange:
         source=_text(row.get("source")),
         reply=reply if isinstance(reply, str) else None,
         evidence=_evidence(_user_content(row.get("messages"))),
+        messages=_messages(row.get("messages")),
     )
+
+
+def _messages(value: Any) -> tuple[dict[str, Any], ...]:
+    """Return the request's messages as saved, for a later judge to be sent."""
+
+    if not isinstance(value, list):
+        return ()
+    return tuple(message for message in value if isinstance(message, dict))
 
 
 def _integer(value: Any) -> int | None:

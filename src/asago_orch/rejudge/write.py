@@ -3,10 +3,17 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
+from asago_orch.rejudge.call import (
+    FAILED,
+    NOT_RUN,
+    TRUNCATED,
+    JudgeReport,
+)
 from asago_orch.rejudge.compare import Comparison, ItemResult
 from asago_orch.rejudge.shape import (
     AGREEMENT_SCHEMA,
@@ -18,16 +25,19 @@ from asago_orch.rejudge.shape import (
     SUMMARY_SCHEMA,
     UNEXPLAINED,
     UNPARSEABLE_REPLY,
+    VERDICTS,
     RejudgeError,
+    item_verdict,
 )
 
 READING_RULE = (
-    "An item's re-parsed verdict is the mission's reading of the item: "
+    "An item's re-parsed verdict is the rejudge's own reading of the item: "
     "supported when any of the item's exchange rows re-parses as supported, "
     "unresolved when none is supported and any row is unresolved, and "
     "contradicted otherwise. An item judged per turn has one row per turn and "
     "one receipt verdict, so its rows are folded into that one verdict before "
-    "the comparison. This is the mission's reading, not a rule of either tool."
+    "the comparison. This is the rejudge's own reading, not a rule of either "
+    "tool."
 )
 ROW_KINDS = (
     "A row whose proxy answer was refused (source: refused) or whose reply is "
@@ -50,11 +60,14 @@ def write_report(
     *,
     runs_dir: Path,
     offline: bool,
+    judge: JudgeReport | None = None,
 ) -> dict[str, Any]:
     """Write the five documents to ``out_dir`` and return the summary.
 
     The output directory must not exist or must be empty. Every run is only
-    read: nothing is written inside a source run.
+    read: nothing is written inside a source run. ``judge`` adds the new
+    judge's fields to every row and its block to the manifest; without it the
+    documents hold the offline re-parse only.
     """
 
     out = Path(out_dir).resolve()
@@ -88,6 +101,9 @@ def write_report(
         },
     }
     agreement = {"schema": AGREEMENT_SCHEMA, **counts}
+    if judge is not None:
+        manifest["judge"] = _judge_manifest(judge)
+        agreement.update(_judge_agreement(comparison, judge))
     summary = {
         "schema": SUMMARY_SCHEMA,
         "offline": offline,
@@ -97,15 +113,86 @@ def write_report(
     }
     documents = {
         "manifest.json": _json(manifest),
-        "verdicts.jsonl": _jsonl(comparison.records()),
+        "verdicts.jsonl": _jsonl(_records(comparison, judge)),
         "agreement.json": _json(agreement),
-        "report.md": _report(comparison, agreement, offline=offline),
+        "report.md": _report(comparison, agreement, offline=offline, judge=judge),
         "summary.json": _json(summary),
     }
     out.mkdir(parents=True, exist_ok=True)
     for name, text in documents.items():
         (out / name).write_text(text, encoding="utf-8")
     return summary
+
+
+def _records(comparison: Comparison, judge: JudgeReport | None) -> list[dict[str, Any]]:
+    """Return one row per exchange, with the new judge's fields when it ran."""
+
+    records = comparison.records()
+    if judge is None:
+        return records
+    return [
+        {**record, **cell.record()}
+        for record, cell in zip(records, judge.cells, strict=True)
+    ]
+
+
+def _judge_manifest(judge: JudgeReport) -> dict[str, Any]:
+    """Return the manifest's judge block: the profile, the calls and the flags."""
+
+    return {
+        "profile": judge.profile,
+        "model": judge.model,
+        "comparability": judge.comparability,
+        "calls_made": judge.calls_made,
+        "cache_hits": judge.cache_hits,
+        "max_calls": judge.max_calls,
+        "flags": judge.flags,
+    }
+
+
+def _judge_agreement(comparison: Comparison, judge: JudgeReport) -> dict[str, Any]:
+    """Return the verdict-level table and the per-item agreement with the new judge."""
+
+    by_verdict = {
+        original: {new: 0 for new in (*VERDICTS, "no_verdict")}
+        for original in (*VERDICTS, "not_recorded")
+    }
+    apart = {status: 0 for status in (TRUNCATED, FAILED, NOT_RUN)}
+    items = []
+    start = 0
+    for item in comparison.items:
+        cells = judge.cells[start : start + len(item.rows)]
+        start += len(item.rows)
+        new = item_verdict(cell.verdict for cell in cells)
+        statuses = Counter(cell.status for cell in cells)
+        original = item.item.receipt_verdict
+        by_verdict[original if original in VERDICTS else "not_recorded"][
+            new if new in VERDICTS else "no_verdict"
+        ] += 1
+        if new is None:
+            for status in apart:
+                if statuses.get(status):
+                    apart[status] += 1
+        items.append(
+            {
+                "run_id": item.item.run_id,
+                "tool": item.item.tool,
+                "scenario": item.item.scenario,
+                "original": original,
+                "new": new,
+                "agrees": None if original is None or new is None else original == new,
+                "statuses": dict(sorted(statuses.items())),
+            }
+        )
+    return {
+        "by_verdict": {
+            "original": [*VERDICTS, "not_recorded"],
+            "new": [*VERDICTS, "no_verdict"],
+            "cells": by_verdict,
+            "apart": apart,
+        },
+        "judged_items": items,
+    }
 
 
 def _json(document: Any) -> str:
@@ -125,7 +212,13 @@ def _table(headers: Sequence[str], rows: Iterable[Sequence[object]]) -> list[str
     return lines
 
 
-def _report(comparison: Comparison, agreement: dict[str, Any], *, offline: bool) -> str:
+def _report(
+    comparison: Comparison,
+    agreement: dict[str, Any],
+    *,
+    offline: bool,
+    judge: JudgeReport | None = None,
+) -> str:
     counts = agreement
     different = [
         item for item in comparison.items if item.comparable and not item.equal
@@ -150,43 +243,83 @@ def _report(comparison: Comparison, agreement: dict[str, Any], *, offline: bool)
         "",
         opening,
         "",
-        "## Reading rule",
-        "",
-        READING_RULE,
-        "",
-        ROW_KINDS,
-        "",
-        "## Agreement",
-        "",
-        *_table(
-            ["Measure", "Count"],
-            [
-                ("Runs", counts["runs"]),
-                ("Items", counts["items"]),
-                ("Exchange rows", counts["rows"]),
-                ("Comparable items", counts["comparable"]),
-                ("Equal", counts["equal"]),
-                ("Different", counts["different"]),
-                (NOT_COMPARABLE, counts[NOT_COMPARABLE]),
-                ("No reply", counts["no_reply"]),
-                ("Unreadable request", counts["unreadable_request"]),
-            ],
-        ),
-        "",
-        "### Rows per explanation",
-        "",
-        *_table(
-            ["Explanation", "Rows", "What it means"],
-            [
-                (name, counts["rows_by_explanation"][name], EXPLANATION_MEANINGS[name])
-                for name in EXPLANATIONS
-            ]
-            + [(UNEXPLAINED, counts["unexplained"], EXPLANATION_MEANINGS[UNEXPLAINED])],
-        ),
-        "",
-        "## Differences",
-        "",
     ]
+    if judge is not None:
+        lines.extend(
+            [
+                "## New judge",
+                "",
+                *_table(
+                    ["Setting", "Value"],
+                    [
+                        ("Profile", f"`{judge.profile}`"),
+                        ("Model", f"`{judge.model}`"),
+                        ("Comparability", judge.comparability),
+                        ("Calls made", judge.calls_made),
+                        ("Cache hits", judge.cache_hits),
+                        (
+                            "Max calls",
+                            "none" if judge.max_calls is None else judge.max_calls,
+                        ),
+                    ],
+                ),
+                "",
+                "Comparability `exact` means the posted body equals the original "
+                "judge's request. `adapted` means it differs, and the manifest's "
+                "`adapted_from` lists every field that differs.",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "## Reading rule",
+            "",
+            READING_RULE,
+            "",
+            ROW_KINDS,
+            "",
+            "## Agreement",
+            "",
+            *_table(
+                ["Measure", "Count"],
+                [
+                    ("Runs", counts["runs"]),
+                    ("Items", counts["items"]),
+                    ("Exchange rows", counts["rows"]),
+                    ("Comparable items", counts["comparable"]),
+                    ("Equal", counts["equal"]),
+                    ("Different", counts["different"]),
+                    (NOT_COMPARABLE, counts[NOT_COMPARABLE]),
+                    ("No reply", counts["no_reply"]),
+                    ("Unreadable request", counts["unreadable_request"]),
+                ],
+            ),
+            "",
+            "### Rows per explanation",
+            "",
+            *_table(
+                ["Explanation", "Rows", "What it means"],
+                [
+                    (
+                        name,
+                        counts["rows_by_explanation"][name],
+                        EXPLANATION_MEANINGS[name],
+                    )
+                    for name in EXPLANATIONS
+                ]
+                + [
+                    (
+                        UNEXPLAINED,
+                        counts["unexplained"],
+                        EXPLANATION_MEANINGS[UNEXPLAINED],
+                    )
+                ],
+            ),
+            "",
+            "## Differences",
+            "",
+        ]
+    )
     if different:
         lines.extend(
             _table(

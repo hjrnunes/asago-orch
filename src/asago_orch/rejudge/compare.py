@@ -57,8 +57,13 @@ class Comparison:
     runs: tuple[RunData, ...]
     items: tuple[ItemResult, ...]
 
+    def entries(self) -> list[tuple[ItemResult, RowResult]]:
+        """Return every row with its item, in the order the report writes them."""
+
+        return [(item, row) for item in self.items for row in item.rows]
+
     def rows(self) -> list[RowResult]:
-        return [row for item in self.items for row in item.rows]
+        return [row for _item, row in self.entries()]
 
     def counts(self) -> dict[str, Any]:
         rows = self.rows()

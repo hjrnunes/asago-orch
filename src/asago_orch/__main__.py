@@ -11,6 +11,7 @@ from asago_orch import doctor
 from asago_orch.beyond_gold import ReportError, write_beyond_gold
 from asago_orch.config import (
     DECLARED,
+    DEFAULT_PROFILES_FILE,
     TOOL_RUNTIMES,
     ConfigError,
     ProjectsConfig,
@@ -24,6 +25,7 @@ from asago_orch.pins import ProjectPins, capture_pins, sha256_file, worktree_dir
 from asago_orch.qualification.safe_lifecycle import free_port_range
 from asago_orch.qualification.tool_entry import UnknownTool, adapt_hooks
 from asago_orch.rejudge import RejudgeError, run_rejudge
+from asago_orch.rejudge.call import JudgeOptions, judge_options
 from asago_orch.reporting import (
     RenderResult,
     ReportInputs,
@@ -532,18 +534,97 @@ def build_parser() -> argparse.ArgumentParser:
     rejudge.add_argument(
         "--out",
         type=Path,
-        required=True,
+        default=None,
         help=(
             "Output directory; it must not exist or must be empty, and must not "
-            "be under --runs-dir or inside a source run."
+            "be under --runs-dir or inside a source run. Required unless "
+            "--dry-run is given."
         ),
     )
     rejudge.add_argument(
         "--offline",
         action="store_true",
         help=(
-            "Re-parse the saved replies only: make no model call and open no "
-            "network connection."
+            "Make no model call. Without --judge-profile the command re-parses "
+            "the saved replies; with one it answers from --cache-dir only."
+        ),
+    )
+    _add_config_flag(rejudge)
+    rejudge.add_argument(
+        "--judge-profile",
+        default=None,
+        metavar="NAME",
+        help=(
+            "Send each saved exchange to the judge this model profile names. Its "
+            "body is the original judge's request (temperature 0, a 512-token "
+            "cap, JSON mode, no thinking), adapted per judge model."
+        ),
+    )
+    rejudge.add_argument(
+        "--profiles-file",
+        type=Path,
+        default=None,
+        metavar="PATH",
+        help=(
+            "Model profiles file (default: the producer's config/model-profiles.yaml)."
+        ),
+    )
+    rejudge.add_argument(
+        "--approve-model",
+        action="append",
+        default=[],
+        metavar="MODEL",
+        help=(
+            "Approve one judge model other than the original one. Repeat the "
+            "flag per model; without it such a judge is refused."
+        ),
+    )
+    rejudge.add_argument(
+        "--max-calls",
+        type=int,
+        default=None,
+        metavar="N",
+        help=(
+            "Stop after N HTTP requests and mark the remaining rows not_run; a "
+            "retry and a 4xx answer each count as one call."
+        ),
+    )
+    rejudge.add_argument(
+        "--dry-run",
+        action="store_true",
+        help=(
+            "Print the planned number of calls and cache hits, make no call and "
+            "write no file."
+        ),
+    )
+    rejudge.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=None,
+        metavar="DIR",
+        help=(
+            "Cache of judge replies, one JSON file per request key (default: "
+            "<out>.cache beside --out)."
+        ),
+    )
+    rejudge.add_argument(
+        "--request-param",
+        action="append",
+        default=[],
+        metavar="KEY=JSON",
+        help=(
+            "Set one field of the judge request body to a JSON value. Repeat the "
+            "flag per field; every use is listed in the manifest."
+        ),
+    )
+    rejudge.add_argument(
+        "--drop-request-param",
+        action="append",
+        default=[],
+        metavar="KEY",
+        help=(
+            "Remove one field from the judge request body. Repeat the flag per "
+            "field; every use is listed in the manifest."
         ),
     )
 
@@ -1342,17 +1423,62 @@ def _coverage_run_dir(runs_dir: Path, value: str) -> Path:
 
 
 def command_rejudge(args: argparse.Namespace) -> int:
+    if not args.offline and args.judge_profile is None:
+        raise SystemExit(
+            "error: rejudge needs --offline (re-parse the saved replies) or "
+            "--judge-profile NAME (call a new judge)"
+        )
+    if args.out is None and not args.dry_run:
+        raise SystemExit("error: --out is required unless --dry-run is given")
+    if args.dry_run and args.judge_profile is None:
+        raise SystemExit("error: --dry-run needs --judge-profile NAME")
+    if args.max_calls is not None and args.max_calls < 0:
+        raise SystemExit("error: --max-calls must be 0 or more")
     run_dirs = [_coverage_run_dir(args.runs_dir, value) for value in args.runs]
     roots = [("the runs directory", args.runs_dir.resolve())]
     roots.extend(("the run", run_dir.resolve()) for run_dir in run_dirs)
-    out = args.out.resolve()
-    _check_report_out(out, roots)
+    out = None if args.out is None else args.out.resolve()
+    if out is not None and not args.dry_run:
+        _check_report_out(out, roots)
     try:
+        judge = None if args.judge_profile is None else _rejudge_options(args, roots)
         return run_rejudge(
-            run_dirs, out=out, runs_dir=args.runs_dir, offline=args.offline
+            run_dirs,
+            out=out,
+            runs_dir=args.runs_dir,
+            offline=args.offline,
+            judge=judge,
         )
     except RejudgeError as exc:
         raise SystemExit(f"error: {exc}") from exc
+
+
+def _rejudge_options(
+    args: argparse.Namespace, roots: Sequence[tuple[str, Path]]
+) -> JudgeOptions:
+    """Resolve the new judge's endpoint, cache directory and request flags."""
+
+    profiles_file = args.profiles_file
+    if profiles_file is None:
+        config = _load(args)
+        profiles_file = config.repository("producer").path / DEFAULT_PROFILES_FILE
+    cache_dir = None
+    if args.cache_dir is not None:
+        cache_dir = args.cache_dir.resolve()
+    elif args.out is not None:
+        cache_dir = Path(f"{args.out.resolve()}.cache")
+    if cache_dir is not None:
+        _check_cache_dir(cache_dir, roots)
+    return judge_options(
+        profile=args.judge_profile,
+        profiles_file=Path(profiles_file),
+        cache_dir=cache_dir,
+        max_calls=args.max_calls,
+        request_params=args.request_param,
+        dropped_request_params=args.drop_request_param,
+        approve_model=args.approve_model,
+        dry_run=args.dry_run,
+    )
 
 
 def command_report(args: argparse.Namespace) -> int:
@@ -1436,6 +1562,16 @@ def _check_report_out(out: Path, roots: Sequence[tuple[str, Path]]) -> None:
             raise SystemExit(f"error: output directory {out} is inside {label} {root}")
     if out.exists() and (not out.is_dir() or any(out.iterdir())):
         raise SystemExit(f"error: output directory {out} is not empty")
+
+
+def _check_cache_dir(cache_dir: Path, roots: Sequence[tuple[str, Path]]) -> None:
+    """Refuse a re-judge cache directory inside a root; a run stays immutable."""
+
+    for label, root in roots:
+        if cache_dir == root or cache_dir.is_relative_to(root):
+            raise SystemExit(
+                f"error: cache directory {cache_dir} is inside {label} {root}"
+            )
 
 
 def _report_run_inputs(

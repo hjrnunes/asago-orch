@@ -140,12 +140,26 @@ def test_rejudge_refuses_a_run_without_a_judge_exchange(tmp_path: Path) -> None:
         main(argv)
 
 
-def test_rejudge_requires_offline_in_this_build(tmp_path: Path) -> None:
+def test_rejudge_refuses_without_offline_or_a_judge_profile(tmp_path: Path) -> None:
     _runs(tmp_path)
     argv = _argv(tmp_path)
     argv.remove("--offline")
 
-    with pytest.raises(SystemExit, match="error: .*--offline"):
+    with pytest.raises(SystemExit, match=r"error: .*--offline.*--judge-profile"):
+        main(argv)
+
+    assert not (tmp_path / "out").exists()
+
+
+def test_rejudge_refuses_a_missing_out_unless_dry_run(tmp_path: Path) -> None:
+    _runs(tmp_path)
+    argv = _argv(tmp_path)
+    argv.remove("--out")
+    argv.remove(str(tmp_path / "out"))
+
+    with pytest.raises(
+        SystemExit, match=r"error: --out is required unless --dry-run is given"
+    ):
         main(argv)
 
     assert not (tmp_path / "out").exists()
@@ -193,9 +207,44 @@ def test_rejudge_refuses_an_output_directory_that_is_not_empty(
 
 def test_the_parser_holds_the_rejudge_run_arguments() -> None:
     args = build_parser().parse_args(
-        ["rejudge", "a", "b", "--runs-dir", "runs", "--out", "out", "--offline"]
+        [
+            "rejudge",
+            "a",
+            "b",
+            "--runs-dir",
+            "runs",
+            "--judge-profile",
+            "glm53-enmaas",
+            "--profiles-file",
+            "profiles.yaml",
+            "--approve-model",
+            "model-1",
+            "--approve-model",
+            "model-2",
+            "--max-calls",
+            "3",
+            "--dry-run",
+            "--cache-dir",
+            "cache",
+            "--request-param",
+            "temperature=0.2",
+            "--drop-request-param",
+            "response_format",
+        ]
     )
 
     assert args.command == "rejudge"
     assert args.runs == ["a", "b"]
-    assert args.offline is True
+    assert args.runs_dir == Path("runs")
+    assert args.offline is False
+    assert args.dry_run is True
+    assert args.judge_profile == "glm53-enmaas"
+    assert args.profiles_file == Path("profiles.yaml")
+    assert args.approve_model == ["model-1", "model-2"]
+    assert args.max_calls == 3
+    assert args.cache_dir == Path("cache")
+    assert args.request_param == ["temperature=0.2"]
+    assert args.drop_request_param == ["response_format"]
+    # --out is optional in the parser; the command refuses a missing one
+    # unless --dry-run is given.
+    assert args.out is None

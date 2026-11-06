@@ -47,7 +47,8 @@ class Exchange:
 
     ``reply`` is the saved reply text, or None when the row holds no string to
     parse. ``evidence`` is the judge request's evidence, or None when the user
-    message is not a judge request object (an unreadable request).
+    message is not a judge request object (an unreadable request). ``messages``
+    is the request the proxy saved, so a later judge can be sent the same one.
     """
 
     sequence: int | None
@@ -56,6 +57,7 @@ class Exchange:
     source: str | None
     reply: str | None
     evidence: dict[str, Any] | None
+    messages: tuple[dict[str, Any], ...] = ()
 
     @property
     def no_reply(self) -> bool:
@@ -120,7 +122,7 @@ def judge_verdict(outcome: str | None) -> str | None:
 
 
 def item_verdict(verdicts: Iterable[str | None]) -> str | None:
-    """Return the mission's reading of an item: supported, unresolved, contradicted.
+    """Return the rejudge's own reading of an item: supported, unresolved, contradicted.
 
     The item is supported when any row is supported; otherwise unresolved when
     any row is unresolved; otherwise contradicted. None when no row yields a

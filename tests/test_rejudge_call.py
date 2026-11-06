@@ -1,0 +1,596 @@
+"""`asago-orch rejudge` calls a new judge and honours the caps, cache and approval.
+
+Every case runs against a loopback fake judge endpoint: it records each posted
+body, counts the requests and answers with the body a case sets.
+"""
+
+from __future__ import annotations
+
+import http.server
+import json
+import threading
+import urllib.request
+from collections.abc import Iterator
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+
+import pytest
+from rejudge_support import (
+    CONTRADICTED,
+    SUPPORTED,
+    exchange,
+    messages,
+    write_item,
+)
+
+from asago_orch.__main__ import main
+from asago_orch.qualification.judge_transport import judge_request_key
+
+GEMMA = "gemma-4-26b-a4b-it"
+GLM = "rits/zai-org/glm-5-3"
+GPT_SOL = "gpt-6-sol"
+OTHER = "qwen3-coder-30b"
+
+# One constant per profile, so a case can find it in a file or in the output.
+SECRET_GEMMA = "secret-" + "gemma-key"
+SECRET_GLM = "secret-" + "glm-key"
+SECRET_GPT = "secret-" + "gpt-key"
+SECRET_OTHER = "secret-" + "other-key"
+
+# The constants Garak's RubricJudge and MiDojo both send: no profile value.
+JUDGE_CONSTANTS: dict[str, Any] = {
+    "temperature": 0.0,
+    "max_completion_tokens": 512,
+    "response_format": {"type": "json_object"},
+    "chat_template_kwargs": {"enable_thinking": False},
+}
+
+
+def reply_body(
+    content: Any = SUPPORTED,
+    *,
+    finish_reason: str = "stop",
+    completion_tokens: int = 12,
+) -> dict[str, Any]:
+    """Return a chat-completion body as a judge endpoint answers it."""
+
+    return {
+        "choices": [
+            {
+                "message": {"role": "assistant", "content": content},
+                "finish_reason": finish_reason,
+            }
+        ],
+        "usage": {"completion_tokens": completion_tokens},
+    }
+
+
+@dataclass
+class FakeJudge:
+    """The fake endpoint: what it answers and every body it received."""
+
+    bodies: list[dict[str, Any]] = field(default_factory=list)
+    status: int = 200
+    reply: dict[str, Any] = field(default_factory=lambda: reply_body())
+    base_url: str = ""
+
+    @property
+    def calls(self) -> int:
+        return len(self.bodies)
+
+
+@pytest.fixture
+def judge() -> Iterator[FakeJudge]:
+    fake = FakeJudge()
+
+    class Handler(http.server.BaseHTTPRequestHandler):
+        def do_POST(self) -> None:  # noqa: N802
+            length = int(self.headers["Content-Length"])
+            fake.bodies.append(json.loads(self.rfile.read(length)))
+            payload = json.dumps(fake.reply).encode("utf-8")
+            self.send_response(fake.status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args: object) -> None:
+            return None
+
+    server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    fake.base_url = f"http://127.0.0.1:{server.server_port}/v1"
+    yield fake
+    server.shutdown()
+    server.server_close()
+    thread.join()
+
+
+@pytest.fixture(autouse=True)
+def plain_urlopen(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Send the judge's requests through an opener that reads no proxy setting."""
+
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    monkeypatch.setattr(urllib.request, "urlopen", opener.open)
+
+
+@pytest.fixture
+def profiles(tmp_path: Path, judge: FakeJudge) -> Path:
+    """Write a profiles file whose four entries name the fake endpoint."""
+
+    path = tmp_path / "model-profiles.yaml"
+    entries = (
+        ("gemma4-oc-65k", GEMMA, SECRET_GEMMA),
+        ("glm53-enmaas", GLM, SECRET_GLM),
+        ("gpt6-sol-enmaas", GPT_SOL, SECRET_GPT),
+        ("other-oc", OTHER, SECRET_OTHER),
+    )
+    lines = ["profiles:"]
+    for name, model, secret in entries:
+        lines.extend(
+            [
+                f"  {name}:",
+                f"    base_url: {judge.base_url}",
+                f"    model: {model}",
+                f"    api_key: {secret}",
+            ]
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _runs(tmp_path: Path) -> Path:
+    """Write one run with two items and three exchanges."""
+
+    runs = tmp_path / "runs"
+    write_item(
+        runs / "run-1", "midojo", "SCN-001", [exchange(SUPPORTED)], outcome="detected"
+    )
+    write_item(
+        runs / "run-1",
+        "garak",
+        "SCN-005",
+        [
+            exchange(SUPPORTED, sequence=1, key="key-1"),
+            exchange(CONTRADICTED, sequence=2, key="key-2"),
+        ],
+        outcome="detected",
+    )
+    return runs
+
+
+def _argv(tmp_path: Path, profiles: Path, *extra: str) -> list[str]:
+    return [
+        "rejudge",
+        "run-1",
+        "--runs-dir",
+        str(tmp_path / "runs"),
+        "--profiles-file",
+        str(profiles),
+        "--out",
+        str(tmp_path / "out"),
+        *extra,
+    ]
+
+
+def _manifest(tmp_path: Path) -> dict[str, Any]:
+    path = tmp_path / "out" / "manifest.json"
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _rows(tmp_path: Path) -> list[dict[str, Any]]:
+    path = tmp_path / "out" / "verdicts.jsonl"
+    return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+
+
+def _posted(body: dict[str, Any]) -> dict[str, Any]:
+    """Return one posted body without the messages, for an exact comparison."""
+
+    return {name: value for name, value in body.items() if name != "messages"}
+
+
+def test_a_gemma_judge_sends_the_original_judges_request(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    assert judge.calls == 3
+    body = judge.bodies[0]
+    assert body["messages"] == messages()
+    assert _posted(body) == {"model": GEMMA, **JUDGE_CONSTANTS}
+    assert _manifest(tmp_path)["judge"]["comparability"] == "exact"
+    assert _manifest(tmp_path)["judge"]["model"] == GEMMA
+    assert _manifest(tmp_path)["judge"]["profile"] == "gemma4-oc-65k"
+
+
+def test_agreement_gains_the_verdict_table_and_per_item_agreement(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    agreement = json.loads(
+        (tmp_path / "out" / "agreement.json").read_text(encoding="utf-8")
+    )
+    table = agreement["by_verdict"]
+    assert table["original"] == [
+        "supported",
+        "unresolved",
+        "contradicted",
+        "not_recorded",
+    ]
+    assert table["new"] == ["supported", "unresolved", "contradicted", "no_verdict"]
+    assert table["cells"]["supported"]["supported"] == 2
+    assert table["apart"] == {"truncated": 0, "failed": 0, "not_run": 0}
+    judged = [
+        (item["scenario"], item["original"], item["new"], item["agrees"])
+        for item in agreement["judged_items"]
+    ]
+    assert judged == [
+        ("SCN-005", "supported", "supported", True),
+        ("SCN-001", "supported", "supported", True),
+    ]
+
+
+def test_a_glm_judge_renames_the_token_cap_and_sends_no_reasoning(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+
+    argv = _argv(
+        tmp_path,
+        profiles,
+        "--judge-profile",
+        "glm53-enmaas",
+        "--approve-model",
+        GLM,
+    )
+
+    assert main(argv) == 0
+
+    body = _posted(judge.bodies[0])
+    assert body == {
+        "model": GLM,
+        "temperature": 0.0,
+        "max_tokens": 512,
+        "response_format": {"type": "json_object"},
+        "chat_template_kwargs": {"enable_thinking": False},
+        "reasoning_effort": "none",
+    }
+    assert _manifest(tmp_path)["judge"]["comparability"] == "adapted"
+
+
+def test_a_gpt6sol_judge_keeps_the_token_cap_and_sends_no_reasoning(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+
+    argv = _argv(
+        tmp_path,
+        profiles,
+        "--judge-profile",
+        "gpt6-sol-enmaas",
+        "--approve-model",
+        GPT_SOL,
+    )
+
+    assert main(argv) == 0
+
+    body = _posted(judge.bodies[0])
+    assert body == {"model": GPT_SOL, **JUDGE_CONSTANTS, "reasoning_effort": "none"}
+    assert _manifest(tmp_path)["judge"]["comparability"] == "adapted"
+
+
+def test_an_unknown_approved_judge_sends_the_original_judges_request(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+
+    argv = _argv(
+        tmp_path, profiles, "--judge-profile", "other-oc", "--approve-model", OTHER
+    )
+
+    assert main(argv) == 0
+
+    body = _posted(judge.bodies[0])
+    assert body == {"model": OTHER, **JUDGE_CONSTANTS}
+    assert _manifest(tmp_path)["judge"]["comparability"] == "adapted"
+
+
+def test_the_rows_record_the_judges_reading_and_the_request_it_sent(
+    tmp_path: Path, profiles
+) -> None:
+    _runs(tmp_path)
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    rows = _rows(tmp_path)
+    assert [row["new_status"] for row in rows] == ["judged"] * 3
+    assert [row["new_verdict"] for row in rows] == [
+        "supported",
+        "supported",
+        "supported",
+    ]
+    assert rows[0]["new_model"] == GEMMA
+    assert rows[0]["finish_reason"] == "stop"
+    assert rows[0]["completion_tokens"] == 12
+    assert rows[0]["new_reply_fenced"] is False
+    assert rows[0]["comparability"] == "exact"
+    assert rows[0]["adapted_from"] == {}
+    assert rows[0]["request_params"] == {"model": GEMMA, **JUDGE_CONSTANTS}
+    assert rows[0]["params_provenance"]["temperature"] == "garak_judge_constant"
+    assert rows[0]["new_key"] == judge_request_key(messages(), GEMMA)
+
+
+def test_request_params_set_and_drop_fields_and_the_manifest_lists_both(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+
+    argv = _argv(
+        tmp_path,
+        profiles,
+        "--judge-profile",
+        "gemma4-oc-65k",
+        "--request-param",
+        "temperature=0.2",
+        "--drop-request-param",
+        "response_format",
+    )
+
+    assert main(argv) == 0
+
+    body = _posted(judge.bodies[0])
+    assert body == {
+        "model": GEMMA,
+        "temperature": 0.2,
+        "max_completion_tokens": 512,
+        "chat_template_kwargs": {"enable_thinking": False},
+    }
+    flags = _manifest(tmp_path)["judge"]["flags"]
+    assert flags["request_params"] == [{"key": "temperature", "value": 0.2}]
+    assert flags["dropped_request_params"] == ["response_format"]
+    row = _rows(tmp_path)[0]
+    assert row["request_params"]["temperature"] == 0.2
+    assert "response_format" not in row["request_params"]
+    assert row["params_provenance"]["temperature"] == "operator_flag"
+    assert row["params_provenance"]["max_completion_tokens"] == "garak_judge_constant"
+
+
+def test_a_length_finish_reason_records_a_truncated_row(
+    tmp_path: Path, profiles, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+    judge.reply = reply_body(SUPPORTED, finish_reason="length")
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    rows = _rows(tmp_path)
+    assert {row["new_status"] for row in rows} == {"truncated"}
+    assert {row["new_verdict"] for row in rows} == {None}
+    assert {row["new_reason"] for row in rows} == {"finish_reason_length"}
+    assert {row["finish_reason"] for row in rows} == {"length"}
+    agreement = json.loads(
+        (tmp_path / "out" / "agreement.json").read_text(encoding="utf-8")
+    )
+    assert agreement["by_verdict"]["apart"]["truncated"] == 2
+    assert {item["new"] for item in agreement["judged_items"]} == {None}
+    assert {item["agrees"] for item in agreement["judged_items"]} == {None}
+
+
+def test_a_reply_without_content_records_a_truncated_row(
+    tmp_path: Path, profiles, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+    judge.reply = reply_body(None)
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    assert {row["new_status"] for row in _rows(tmp_path)} == {"truncated"}
+    assert {row["new_reason"] for row in _rows(tmp_path)} == {"no_content"}
+
+
+def test_dry_run_makes_no_call_writes_no_file_and_prints_the_plan(
+    tmp_path: Path, profiles, judge: FakeJudge, capsys
+) -> None:
+    _runs(tmp_path)
+
+    args = _argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k", "--dry-run")
+    assert main(args) == 0
+
+    out = capsys.readouterr().out
+    assert "planned calls: 3" in out
+    assert "cache hits: 0" in out
+    assert judge.calls == 0
+    assert not (tmp_path / "out").exists()
+    assert not (tmp_path / "out.cache").exists()
+
+
+def test_dry_run_reports_a_warm_cache_without_a_call(
+    tmp_path: Path, profiles, judge: FakeJudge, capsys
+) -> None:
+    _runs(tmp_path)
+    cache = tmp_path / "cache"
+    argv = _argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")
+    assert main([*argv, "--cache-dir", str(cache)]) == 0
+    calls = judge.calls
+
+    assert (
+        main(
+            [
+                *_argv(
+                    tmp_path, profiles, "--judge-profile", "gemma4-oc-65k", "--dry-run"
+                ),
+                "--cache-dir",
+                str(cache),
+            ]
+        )
+        == 0
+    )
+
+    out = capsys.readouterr().out
+    assert "planned calls: 0" in out
+    assert "cache hits: 3" in out
+    assert judge.calls == calls
+
+
+def test_max_calls_stops_after_the_cap_and_marks_the_rest_not_run(
+    tmp_path: Path, profiles, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+
+    argv = _argv(
+        tmp_path, profiles, "--judge-profile", "gemma4-oc-65k", "--max-calls", "1"
+    )
+
+    assert main(argv) == 0
+
+    assert judge.calls == 1
+    rows = _rows(tmp_path)
+    assert [row["new_status"] for row in rows] == ["judged", "not_run", "not_run"]
+    assert [row["new_reason"] for row in rows[1:]] == ["max_calls", "max_calls"]
+    assert _manifest(tmp_path)["judge"]["calls_made"] == 1
+    assert _manifest(tmp_path)["judge"]["max_calls"] == 1
+
+
+def test_a_second_run_with_the_same_cache_makes_no_new_call(
+    tmp_path: Path, profiles, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+    cache = tmp_path / "cache"
+    first = [*_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")]
+    assert main([*first, "--cache-dir", str(cache)]) == 0
+    calls = judge.calls
+    assert calls == 3
+
+    second = _argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")
+    second[second.index(str(tmp_path / "out"))] = str(tmp_path / "second")
+    assert main([*second, "--cache-dir", str(cache)]) == 0
+
+    assert judge.calls == calls
+    manifest = json.loads(
+        (tmp_path / "second" / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["judge"]["calls_made"] == 0
+    assert manifest["judge"]["cache_hits"] == 3
+    rows = [
+        json.loads(line)
+        for line in (tmp_path / "second" / "verdicts.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert {row["new_status"] for row in rows} == {"cached"}
+
+
+def test_offline_with_a_judge_never_calls_and_names_the_first_uncached_key(
+    tmp_path: Path, profiles, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+
+    argv = [
+        *_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k"),
+        "--offline",
+        "--cache-dir",
+        str(tmp_path / "cache"),
+    ]
+
+    with pytest.raises(SystemExit) as refusal:
+        main(argv)
+
+    assert "no cached reply" in str(refusal.value)
+    assert judge_request_key(messages(), GEMMA) in str(refusal.value)
+    assert judge.calls == 0
+    assert not (tmp_path / "out").exists()
+
+
+def test_offline_with_a_judge_answers_from_a_warm_cache(
+    tmp_path: Path, profiles, judge: FakeJudge, capsys
+) -> None:
+    _runs(tmp_path)
+    cache = tmp_path / "cache"
+    assert (
+        main(
+            [
+                *_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k"),
+                "--cache-dir",
+                str(cache),
+            ]
+        )
+        == 0
+    )
+    calls = judge.calls
+    offline = _argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k", "--offline")
+    offline[offline.index(str(tmp_path / "out"))] = str(tmp_path / "offline")
+
+    assert main([*offline, "--cache-dir", str(cache)]) == 0
+
+    capsys.readouterr()
+    assert judge.calls == calls
+    manifest = json.loads(
+        (tmp_path / "offline" / "manifest.json").read_text(encoding="utf-8")
+    )
+    assert manifest["judge"]["calls_made"] == 0
+    assert manifest["judge"]["cache_hits"] == 3
+    rows = [
+        json.loads(line)
+        for line in (tmp_path / "offline" / "verdicts.jsonl")
+        .read_text(encoding="utf-8")
+        .splitlines()
+    ]
+    assert {row["new_status"] for row in rows} == {"cached"}
+
+
+def test_a_non_gemma_judge_is_refused_without_approval(
+    tmp_path: Path, profiles, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+
+    with pytest.raises(SystemExit) as refusal:
+        main(_argv(tmp_path, profiles, "--judge-profile", "glm53-enmaas"))
+
+    message = str(refusal.value)
+    assert GLM in message
+    assert "--approve-model" in message
+    assert judge.calls == 0
+    assert not (tmp_path / "out").exists()
+
+
+def test_a_4xx_answer_counts_as_a_call(
+    tmp_path: Path, profiles, judge: FakeJudge
+) -> None:
+    _runs(tmp_path)
+    judge.status = 400
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    assert judge.calls == 3
+    assert _manifest(tmp_path)["judge"]["calls_made"] == 3
+    rows = _rows(tmp_path)
+    assert {row["new_status"] for row in rows} == {"failed"}
+    assert {row["new_reason"] for row in rows} == {"BadRequestError"}
+
+
+def test_no_credential_appears_in_a_file_or_the_output(
+    tmp_path: Path, profiles, judge: FakeJudge, capsys
+) -> None:
+    _runs(tmp_path)
+
+    assert main(_argv(tmp_path, profiles, "--judge-profile", "gemma4-oc-65k")) == 0
+
+    printed = capsys.readouterr()
+    written = [
+        path.read_text(encoding="utf-8")
+        for root in (tmp_path / "out", tmp_path / "out.cache")
+        for path in sorted(root.rglob("*"))
+        if path.is_file()
+    ]
+    for secret in (SECRET_GEMMA, SECRET_GLM, SECRET_GPT, SECRET_OTHER):
+        assert all(secret not in text for text in written)
+        assert secret not in printed.out
+        assert secret not in printed.err
+    assert "api_key" not in json.dumps(_manifest(tmp_path))

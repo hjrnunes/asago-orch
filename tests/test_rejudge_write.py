@@ -184,7 +184,7 @@ def test_the_report_states_the_reading_and_names_each_difference(
 
     report = (out / "report.md").read_text(encoding="utf-8")
     assert "No model call" in report
-    assert "mission's reading" in report
+    assert "rejudge's own reading" in report
     assert "delivery_guard" in report
     assert "run-1" in report
     assert "SCN-002" in report
