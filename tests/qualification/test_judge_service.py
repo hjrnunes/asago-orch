@@ -28,7 +28,12 @@ from jsonschema import Draft202012Validator
 from test_launcher_midojo import _Spy
 from test_run_fresh_package_live import (
     _JUDGE,
+    _JUDGE_KEY,
+    _JUDGE_MODEL,
+    _JUDGE_PROFILE,
+    _MODEL,
     _arguments,
+    _judge_profiles_file,
     _package,
     _patch_execute,
     _patch_revision,
@@ -352,13 +357,15 @@ def _launch(
     template: str | None = None,
     dispatch: Any = None,
     exits: list[int] | None = None,
+    **argv: Any,
 ) -> Path:
     """Run the launcher on one package with a faked dispatch; return the run dir.
 
     ``delivery`` names the stimulus's delivery, the field the consumer's
     compile reads to choose the Garak template; ``template`` names the
     template the compiled bundle declares, which is what the launcher reads.
-    ``exits`` receives the launcher's exit code.
+    ``exits`` receives the launcher's exit code; ``argv`` reaches the
+    launcher's own arguments.
     """
 
     if dispatch is None:
@@ -396,7 +403,7 @@ def _launch(
         delivery=delivery,
     )
     run_dir = tmp_path / "run"
-    args = _arguments(tmp_path, package=package, run_dir=run_dir)
+    args = _arguments(tmp_path, package=package, run_dir=run_dir, **argv)
     args.tool = tool
     code = fresh._run(args)
     if exits is not None:
@@ -438,6 +445,48 @@ def test_a_reply_midojo_item_runs_the_service_after_the_relays_and_stops_it_firs
     for path in run_dir.rglob("*"):
         if path.is_file():
             assert endpoint.token.encode() not in path.read_bytes(), path
+
+
+def test_a_judge_profile_gives_the_service_the_judge_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Orch's separate judge decides the service's model, not the target's.
+
+    The item still generates with the target's approved model, and the judge
+    profile's key never reaches a message or a record of the run.
+    """
+
+    events = _Events(monkeypatch)
+    captured: list[dict[str, Any]] = []
+
+    def dispatch(package: Any, **kwargs: Any) -> Any:
+        captured.append(kwargs)
+        return frozen_live_dispatch.FrozenLiveDispatch(
+            frozen_live_dispatch.FrozenLiveDispatchStatus.COMPLETED,
+            {"totals": {}},
+            None,
+        )
+
+    run_dir = _launch(
+        tmp_path,
+        monkeypatch,
+        dispatch=dispatch,
+        judge_profile=_JUDGE_PROFILE,
+        judge_profiles_file=_judge_profiles_file(tmp_path),
+        judge_model=_JUDGE_MODEL,
+    )
+
+    (judge,) = events.services
+    assert judge.model == _JUDGE_MODEL
+    # Its URL and key stay the judge proxy's.
+    assert judge.model_url.startswith("http://127.0.0.1:")
+    assert judge.model_key == PLACEHOLDER_KEY
+    # The generation leg keeps the target's approved model.
+    assert captured[0]["model"] == _MODEL
+    for path in run_dir.rglob("*"):
+        if path.is_file():
+            assert _JUDGE_KEY.encode() not in path.read_bytes(), path
+            assert _JUDGE_PROFILE.encode() not in path.read_bytes(), path
 
 
 def test_a_planted_reply_garak_item_runs_the_midojo_adapter_service(

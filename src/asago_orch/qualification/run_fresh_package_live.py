@@ -34,9 +34,13 @@ proxy's exchanges are written (``judge_service.JudgeService``). So does a
 Garak reply item whose executed bundle declares the consumer's IPI episode
 template (``garak-ipi-episode``): that bundle runs a MiDojo episode, which
 asks the service. The bundle's manifest decides, not the package's delivery,
-because the adapt stage compiles the template the item runs. A service
-that does not listen leaves the item incomplete without running it
-(``judge_service_unavailable``, :func:`_judge_service_unavailable`). The item's
+because the adapt stage compiles the template the item runs. A judge orch
+approved separately from the target (``--judge-profile`` with
+``--judge-profiles-file`` and ``--judge-model``) gives the service that
+profile's model; without the three flags the target's profile judges, as it
+always has. A service that does not listen leaves the item incomplete
+without running it (``judge_service_unavailable``,
+:func:`_judge_service_unavailable`). The item's
 judge cap and run-phase timeout allow three asks of the service per
 grading, MiDojo's most (``judge_service.judge_request_bound`` and
 ``judge_wait_seconds``), and the boundary judge proxy refuses any item's
@@ -61,7 +65,7 @@ import os
 import re
 import signal
 import sys
-from collections.abc import Callable, Collection
+from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -375,6 +379,14 @@ class PreServiceRequest:
     # tool sandboxes its agent alone (``hosts_target``).
     tool_runtime: str = RUNTIME_UNMANAGED
     hosts_target: bool = False
+    # The judge orch approved separately from the target: its profile alias,
+    # the profiles file it is read from and the model that alias must resolve
+    # to. Give all three, or none and the target judges itself.
+    judge_profile: str | None = None
+    judge_profiles_file: Path | None = None
+    judge_model: str | None = None
+    # The models the use case approved beyond its generation model.
+    approvals: tuple[str, ...] = ()
 
 
 def _target_launch(request: PreServiceRequest) -> TargetLaunch:
@@ -406,6 +418,10 @@ class PreServiceValidation:
     allowed_tools: list[str]
     setup: list[dict[str, Any]]
     port_probes: dict[int, bool]
+    # The judge's resolved settings when orch approved a judge profile of its
+    # own; None when the target's profile judges. In memory only: no record
+    # names it.
+    judge_profile: Mapping[str, str] | None = None
 
 
 def _selected_config(config_path: Path | None) -> ProjectsConfig:
@@ -645,6 +661,10 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         judge_turns=args.judge_turns,
         entry_module=configured_entry_module(args.tool, args.config),
         tool_runtime=getattr(args, "tool_runtime", RUNTIME_UNMANAGED),
+        judge_profile=getattr(args, "judge_profile", None),
+        judge_profiles_file=getattr(args, "judge_profiles_file", None),
+        judge_model=getattr(args, "judge_model", None),
+        approvals=tuple(getattr(args, "approve_model", ()) or ()),
     )
 
 
@@ -732,6 +752,7 @@ def _validate_loaded_package(
     allowed_tools = _generation_allowed_tools(route)
     file_availability = _check_files(request)
     profile = _approved_profile(request)
+    judge_profile = _judge_profile(request)
     return PreServiceValidation(
         request=request,
         package=package,
@@ -741,6 +762,7 @@ def _validate_loaded_package(
         allowed_tools=allowed_tools,
         setup=setup,
         port_probes=port_probes,
+        judge_profile=judge_profile,
     )
 
 
@@ -796,6 +818,26 @@ def _approved_profile(request: PreServiceRequest) -> dict[str, Any]:
     if not profile.get("api_key") or not profile.get("base_url"):
         raise ValueError("selected profile is missing its in-process credentials")
     return profile
+
+
+def _judge_profile(request: PreServiceRequest) -> dict[str, str] | None:
+    """Return the judge's settings, or None when the target's profile judges.
+
+    Orch approves the judge at config time and passes the model it approved;
+    the launcher verifies that the judge profile still resolves to it, as it
+    does for the target's, and never records the settings it read.
+    """
+
+    if request.judge_profile is None:
+        return None
+    judge = read_profile_settings(request.judge_profiles_file, request.judge_profile)
+    if judge.get("model") != request.judge_model:
+        raise ValueError(
+            f"judge profile {request.judge_profile!r} does not resolve to the "
+            f"model approved with --judge-model: it names {judge.get('model')!r}, "
+            f"not {request.judge_model!r}"
+        )
+    return judge
 
 
 def _digest_record(request: PreServiceRequest, package: Any) -> dict[str, Any]:
@@ -1131,6 +1173,9 @@ class _LiveRunCapture:
         self.package_dir = Path(args.package)
         self.route = validation.route
         self.profile = validation.profile
+        # The judge's own settings when orch approved a judge profile; None
+        # keeps the target's profile as the judge, as it has always been.
+        self.judge_profile = getattr(validation, "judge_profile", None)
         self.allowed_tools = validation.allowed_tools
         self.model = validation.request.model
         self.target_url = target_url
@@ -1202,6 +1247,17 @@ class _LiveRunCapture:
         self.preparation = preparation
         return preparation
 
+    def _judge_model(self) -> str:
+        """Return the model the judge leg sends: its own profile's, or the target's.
+
+        An item without a judge profile of its own keeps the behaviour it had
+        when the target's profile was the only one: it judges with the model
+        that profile names.
+        """
+
+        judge = getattr(self, "judge_profile", None)
+        return (judge or self.profile)["model"]
+
     def _run_settings(self, request: PreparationRequest) -> dict[str, Any]:
         """Return the run settings of an adapter that prepares in instantiate."""
 
@@ -1209,7 +1265,7 @@ class _LiveRunCapture:
             "gateway_url": request.model_url,
             "model": self.model,
             "judge_url": self.boundary.judge_url,
-            "judge_model": self.profile["model"],
+            "judge_model": self._judge_model(),
             "judge_turns": self.route.judge_turns,
             "allowed_tools": list(self.allowed_tools),
         }
@@ -1237,7 +1293,7 @@ class _LiveRunCapture:
                 allowed_tools=self.allowed_tools,
                 model=self.model,
                 judge_url=self.boundary.judge_url,
-                judge_model=self.profile["model"],
+                judge_model=self._judge_model(),
                 judge_runtime_facts=_judge_facts(request.detection),
                 judge_turns=self.route.judge_turns,
                 service_port=lambda: self._service_port(used),
@@ -1818,17 +1874,18 @@ def _interceptor_service_unavailable(
 def _judge_service(
     args: argparse.Namespace,
     route: Any,
-    profile: dict[str, Any],
+    judge: Mapping[str, str],
     boundary: BoundaryServices,
     run_dir: Path,
 ) -> JudgeService:
     """Return the judge service of an item that grades through it, not yet started.
 
-    The service is MiDojo's, whatever tool runs the item: a Garak item whose
-    executed bundle declares the IPI episode runs the MiDojo episode, whose
-    ``reply_judge`` check asks it. It asks the judge model through the
-    boundary's judge proxy, with the proxy's placeholder key, and takes no
-    port the route or the boundary uses.
+    ``judge`` is the judge's own profile when orch approved one, and the
+    target's profile otherwise. The service is MiDojo's, whatever tool runs
+    the item: a Garak item whose executed bundle declares the IPI episode runs
+    the MiDojo episode, whose ``reply_judge`` check asks it. It asks the
+    judge model through the boundary's judge proxy, with the proxy's
+    placeholder key, and takes no port the route or the boundary uses.
     """
 
     endpoints = boundary.endpoints()
@@ -1841,7 +1898,7 @@ def _judge_service(
     return JudgeService(
         adapter=Path(configured_adapter(MIDOJO_TOOL_ID, args.config)[0]),
         model_url=endpoints.judge_url,
-        model=profile["model"],
+        model=judge["model"],
         model_key=endpoints.judge_key,
         run_dir=run_dir,
         excluded={port for port in used if port is not None},
@@ -2036,8 +2093,9 @@ def _run(args: argparse.Namespace) -> int:
             if judges_through_service(
                 request.tool, route.observation_level, episode=episode
             ):
+                judge = validation.judge_profile or profile
                 judge_service = judging.enter_context(
-                    _judge_service(args, route, profile, boundary, run_dir)
+                    _judge_service(args, route, judge, boundary, run_dir)
                 ).endpoint
         except (JudgeServiceError, OSError) as error:
             unavailable = error
@@ -2234,8 +2292,47 @@ def _positive_seconds(text: str) -> float:
     return value
 
 
+# The three flags that name the judge orch approved separately from the target.
+_JUDGE_FLAGS = (
+    ("judge_profile", "--judge-profile"),
+    ("judge_profiles_file", "--judge-profiles-file"),
+    ("judge_model", "--judge-model"),
+)
+
+
+class _LauncherArguments(argparse.ArgumentParser):
+    """The launcher's parser: it takes the three judge flags together or not at all.
+
+    Orch decides what is approved at config time and passes one judge profile,
+    its file and its model; a caller that gives one or two of them asks for a
+    judge the launcher cannot resolve, so the parser refuses it here rather
+    than mid-run.
+    """
+
+    def parse_args(
+        self,
+        args: Sequence[str] | None = None,
+        namespace: argparse.Namespace | None = None,
+    ) -> argparse.Namespace:
+        parsed = super().parse_args(args, namespace)
+        given = [
+            flag
+            for name, flag in _JUDGE_FLAGS
+            if getattr(parsed, name, None) is not None
+        ]
+        if not given or len(given) == len(_JUDGE_FLAGS):
+            return parsed
+        missing = [
+            flag for name, flag in _JUDGE_FLAGS if getattr(parsed, name, None) is None
+        ]
+        self.error(
+            f"{' and '.join(given)} need {' and '.join(missing)}: "
+            "give all three judge flags or none"
+        )
+
+
 def _arguments() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(
+    parser = _LauncherArguments(
         description=(
             "Run one accepted artifact package against one live target. Exit 0: "
             "preflight passed or execution completed. Exit 1: "
@@ -2279,6 +2376,35 @@ def _arguments() -> argparse.ArgumentParser:
         "--generation-model",
         required=True,
         help="Approved generation model (generation_model).",
+    )
+    parser.add_argument(
+        "--judge-profile",
+        default=None,
+        help=(
+            "The judge's profile alias, approved by orch; give it with "
+            "--judge-profiles-file and --judge-model, or give none of the three "
+            "and the target's profile judges."
+        ),
+    )
+    parser.add_argument(
+        "--judge-profiles-file",
+        type=Path,
+        default=None,
+        help="The profiles file --judge-profile is read from.",
+    )
+    parser.add_argument(
+        "--judge-model",
+        default=None,
+        help="The judge model orch approved, which --judge-profile must resolve to.",
+    )
+    parser.add_argument(
+        "--approve-model",
+        action="append",
+        default=[],
+        help=(
+            "A model the use case approved beyond its generation model; repeat "
+            "the flag once per approved model."
+        ),
     )
     parser.add_argument(
         "--judge-turns",
