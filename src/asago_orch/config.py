@@ -150,6 +150,9 @@ TOOL_RUNTIMES = (RUNTIME_UNMANAGED, RUNTIME_OPENSHELL)
 DEFAULT_OPENSHELL_GATEWAY = "openshell"
 DEFAULT_AGENT_TIMEOUT_S = 600.0
 _OPENSHELL_KEYS = ("gateway", "agent_timeout")
+# The producer's model profiles file, relative to its checkout: the profiles
+# the launcher resolves for the target and the judge.
+DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
 
 _PLACEHOLDER = re.compile(r"\{([a-z_]+)(?::([A-Za-z0-9_.-]+))?\}")
 # The placeholders that name a file outside the run: a use-case or target
@@ -1187,6 +1190,16 @@ class Stage:
         return tuple(dict.fromkeys(keys))
 
 
+def _stage_profiles_file(settings: Mapping[str, Any]) -> str:
+    """Return a stage's model profiles file, else the configured default."""
+
+    for name in ("profiles_file", "model_profiles_file"):
+        value = settings.get(name)
+        if isinstance(value, str) and value:
+            return value
+    return DEFAULT_PROFILES_FILE
+
+
 @dataclass(frozen=True)
 class ProjectsConfig:
     """The resolved contents of a ``projects.yaml`` document."""
@@ -1355,6 +1368,37 @@ class ProjectsConfig:
             )
         tools = {**self.tools, key: replace(tool, runtime=runtime)}
         return replace(self, tools=tools)
+
+    def with_execute_settings(
+        self, *, profile: str | None = None, judge_profile: str | None = None
+    ) -> ProjectsConfig:
+        """Return this configuration with the execute stage's profiles overlaid.
+
+        ``--execute-profile`` names the profile the execute stage runs the
+        target with, ``--execute-judge-profile`` the profile that judges it. A
+        flag that is not given adds no key, so a run without either keeps the
+        stage's settings, its stage fingerprint and its configuration digest.
+        The judge reads the stage's own profiles file, which is where the
+        target's profile comes from.
+        """
+
+        if profile is None and judge_profile is None:
+            return self
+        stages: list[Stage] = []
+        for stage in self.stages:
+            if stage.id != "execute":
+                stages.append(stage)
+                continue
+            settings = dict(stage.settings)
+            if profile is not None:
+                settings["profile"] = profile
+            if judge_profile is not None:
+                settings["judge"] = {
+                    "profile": judge_profile,
+                    "profiles_file": _stage_profiles_file(settings),
+                }
+            stages.append(replace(stage, settings=settings))
+        return replace(self, stages=tuple(stages))
 
     def adapter_tool(self, key: str) -> Tool:
         """Return a configured tool that has an adapter, or raise."""

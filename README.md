@@ -178,7 +178,8 @@ uv run asago-orch run --target klarna --profile luna
 ```
 
 The execute-stage target model, runtime judge, semantic judge, and target
-gateway remain on their configured Gemma profile. Each stage's
+gateway stay on their configured profiles: `--profile` does not reach
+them, and the flags below set the target and the judge. Each stage's
 `profile_flags` in `config/projects.yaml` lists the arguments `--profile`
 adds to it; only discover, generate, and author declare them. Inspect the resolved
 commands without starting a stage:
@@ -193,6 +194,38 @@ differ from the target gateway profile. The legacy
 `gateway_profile` is absent. See [Qualification](docs/qualification.md) for
 the optional reasoning-model request controls, non-strict JSON Schema option,
 and fallback behavior.
+
+### Execute target and judge profiles
+
+`plan` and `run` take three flags for the execute stage:
+
+- `--execute-profile <profile>` sets the profile whose model attacks the target.
+  The flag is a config overlay, so the stage's settings and the run's stage
+  fingerprint follow it. A default run is unchanged.
+- `--execute-judge-profile <profile>` sets the profile that judges the target's
+  answers. When you name no judge, the target profile judges. A target profile
+  other than `default_profile` needs this flag, because one profile cannot both
+  attack and judge without hiding its own failures: the run refuses before any
+  stage and names the flag.
+- `--approve-model <model>` approves one non-Gemma model id. Repeat the flag to
+  approve more than one.
+
+Every model the execute stage uses, target or judge, must be the Gemma model
+that `generation_model` names, or an explicitly approved model. The refusal
+names the model and the flag. One approval covers every use of the exact model
+string, and a Gemma model needs none. Approvals are a run-scope decision, not a
+stage setting, so they enter no fingerprint: two runs that differ only in their
+approvals share a fingerprint, while a different target or judge profile
+changes it.
+
+A refusal costs nothing: `plan` reports it on the terminal, and `run` refuses
+before any stage starts and leaves no run folder, dry runs included.
+
+```bash
+uv run asago-orch run --target klarna --tool garak --scenario SCN-005 \
+  --execute-profile glm53-enmaas --execute-judge-profile gemma4-oc-65k \
+  --approve-model rits/zai-org/glm-5-3
+```
 
 ## Setup
 
