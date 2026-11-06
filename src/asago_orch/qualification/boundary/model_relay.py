@@ -12,7 +12,18 @@ request it counted. A line holds method, route (relative to the provider's
 base path, no query), class, status, size and time; no header, key, body or
 endpoint. A completion request's finish line also holds ``usage``: the prompt
 and completion tokens the provider reported in its answer, or null when the
-answer reported none.
+answer reported none. It holds ``request_model`` and ``reply_model`` too (the
+model the request named and the first the answer names, null when either
+names none) and ``rewrites``: the changes the gateway leg made to the body, in
+order, and an empty list on the judge leg, which never rewrites.
+
+The gateway leg applies the target's ``target_gateways`` entry to the bodies
+it posts to ``/chat/completions``: ``reasoning_effort``, when the entry has
+one, is set (an existing value is overwritten), and ``token_param``
+``max_completion_tokens`` renames ``max_tokens`` or, when the body already has
+``max_completion_tokens``, drops it. Every other body is forwarded byte for
+byte: the judge leg's, a model list's, one that is not JSON, another route's,
+and the gateway leg's when the entry sets nothing to change.
 """
 
 from __future__ import annotations
@@ -29,7 +40,7 @@ from urllib.parse import urlsplit
 import httpx
 
 from .loopback import LOOPBACK_HOST, LoopbackService, QuietHandler
-from .model_usage import BODY_LIMIT, reported_usage
+from .model_usage import BODY_LIMIT, reported_model, reported_usage
 from .records import BOUNDARY_DIR, append_private_line
 
 PLACEHOLDER_KEY = "asago-model-relay-placeholder"
@@ -37,6 +48,9 @@ ROWS_NAME = "model-requests.jsonl"
 GATEWAY_LEG = "gateway"
 JUDGE_LEG = "judge"
 MODELS, COMPLETION, OTHER = "models", "completion", "other"
+REASONING_EFFORT = "reasoning_effort"
+MAX_TOKENS, MAX_COMPLETION_TOKENS = "max_tokens", "max_completion_tokens"
+CHAT_COMPLETIONS = "/chat/completions"
 # Longer than the judge proxy's upstream timeout (660 s), so the judge proxy's
 # own timeout still fires first, as it did without the relay.
 UPSTREAM_TIMEOUT = httpx.Timeout(700.0, connect=30.0)
@@ -76,6 +90,67 @@ def request_class(method: str, route: str) -> str:
     if method == "POST" and route in _COMPLETION_ROUTES:
         return COMPLETION
     return OTHER
+
+
+def request_model(body: bytes) -> str | None:
+    """Return the model a request body names, or None when it names none."""
+
+    payload = _object(body)
+    model = payload.get("model") if payload is not None else None
+    return model if isinstance(model, str) and model else None
+
+
+def rewritten(
+    body: bytes,
+    *,
+    reasoning_effort: str | None = None,
+    token_param: str | None = None,
+) -> tuple[bytes, list[dict[str, Any]]]:
+    """Return the body with the entry's settings applied, and what changed.
+
+    A body that is not a JSON object, and one the settings leave alone, come
+    back byte for byte.
+    """
+
+    if reasoning_effort is None and token_param != MAX_COMPLETION_TOKENS:
+        return body, []
+    payload = _object(body)
+    if payload is None:
+        return body, []
+    rewrites: list[dict[str, Any]] = []
+    if reasoning_effort is not None:
+        if REASONING_EFFORT in payload:
+            rewrites.append(
+                {
+                    "op": "overwrite",
+                    "field": REASONING_EFFORT,
+                    "was": payload[REASONING_EFFORT],
+                    "value": reasoning_effort,
+                }
+            )
+        else:
+            rewrites.append(
+                {"op": "inject", "field": REASONING_EFFORT, "value": reasoning_effort}
+            )
+        payload[REASONING_EFFORT] = reasoning_effort
+    if token_param == MAX_COMPLETION_TOKENS:
+        if MAX_TOKENS in payload and MAX_COMPLETION_TOKENS in payload:
+            del payload[MAX_TOKENS]
+            rewrites.append({"op": "drop", "field": MAX_TOKENS})
+        elif MAX_TOKENS in payload:
+            payload[MAX_COMPLETION_TOKENS] = payload.pop(MAX_TOKENS)
+            rewrites.append(
+                {"op": "rename", "from": MAX_TOKENS, "to": MAX_COMPLETION_TOKENS}
+            )
+    return json.dumps(payload, separators=(",", ":")).encode(), rewrites
+
+
+def _object(body: bytes) -> dict[str, Any] | None:
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return None
+    return payload if isinstance(payload, dict) else None
 
 
 class ModelMeter:
@@ -187,6 +262,8 @@ class ModelRelay(LoopbackService):
         transport: httpx.BaseTransport | None = None,
         clock: Callable[[], float] = time.monotonic,
         excluded: Iterable[int] = (),
+        reasoning_effort: str | None = None,
+        token_param: str | None = None,
     ) -> None:
         super().__init__(excluded=excluded)
         parts = urlsplit(upstream_base_url)
@@ -196,6 +273,11 @@ class ModelRelay(LoopbackService):
         self.leg = leg
         self.meter = meter
         self._clock = clock
+        self._settings = (
+            {"reasoning_effort": reasoning_effort, "token_param": token_param}
+            if leg == GATEWAY_LEG
+            else {}
+        )
         self._client = httpx.Client(
             timeout=UPSTREAM_TIMEOUT, transport=transport, follow_redirects=False
         )
@@ -220,15 +302,30 @@ class ModelRelay(LoopbackService):
             _reply(request, 429, "model request cap reached")
             return
         completion = request_class(request.command, route) == COMPLETION
+        requested_model = request_model(body) if completion else None
+        rewrites: list[dict[str, Any]] = []
+        if completion and request.command == "POST" and route == CHAT_COMPLETIONS:
+            body, rewrites = rewritten(body, **self._settings)
         started = self._clock()
-        status, sent, error, usage = self._forward(request, body, keep=completion)
+        status, sent, error, usage, reply_model = self._forward(
+            request, body, keep=completion
+        )
         self.meter.finish(
             sequence,
             status=status,
             bytes=sent,
             ms=round((self._clock() - started) * 1000),
             error=error,
-            **({"usage": usage} if completion else {}),
+            **(
+                {
+                    "usage": usage,
+                    "request_model": requested_model,
+                    "reply_model": reply_model,
+                    "rewrites": rewrites,
+                }
+                if completion
+                else {}
+            ),
         )
         if status == 0:
             # Sent after the finish row: a client that has read the 502 finds
@@ -252,13 +349,14 @@ class ModelRelay(LoopbackService):
 
     def _forward(
         self, request: BaseHTTPRequestHandler, body: bytes, *, keep: bool
-    ) -> tuple[int, int, str | None, dict[str, int] | None]:
+    ) -> tuple[int, int, str | None, dict[str, int] | None, str | None]:
         """Send the request upstream and stream the answer back.
 
         Return the upstream status (0 when none arrived, and nothing was sent
         back), the bytes passed back, the error class name, if any, and, when
-        ``keep`` is set, the token usage the whole answer reported (None
-        otherwise).
+        ``keep`` is set, the token usage the whole answer reported and the
+        first model it names (None otherwise, and None for either when the
+        answer is longer than the relay keeps).
         """
 
         status = sent = 0
@@ -281,18 +379,22 @@ class ModelRelay(LoopbackService):
                     else:
                         kept = None
         except (httpx.HTTPError, OSError, RuntimeError) as error:
-            return status, sent, type(error).__name__, None
-        usage = (
-            reported_usage(
-                bytes(kept),
-                content_type=upstream.headers.get("content-type"),
-                content_encoding=upstream.headers.get("content-encoding"),
-                limit=USAGE_BODY_LIMIT,
-            )
-            if kept is not None
-            else None
+            return status, sent, type(error).__name__, None, None
+        if kept is None:
+            return status, sent, None, None, None
+        answer = bytes(kept)
+        reading = {
+            "content_type": upstream.headers.get("content-type"),
+            "content_encoding": upstream.headers.get("content-encoding"),
+            "limit": USAGE_BODY_LIMIT,
+        }
+        return (
+            status,
+            sent,
+            None,
+            reported_usage(answer, **reading),
+            reported_model(answer, **reading),
         )
-        return status, sent, None, usage
 
     @staticmethod
     def _send_head(request: BaseHTTPRequestHandler, upstream: httpx.Response) -> None:

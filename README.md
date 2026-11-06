@@ -236,9 +236,11 @@ each target profile to an entry with these keys:
 - `provider_model_id` (required): the model id the gateway renders. It must
   equal the profile's `model`, so `auto` is refused.
 - `provider_type` (default `remote::vllm`).
-- `reasoning_effort` (optional): a non-empty string.
+- `reasoning_effort` (optional): a non-empty string the relay sets on the
+  gateway leg's `/chat/completions` bodies, overwriting any value they carry.
 - `token_param` (`max_tokens` by default, or `max_completion_tokens`): the
-  field the relay rewrites in the gateway leg's request bodies.
+  token field those bodies use; with `max_completion_tokens` the relay renames
+  `max_tokens` or drops it when both are present.
 
 A non-default target requires its entry; `plan` and `run` refuse a missing or
 invalid entry before any stage, naming the profile and the key. The default

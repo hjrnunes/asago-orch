@@ -14,6 +14,7 @@ import pytest
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.boundary import judge_proxy
 from asago_orch.qualification.boundary.judge_proxy import completion_body
+from asago_orch.qualification.boundary.model_accounting import read_model_rows
 from asago_orch.qualification.boundary.model_relay import PLACEHOLDER_KEY
 from asago_orch.qualification.boundary.services import BoundaryServices
 
@@ -225,7 +226,11 @@ class _TwoProviders:
 
 
 def _per_leg_services(
-    tmp_path: Path, providers: _TwoProviders, *, limit: int | None = None
+    tmp_path: Path,
+    providers: _TwoProviders,
+    *,
+    limit: int | None = None,
+    target_gateway: Any = None,
 ) -> BoundaryServices:
     return BoundaryServices(
         run_dir=tmp_path,
@@ -235,6 +240,7 @@ def _per_leg_services(
         judge_model_upstream=(_JUDGE_BASE, _JUDGE_KEY),
         model_transport=httpx.MockTransport(providers),
         item="SCN-1",
+        target_gateway=target_gateway,
     )
 
 
@@ -300,3 +306,38 @@ def test_one_request_budget_covers_both_legs_across_their_own_upstreams(
         2,
         2,
     )
+
+
+def test_the_target_gateway_entry_rewrites_the_gateway_leg_alone(
+    tmp_path: Path,
+) -> None:
+    providers = _TwoProviders()
+    entry = {"reasoning_effort": "none", "token_param": "max_completion_tokens"}
+    with _per_leg_services(tmp_path, providers, target_gateway=entry) as boundary:
+        endpoints = boundary.endpoints()
+        assert endpoints.model_url is not None
+        httpx.post(
+            endpoints.model_url + "/chat/completions",
+            headers={"Authorization": f"Bearer {endpoints.model_key}"},
+            json={"model": "m", "max_tokens": 32, "reasoning_effort": "low"},
+        )
+        _judge(endpoints.judge_url, endpoints.judge_key)
+
+    (gateway,) = providers.target.requests
+    assert json.loads(gateway.content) == {
+        "model": "m",
+        "max_completion_tokens": 32,
+        "reasoning_effort": "none",
+    }
+    (judge,) = providers.judge.requests
+    assert b"reasoning_effort" not in judge.content
+    by_leg = {row["leg"]: row for row in read_model_rows(tmp_path)}
+    assert by_leg["gateway"]["rewrites"] == [
+        {"op": "overwrite", "field": "reasoning_effort", "was": "low", "value": "none"},
+        {"op": "rename", "from": "max_tokens", "to": "max_completion_tokens"},
+    ]
+    assert by_leg["judge"]["rewrites"] == []
+    assert {leg: row["request_model"] for leg, row in by_leg.items()} == {
+        "gateway": "m",
+        "judge": "m",
+    }

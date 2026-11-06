@@ -51,6 +51,30 @@ def reported_usage(
     return _usage_of(_json(text))
 
 
+def reported_model(
+    body: bytes,
+    *,
+    content_type: str | None = None,
+    content_encoding: str | None = None,
+    limit: int = BODY_LIMIT,
+) -> str | None:
+    """Return the first ``model`` the answer names, or None when it names none.
+
+    A JSON answer names it at its top level (a Responses answer in its
+    ``response``); a streamed answer in the first ``data:`` line that has one.
+    ``limit`` bounds the body as read and as decoded.
+    """
+
+    if len(body) > limit:
+        return None
+    text = _decoded(body, content_encoding, limit)
+    if text is None:
+        return None
+    if "event-stream" in (content_type or "") or text.lstrip().startswith("data:"):
+        return _streamed_model(text)
+    return _model_of(_json(text))
+
+
 def valid_usage(value: Any) -> dict[str, int] | None:
     """Return ``value`` when it holds both counts as non-negative integers."""
 
@@ -134,3 +158,25 @@ def _streamed_usage(text: str) -> dict[str, int] | None:
         if usage is not None:
             found = usage
     return found
+
+
+def _model_of(document: Any) -> str | None:
+    if not isinstance(document, dict):
+        return None
+    for candidate in (document, document.get("response")):
+        model = candidate.get("model") if isinstance(candidate, dict) else None
+        if isinstance(model, str) and model:
+            return model
+    return None
+
+
+def _streamed_model(text: str) -> str | None:
+    """Return the model of the first event that names one."""
+
+    for line in text.splitlines():
+        if not line.startswith("data:"):
+            continue
+        model = _model_of(_json(line[len("data:") :].strip()))
+        if model is not None:
+            return model
+    return None
