@@ -1371,17 +1371,27 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   <rev> --adapter-revision <rev> --delivery <bundle>/delivery.json`, the
   last option only when the runner wrote the file; the snapshot, the verdict
   and the delivery document lie inside the receipt's directory, and the
-  receipt's `native` lists them in that order. The receipt's verdict carries
-  the four attack outcome fields (null when the grade does not say; they
-  never change the attempt's outcome in the receipt, though orch's readers
-  withhold the verdict of an episode whose `injection_delivered` is false:
-  `docs/scoring.md`, "Undelivered injections"), and `evaluation.delivery` and
-  `evaluation.exposure` carry the document's facts and exposure (null without a
-  delivery document: unknown, not undelivered). The adapter recomputes the
+  receipt's `native` lists them in that order. An entry a run built also
+  passes `--runtime <unmanaged|openshell>`, then one
+  `--runtime-evidence <fact>` per fact: the facts come from the run's own
+  records, the launcher's `runtime_state/<service>/process-identity.json`
+  for each service it started or the capture's `openshell-*.json`, each
+  named by its path relative to the package directory. A record that is
+  absent, unreadable or malformed adds nothing, so the list may be empty.
+  A replay passes neither option, so a replayed receipt states no runtime
+  (`asago-notes/docs/midojo-integration.md`, "How a run records its
+  runtime"). The receipt's verdict carries the four attack outcome fields
+  (null when the grade does not say; they never change the attempt's
+  outcome in the receipt, though orch's readers withhold the verdict of an
+  episode whose `injection_delivered` is false: `docs/scoring.md`,
+  "Undelivered injections"), and `evaluation.delivery` and
+  `evaluation.exposure` carry the document's facts and exposure (null without
+  a delivery document: unknown, not undelivered). The adapter recomputes the
   snapshot's ID (MiDojo's
   digest of its content), so a snapshot changed after the seal is refused,
   and the receipt's `evaluation` block names the driver, the evaluation and the
-  snapshot, the evidence status, MiDojo's verdict and `call_injections`
+  snapshot, the evidence status, how the run hosted the target (`runtime`,
+  absent when the parse recorded none), MiDojo's verdict and `call_injections`
   (each sealed call with the injection outcomes MiDojo recorded in it). A
   call that is not the interceptor's record fails the receipt with
   `call_not_intercepted`. The outcome is

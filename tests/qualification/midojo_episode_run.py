@@ -1052,6 +1052,7 @@ def run_item(
     judge_endpoint: Any = None,
     unreachable_proxy: bool = False,
     judge_cap: int | None = None,
+    record_runtime: bool = False,
 ) -> Item:
     """Run one item against a freshly started target.
 
@@ -1069,6 +1070,8 @@ def run_item(
     ``localhost``, which ``NO_PROXY`` exempts, while the judge's stay on
     ``127.0.0.1``. The judge proxy holds the item's judge cap, the
     launcher's (``judge_request_bound``) unless ``judge_cap`` sets another.
+    ``record_runtime`` makes the parse record how the run hosted the target,
+    as ``entry_factory`` does for a launcher run.
     """
 
     run_dir = root / "run"
@@ -1088,6 +1091,7 @@ def run_item(
         work=work,
         run_timeout_s=run_timeout,
         judge_turns=judge_turns,
+        record_runtime=record_runtime,
     )
     reply = (package_dir / "judge.json").is_file()
     proxies = {name: UNREACHABLE_PROXY for name in PROXY_VARIABLES}
