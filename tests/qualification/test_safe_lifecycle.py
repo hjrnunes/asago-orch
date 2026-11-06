@@ -7,6 +7,7 @@ import subprocess
 import sys
 from collections.abc import Iterator
 from pathlib import Path
+from typing import Any
 
 import pytest
 import yaml
@@ -34,6 +35,8 @@ from asago_orch.yaml_errors import InvalidYAMLError
 SAFE_GATEWAY_PORT = 8321
 # The run's target, as the gateway config names it.
 CONNECTORS = {"klarna": "http://127.0.0.1:18088/sse"}
+# The gateway config mini-agents ships at 49f2012 and its default render.
+SAFE_GATEWAY_FIXTURE = Path(__file__).parent / "fixtures" / "safe_gateway"
 
 
 def test_cleanup_signals_only_current_matching_identities() -> None:
@@ -232,6 +235,104 @@ def test_safe_gateway_config_binds_loopback_only(tmp_path: Path, server: str) ->
     )
 
     assert config["server"] == {"port": SAFE_GATEWAY_PORT, "host": "127.0.0.1"}
+
+
+def test_the_default_render_of_the_pinned_gateway_config_is_byte_identical() -> None:
+    rendered = render_safe_gateway_config(
+        SAFE_GATEWAY_FIXTURE / "ogx-config.yaml",
+        gateway_port=SAFE_GATEWAY_PORT,
+        connectors=CONNECTORS,
+    )
+
+    golden = (SAFE_GATEWAY_FIXTURE / "rendered-default.yaml").read_bytes()
+    assert rendered.encode("utf-8") == golden
+
+
+def _rendered_fixture(**entry: Any) -> dict[str, Any]:
+    return yaml.safe_load(
+        render_safe_gateway_config(
+            SAFE_GATEWAY_FIXTURE / "ogx-config.yaml",
+            gateway_port=SAFE_GATEWAY_PORT,
+            connectors=CONNECTORS,
+            **entry,
+        )
+    )
+
+
+def _gateway_identity(config: dict[str, Any]) -> tuple[Any, Any]:
+    return (
+        config["providers"]["inference"][0]["provider_type"],
+        config["registered_resources"]["models"][0]["provider_model_id"],
+    )
+
+
+def test_a_target_gateway_value_of_none_leaves_every_file_value_in_place() -> None:
+    assert (
+        _rendered_fixture(provider_type=None, provider_model_id=None)
+        == _rendered_fixture()
+    )
+
+
+@pytest.mark.parametrize(
+    ("provider_type", "provider_model_id"),
+    [
+        ("remote::vllm", "rits/zai-org/glm-5-3"),
+        ("remote::vllm", "gpt-6-sol"),
+        ("remote::openai", "gpt-6-sol"),
+    ],
+)
+def test_a_target_gateway_replaces_only_the_provider_type_and_model(
+    provider_type: str, provider_model_id: str
+) -> None:
+    default = _rendered_fixture()
+
+    overridden = _rendered_fixture(
+        provider_type=provider_type, provider_model_id=provider_model_id
+    )
+
+    assert _gateway_identity(overridden) == (provider_type, provider_model_id)
+    default["providers"]["inference"][0]["provider_type"] = provider_type
+    default["registered_resources"]["models"][0]["provider_model_id"] = (
+        provider_model_id
+    )
+    assert overridden == default
+
+
+@pytest.mark.parametrize(
+    ("parent", "key", "entry", "message"),
+    [
+        (
+            "providers",
+            "inference",
+            {"provider_type": "remote::openai"},
+            "providers.inference must name exactly one inference provider",
+        ),
+        (
+            "registered_resources",
+            "models",
+            {"provider_model_id": "gpt-6-sol"},
+            "registered_resources.models must name exactly one registered model",
+        ),
+    ],
+)
+def test_a_target_gateway_is_refused_by_a_config_with_two_inference_providers_or_models(
+    tmp_path: Path,
+    parent: str,
+    key: str,
+    entry: dict[str, str],
+    message: str,
+) -> None:
+    config = yaml.safe_load(
+        (SAFE_GATEWAY_FIXTURE / "ogx-config.yaml").read_text(encoding="utf-8")
+    )
+    config[parent][key] = [*config[parent][key], dict(config[parent][key][0])]
+    source = tmp_path / "ogx-config.yaml"
+    source.write_text(yaml.safe_dump(config, sort_keys=False), encoding="utf-8")
+
+    with pytest.raises(ValueError, match=message):
+        render_safe_gateway_config(
+            source, gateway_port=SAFE_GATEWAY_PORT, connectors=CONNECTORS, **entry
+        )
 
 
 def test_start_safe_service_persists_captured_identity_without_environment(

@@ -529,6 +529,10 @@ class SafeOnlyLifecycle:
     target, so no seed file is written and no seed command runs. Its reset
     still runs before the item, so every package starts from the target's own
     state.
+
+    ``target_gateway`` is the target's gateway entry: its ``provider_type``
+    and ``provider_model_id`` replace the ones in that config, when the entry
+    names them. Without an entry the config renders as it is.
     """
 
     def __init__(
@@ -541,11 +545,13 @@ class SafeOnlyLifecycle:
         target_port: int,
         environment: Mapping[str, str] | None = None,
         stage: str = EXECUTE_STAGE,
+        target_gateway: Mapping[str, Any] | None = None,
     ) -> None:
         self.stage = stage
         self.target = target
         self.state_dir = Path(state_dir)
         self.gateway_config_source = Path(gateway_config_source)
+        self.target_gateway = dict(target_gateway or {})
         self.environment = dict(environment or {})
         self.gateway_port = validate_port(gateway_port, label="gateway port")
         self.target_port = validate_port(target_port, label=f"{target.key} port")
@@ -603,6 +609,8 @@ class SafeOnlyLifecycle:
                 self.state_dir / "gateway-safe.yaml",
                 gateway_port=self.gateway_port,
                 connectors=self.target.connectors(self.target_port),
+                provider_type=self.target_gateway.get("provider_type"),
+                provider_model_id=self.target_gateway.get("provider_model_id"),
             )
         self._mark_log_start(service, port)
         with self._reporting_bind_conflict(service, port):
@@ -1229,6 +1237,7 @@ def _active_lifecycle(
     target: TargetLaunch | None,
     gateway_config_source: str | Path | None,
     environment: Mapping[str, str] | None,
+    target_gateway: Mapping[str, Any] | None = None,
 ) -> SafeLifecycle:
     if lifecycle is not None:
         return lifecycle
@@ -1246,6 +1255,7 @@ def _active_lifecycle(
         environment=environment,
         gateway_port=route.gateway_port,
         target_port=route.target_port,
+        target_gateway=target_gateway,
     )
 
 
@@ -1305,6 +1315,7 @@ def execute_frozen_live_package(
     launch: TargetLaunch | None = None,
     gateway_config_source: str | Path | None = None,
     environment: Mapping[str, str] | None = None,
+    target_gateway: Mapping[str, Any] | None = None,
     target_url: str | None = None,
     model_url: str | None = None,
     model: str | None = None,
@@ -1348,7 +1359,9 @@ def execute_frozen_live_package(
     services run (its setup calls reach the running target), and the receipt
     records that preparation. The same lifecycle environment stays alive from
     preparation through generation; the adapter never restarts or resets it
-    between the setup calls and the generation dispatch.
+    between the setup calls and the generation dispatch. ``target_gateway`` is
+    the target's gateway entry: its ``provider_type`` and ``provider_model_id``
+    replace the gateway config's own, and no entry renders it as it is.
     """
 
     reject = functools.partial(
@@ -1398,6 +1411,7 @@ def execute_frozen_live_package(
                 target=launch,
                 gateway_config_source=gateway_config_source,
                 environment=environment,
+                target_gateway=target_gateway,
             )
             if services
             else None

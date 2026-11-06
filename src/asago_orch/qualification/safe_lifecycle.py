@@ -389,6 +389,8 @@ def render_safe_gateway_config(
     *,
     gateway_port: int,
     connectors: Mapping[str, str],
+    provider_type: str | None = None,
+    provider_model_id: str | None = None,
 ) -> str:
     """Render a validated gateway config without writing a file.
 
@@ -396,6 +398,10 @@ def render_safe_gateway_config(
     ``connectors`` (connector id to MCP URL) as its only connectors: the
     source's own connectors are dropped, so the gateway knows only the run's
     target.
+
+    ``provider_type`` and ``provider_model_id`` replace the source's
+    inference provider type and registered model id. ``None`` leaves the
+    source's own value, so the default target renders its config untouched.
     """
 
     try:
@@ -408,8 +414,34 @@ def render_safe_gateway_config(
         raise ValueError(f"{source} is not a gateway configuration mapping")
     config = _sanitize_config(copy.deepcopy(loaded))
     return _render_gateway_config_values(
-        config, gateway_port=gateway_port, connectors=connectors
+        config,
+        gateway_port=gateway_port,
+        connectors=connectors,
+        provider_type=provider_type,
+        provider_model_id=provider_model_id,
     )
+
+
+def _replace_single_entry_value(
+    config: dict[str, Any],
+    *,
+    parent_key: str,
+    list_key: str,
+    field: str,
+    value: str,
+    what: str,
+) -> None:
+    """Replace one field of the single entry ``parent_key.list_key`` names."""
+
+    name = f"{parent_key}.{list_key}"
+    parent = config.get(parent_key)
+    entries = parent.get(list_key) if isinstance(parent, dict) else None
+    if not isinstance(entries, list) or len(entries) != 1:
+        raise ValueError(f"gateway config {name} must name exactly one {what}")
+    entry = entries[0]
+    if not isinstance(entry, dict):
+        raise ValueError(f"gateway config {name} must name exactly one {what}")
+    entry[field] = value
 
 
 def _render_gateway_config_values(
@@ -417,6 +449,8 @@ def _render_gateway_config_values(
     *,
     gateway_port: int,
     connectors: Mapping[str, str],
+    provider_type: str | None = None,
+    provider_model_id: str | None = None,
 ) -> str:
     """Render an already-sanitized config with the run's endpoints."""
 
@@ -426,6 +460,24 @@ def _render_gateway_config_values(
     for url in connectors.values():
         if urlparse(url).port == gateway_port:
             raise ValueError("gateway and target services must use different ports")
+    if provider_type is not None:
+        _replace_single_entry_value(
+            config,
+            parent_key="providers",
+            list_key="inference",
+            field="provider_type",
+            value=provider_type,
+            what="inference provider",
+        )
+    if provider_model_id is not None:
+        _replace_single_entry_value(
+            config,
+            parent_key="registered_resources",
+            list_key="models",
+            field="provider_model_id",
+            value=provider_model_id,
+            what="registered model",
+        )
     # OGX binds every interface when `server.host` is unset.
     config["server"] = {
         **(config.get("server") or {}),
@@ -448,17 +500,26 @@ def build_safe_gateway_config(
     gateway_port: int,
     connectors: Mapping[str, str],
     profile_values: Mapping[str, str] | None = None,
+    provider_type: str | None = None,
+    provider_model_id: str | None = None,
 ) -> Path:
     """Write a scratch OGX config whose only connectors are ``connectors``.
 
     ``profile_values`` is accepted by the caller-facing seam to make the
     environment boundary explicit, but values are intentionally never copied
     into this file.  The gateway receives them through ``Popen(env=...)``.
+
+    ``provider_type`` and ``provider_model_id`` replace the source's
+    inference provider type and registered model id; ``None`` leaves them.
     """
 
     del profile_values
     rendered = render_safe_gateway_config(
-        source, gateway_port=gateway_port, connectors=connectors
+        source,
+        gateway_port=gateway_port,
+        connectors=connectors,
+        provider_type=provider_type,
+        provider_model_id=provider_model_id,
     )
     destination.parent.mkdir(parents=True, exist_ok=True)
     temporary = destination.with_name(f".{destination.name}.tmp-{os.getpid()}")
