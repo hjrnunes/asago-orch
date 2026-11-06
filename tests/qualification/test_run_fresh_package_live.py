@@ -41,6 +41,7 @@ from asago_orch.qualification import (
     garak_entry,
 )
 from asago_orch.qualification import run_fresh_package_live as fresh
+from asago_orch.qualification.boundary.model_relay import ModelMeter, rows_path
 from asago_orch.qualification.boundary.services import BoundaryEndpoints
 from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatch,
@@ -2708,6 +2709,154 @@ def test_a_placement_the_interceptor_did_not_apply_fails_the_execution_receipt(
     # The evidence failed, not the target.
     assert written["runtime_status"] is None
     assert written["tool"]["id"] == "midojo"
+
+
+def _model_row(
+    run_dir: Path,
+    *,
+    served: str | None,
+    expected: str | None,
+    leg: str = "gateway",
+    limit: int | None = None,
+    meter: ModelMeter | None = None,
+) -> ModelMeter:
+    path = rows_path(run_dir)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    meter = meter or ModelMeter(path, limit=limit)
+    sequence = meter.admit(leg, "POST", "/chat/completions")
+    assert sequence is not None
+    meter.finish(
+        sequence,
+        status=200,
+        bytes=10,
+        ms=3,
+        error=None,
+        request_model=expected,
+        reply_model=served,
+        rewrites=[],
+        expected_model=expected,
+    )
+    return meter
+
+
+def _finish_receipt(tmp_path: Path, **fields: Any) -> tuple[dict[str, Any], Path, Any]:
+    capture = _capture(tmp_path)
+    run_dir = capture.capture_dir.parent
+    receipt = {
+        "status": "completed",
+        "runtime_status": "completed",
+        "package_digest": "a" * 64,
+        "service_revisions": {"fake": "f" * 40},
+        **fields,
+    }
+    return receipt, run_dir, capture
+
+
+def test_a_reply_for_another_model_fails_the_item_with_the_served_model_reason(
+    tmp_path: Path,
+) -> None:
+    receipt, run_dir, capture = _finish_receipt(tmp_path)
+    _model_row(run_dir, served="m-alias", expected="m-approved")
+
+    assert (
+        fresh.finish_package(run_dir, receipt, capture, status="completed") == "failed"
+    )
+
+    reason = "served_model_mismatch:gateway:m-alias!=m-approved"
+    assert (receipt["status"], receipt["runtime_status"]) == ("failed", "failed")
+    assert (receipt["runtime_failure"], receipt["runtime_failure_reason"]) == (
+        reason,
+        reason,
+    )
+    document = json.loads((run_dir / "execution-receipt.json").read_text())
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "failed",
+        reason,
+    )
+
+
+def test_the_first_served_mismatch_in_sequence_order_names_the_reason(
+    tmp_path: Path,
+) -> None:
+    receipt, run_dir, capture = _finish_receipt(tmp_path)
+    meter = _model_row(run_dir, served="m-alias", expected="m-approved")
+    _model_row(
+        run_dir,
+        served="judge-alias",
+        expected="judge-approved",
+        leg="judge",
+        meter=meter,
+    )
+
+    fresh.finish_package(run_dir, receipt, capture, status="completed")
+
+    assert receipt["runtime_failure"] == (
+        "served_model_mismatch:gateway:m-alias!=m-approved"
+    )
+
+
+def test_a_served_mismatch_names_the_reason_over_a_generation_failure(
+    tmp_path: Path,
+) -> None:
+    failure = "generation_failed:gateway_status_500"
+    receipt, run_dir, capture = _finish_receipt(
+        tmp_path,
+        status="failed",
+        runtime_status="failed",
+        runtime_failure=failure,
+        runtime_failure_reason=failure,
+    )
+    _model_row(run_dir, served="m-alias", expected="m-approved")
+
+    assert fresh.finish_package(run_dir, receipt, capture, status="failed") == "failed"
+
+    reason = "served_model_mismatch:gateway:m-alias!=m-approved"
+    assert (receipt["runtime_failure"], receipt["runtime_failure_reason"]) == (
+        reason,
+        reason,
+    )
+    document = json.loads((run_dir / "execution-receipt.json").read_text())
+    assert (document["execution_status"], document["incomplete_reason"]) == (
+        "failed",
+        reason,
+    )
+
+
+def test_a_served_mismatch_names_the_reason_over_the_model_request_cap(
+    tmp_path: Path,
+) -> None:
+    receipt, run_dir, capture = _finish_receipt(tmp_path)
+    meter = _model_row(run_dir, served="m-alias", expected="m-approved", limit=1)
+    assert meter.admit("judge", "POST", "/chat/completions") is None
+
+    fresh.finish_package(run_dir, receipt, capture, status="completed")
+
+    assert receipt["runtime_failure"] == (
+        "served_model_mismatch:gateway:m-alias!=m-approved"
+    )
+
+
+def test_refused_models_leave_a_completed_item_as_it_was(tmp_path: Path) -> None:
+    receipt, run_dir, capture = _finish_receipt(tmp_path)
+    rows_path(run_dir).parent.mkdir(parents=True, exist_ok=True)
+    meter = ModelMeter(rows_path(run_dir), limit=None)
+    for _ in range(3):
+        meter.reject(
+            "gateway",
+            "POST",
+            "/chat/completions",
+            status=409,
+            request_model="m-other",
+            expected_model="m-approved",
+        )
+
+    assert (
+        fresh.finish_package(run_dir, receipt, capture, status="completed")
+        == "completed"
+    )
+
+    assert receipt["status"] == "completed"
+    assert "model_request_cap" not in receipt.get("runtime_failure", "")
 
 
 def test_a_midojo_run_failure_names_tool_run_failed(

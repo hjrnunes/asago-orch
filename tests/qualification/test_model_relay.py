@@ -74,6 +74,7 @@ def _start(
     base: str = _BASE,
     reasoning_effort: str | None = None,
     token_param: str | None = None,
+    expected_model: str | None = None,
 ) -> tuple[ModelRelay, ModelMeter]:
     meter = ModelMeter(tmp_path / _ROWS, limit=limit, item="SCN-1", attempt=1)
     relay = ModelRelay(
@@ -84,6 +85,7 @@ def _start(
         transport=httpx.MockTransport(upstream),
         reasoning_effort=reasoning_effort,
         token_param=token_param,
+        expected_model=expected_model,
     )
     relay.start()
     return relay, meter
@@ -264,6 +266,99 @@ def test_a_request_outside_the_base_path_is_not_forwarded_and_does_not_use_the_c
         (None, 404, None)
     ]
     assert "/other" not in (tmp_path / _ROWS).read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize("route", ["/chat/completions", "/chat/completions/"])
+def test_a_trailing_slash_completion_is_rewritten_and_model_checked(
+    tmp_path: Path, started: Any, route: str
+) -> None:
+    upstream = _Upstream()
+    relay, meter = started(
+        upstream, reasoning_effort="none", expected_model="m-expected"
+    )
+
+    accepted = _send(
+        relay, "POST", route, json={"model": "m-expected", "max_tokens": 64}
+    )
+    refused = _send(relay, "POST", route, json={"model": "m-other"})
+
+    assert (accepted.status_code, refused.status_code) == (200, 409)
+    assert len(upstream.requests) == 1
+    assert _sent(upstream) == {
+        "model": "m-expected",
+        "max_tokens": 64,
+        "reasoning_effort": "none",
+    }
+    admitted, finished, rejected = _lines(tmp_path)
+    assert (admitted["route"], admitted["class"]) == (route, "completion")
+    assert finished["rewrites"] == [_INJECT]
+    assert finished["expected_model"] == "m-expected"
+    assert (rejected["route"], rejected["status"]) == (route, 409)
+    assert meter.forwarded == 1
+
+
+def test_a_request_for_another_model_is_409_before_the_provider(
+    tmp_path: Path, started: Any
+) -> None:
+    upstream = _Upstream()
+    relay, meter = started(upstream, expected_model="m-expected", limit=1)
+
+    refusals = [
+        _send(relay, "POST", "/chat/completions", json={"model": "m-other"})
+        for _ in range(3)
+    ]
+    accepted = _send(relay, "POST", "/chat/completions", json={"model": "m-expected"})
+
+    assert [reply.status_code for reply in refusals] == [409, 409, 409]
+    assert accepted.status_code == 200
+    assert len(upstream.requests) == 1
+    assert meter.forwarded == 1
+    rejected = [row for row in _lines(tmp_path) if row.get("rejected")]
+    fields = (
+        "gateway",
+        "POST",
+        "/chat/completions",
+        "completion",
+        409,
+        True,
+        None,
+        "m-other",
+        "m-expected",
+    )
+    assert [
+        (
+            row["sequence"],
+            row["leg"],
+            row["method"],
+            row["route"],
+            row["class"],
+            row["status"],
+            row["done"],
+            row.get("refused"),
+            row["request_model"],
+            row["expected_model"],
+        )
+        for row in rejected
+    ] == [(sequence, *fields) for sequence in (1, 2, 3)]
+
+
+def test_a_body_without_a_model_and_a_models_list_pass_with_an_expected_model(
+    tmp_path: Path, started: Any
+) -> None:
+    def answer(request: httpx.Request) -> httpx.Response:
+        return _ok({"data": []} if request.method == "GET" else _chat(None))
+
+    upstream = _Upstream(answer)
+    relay, _meter = started(upstream, expected_model="m-expected")
+
+    statuses = [
+        _send(relay, "POST", "/chat/completions", content=b"not json").status_code,
+        _send(relay, "POST", "/chat/completions", json={"messages": []}).status_code,
+        _send(relay, "GET", "/models").status_code,
+    ]
+
+    assert statuses == [200, 200, 200]
+    assert len(upstream.requests) == 3
 
 
 def test_a_streamed_response_arrives_unchanged_through_the_relay(
@@ -849,7 +944,7 @@ def test_a_completion_row_records_null_models_when_no_body_or_reply_names_one(
     assert (finished["request_model"], finished["reply_model"]) == (None, None)
 
 
-def test_a_models_row_records_none_of_the_three_fields(
+def test_a_models_row_records_none_of_the_four_completion_fields(
     tmp_path: Path, started: Any
 ) -> None:
     relay, _meter = started(
@@ -858,4 +953,9 @@ def test_a_models_row_records_none_of_the_three_fields(
 
     _send(relay, "GET", "/models")
 
-    assert not {"request_model", "reply_model", "rewrites"} & set(_finish(tmp_path))
+    assert not {
+        "request_model",
+        "reply_model",
+        "rewrites",
+        "expected_model",
+    } & set(_finish(tmp_path))

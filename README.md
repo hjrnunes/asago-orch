@@ -256,7 +256,10 @@ The shipped configuration holds two entries:
 | `gpt6-sol-enmaas` | `gpt-6-sol` | `none` | `max_completion_tokens` |
 
 GLM leaves `reasoning_effort` unset. GPT-6-sol sets it to `none`, because its
-endpoint rejects function tools with any other reasoning effort.
+endpoint rejects function tools with any other reasoning effort. That setting
+is a fairness confound against the other models: a GPT-6-sol item answers
+under a different reasoning budget, so compare its results with the others'
+only with that difference in mind.
 
 ### Model identity records
 
@@ -294,6 +297,39 @@ caps both: the launcher's `--max-model-requests` counts the requests of both
 legs together. [Qualification](docs/qualification.md#model-requests) describes
 the relay's records. The execution receipt, the preflight record and the
 launcher controls gain no field for the identity record.
+
+### Relay checks
+
+Each relay leg accepts one model: the gateway leg accepts the target's
+`provider_model_id` (none for the default target, which sets no entry), and the
+judge leg accepts the judge profile's model. Before the gateway or the judge
+provider sees a completion request, the relay compares the model the body names
+with the leg's expected model. A different model gets HTTP 409 and reaches
+neither the provider nor the run's model budget; a body that is not JSON or
+names no model is forwarded, and `/models` passes through.
+
+The relay records the check in `boundary/model-requests.jsonl`: two lines per
+forwarded request, one at admission and one when it finishes, and a
+completion's finish line adds `request_model`, `reply_model`, `rewrites` and
+`expected_model`: the
+model the request named, the first model the answer named, the gateway's body
+changes, and the leg's expected model (null when the leg checks none).
+
+A 409 is recorded as a `rejected` row, with `status` 409 and both models. Do
+not confuse it with `refused`: that flags the `--max-model-requests` cap's
+HTTP 429, and `boundary/model-accounting.json` counts it under `refused`, which
+fails the run with `model_request_cap`. Rejections count under `rejected`, stay
+out of `forwarded`, `by_leg`, `by_class` and the token totals, and never
+consume the cap. OGX, the gateway a non-default target runs behind, turns the
+relay's 409 into HTTP 500 for the caller and its SDK retries it twice, so one
+refused call leaves three `rejected` rows.
+
+A reply whose model differs from its leg's expected model fails the item with
+`served_model_mismatch:<leg>:<got>!=<want>`, the reason the launcher records in
+`receipt.json` and the execution receipt. The relay records prove it even when
+the caller saw an HTTP 500, and the reason wins over `model_request_cap`.
+[Qualification](docs/qualification.md#model-requests) describes the records in
+full.
 
 ## Setup
 

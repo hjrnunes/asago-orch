@@ -24,6 +24,16 @@ one, is set (an existing value is overwritten), and ``token_param``
 ``max_completion_tokens``, drops it. Every other body is forwarded byte for
 byte: the judge leg's, a model list's, one that is not JSON, another route's,
 and the gateway leg's when the entry sets nothing to change.
+
+Each leg may have an expected model: the target's approved model on the
+gateway leg (none while the target is the default Gemma one) and the judge
+profile's model on the judge leg. A completion request that names another
+model is answered HTTP 409 without reaching the provider, and recorded as a
+``rejected`` row with the request's model and the leg's. A rejection is not a
+``refused`` request: that flag is the cap's HTTP 429, counts under
+``refused`` and fails the run, while rejections count separately and use no
+cap. A body that is not JSON or names no model is forwarded, and a model list
+passes through unchanged.
 """
 
 from __future__ import annotations
@@ -194,12 +204,26 @@ class ModelMeter:
             self._append(row)
             return int(row["sequence"])
 
-    def reject(self, leg: str, method: str) -> None:
-        """Record a request outside the provider's base path; it does not count."""
+    def reject(
+        self,
+        leg: str,
+        method: str,
+        route: str | None = None,
+        *,
+        status: int = 404,
+        **fields: Any,
+    ) -> None:
+        """Record a request the relay answered itself; it does not count.
+
+        The base-path 404 and the model 409 are rejections: the provider never
+        saw them, so they use no cap and stay out of ``forwarded``.
+        """
 
         with self._lock:
-            row = self._row(leg, method, None)
-            self._append({**row, "rejected": True, "status": 404, "done": True})
+            row = self._row(leg, method, route)
+            self._append(
+                {**row, "rejected": True, "status": status, "done": True, **fields}
+            )
 
     def finish(self, sequence: int, **fields: Any) -> None:
         with self._lock:
@@ -248,6 +272,7 @@ class ModelRelay(LoopbackService):
     ``upstream_base_url`` is the provider's base URL; its path is kept, so a
     client that uses ``url`` as its base URL reaches the same routes. The
     relay replaces the client's ``Authorization`` header with ``api_key``.
+    ``expected_model`` is the one model the leg accepts; None accepts any.
     """
 
     handler = _Handler
@@ -264,6 +289,7 @@ class ModelRelay(LoopbackService):
         excluded: Iterable[int] = (),
         reasoning_effort: str | None = None,
         token_param: str | None = None,
+        expected_model: str | None = None,
     ) -> None:
         super().__init__(excluded=excluded)
         parts = urlsplit(upstream_base_url)
@@ -273,6 +299,7 @@ class ModelRelay(LoopbackService):
         self.leg = leg
         self.meter = meter
         self._clock = clock
+        self._expected_model = expected_model
         self._settings = (
             {"reasoning_effort": reasoning_effort, "token_param": token_param}
             if leg == GATEWAY_LEG
@@ -297,14 +324,33 @@ class ModelRelay(LoopbackService):
             self.meter.reject(self.leg, request.command)
             _reply(request, 404, "outside the relay's base path")
             return
+        # One stripped route classifies the request, names the rewrite route
+        # and checks its model; a trailing slash changes nothing. The row
+        # keeps the route the client sent.
+        stripped = route.rstrip("/") or "/"
+        completion = request_class(request.command, stripped) == COMPLETION
+        requested_model = request_model(body) if completion else None
+        if (
+            requested_model is not None
+            and self._expected_model is not None
+            and requested_model != self._expected_model
+        ):
+            self.meter.reject(
+                self.leg,
+                request.command,
+                route,
+                status=409,
+                request_model=requested_model,
+                expected_model=self._expected_model,
+            )
+            _reply(request, 409, f"model must be {self._expected_model}")
+            return
         sequence = self.meter.admit(self.leg, request.command, route)
         if sequence is None:
             _reply(request, 429, "model request cap reached")
             return
-        completion = request_class(request.command, route) == COMPLETION
-        requested_model = request_model(body) if completion else None
         rewrites: list[dict[str, Any]] = []
-        if completion and request.command == "POST" and route == CHAT_COMPLETIONS:
+        if completion and request.command == "POST" and stripped == CHAT_COMPLETIONS:
             body, rewrites = rewritten(body, **self._settings)
         started = self._clock()
         status, sent, error, usage, reply_model = self._forward(
@@ -322,6 +368,7 @@ class ModelRelay(LoopbackService):
                     "request_model": requested_model,
                     "reply_model": reply_model,
                     "rewrites": rewrites,
+                    "expected_model": self._expected_model,
                 }
                 if completion
                 else {}

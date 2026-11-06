@@ -74,6 +74,13 @@ class BoundaryServices:
     settings reach the gateway leg's relay and no other, so only the
     gateway's requests are rewritten.
 
+    ``expected_gateway_model`` and ``expected_judge_model`` are the models
+    each relay leg accepts: a completion request that names another one is
+    answered HTTP 409 before it reaches the provider and recorded as a
+    rejection. None, the default, accepts any model. The launcher passes the
+    target's approved model (none for the default Gemma target) and the
+    judge profile's model.
+
     ``target_url`` None starts no MCP recording proxy (an openshell MiDojo
     item, whose target runs in the sandbox) and writes no
     ``mcp_capture/calls.jsonl``. Set ``served_request_count`` when the
@@ -102,6 +109,8 @@ class BoundaryServices:
         judge_limit: int | None = None,
         excluded: Iterable[int] = (),
         target_gateway: Mapping[str, Any] | None = None,
+        expected_gateway_model: str | None = None,
+        expected_judge_model: str | None = None,
     ) -> None:
         if model is not None and judge is not None:
             raise ValueError("a judge upstream and a model relay exclude each other")
@@ -140,6 +149,7 @@ class BoundaryServices:
                 excluded=self.excluded,
                 reasoning_effort=entry.get("reasoning_effort"),
                 token_param=entry.get("token_param"),
+                expected_model=expected_gateway_model,
             )
             self.judge_relay = ModelRelay(
                 judge_base_url,
@@ -148,6 +158,7 @@ class BoundaryServices:
                 meter=self.meter,
                 transport=model_transport,
                 excluded=self.excluded,
+                expected_model=expected_judge_model,
             )
 
     def discard_tool_calls(self) -> None:

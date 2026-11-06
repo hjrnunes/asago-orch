@@ -42,7 +42,11 @@ class _Provider:
 
 
 def _services(
-    tmp_path: Path, provider: _Provider, *, limit: int | None = None
+    tmp_path: Path,
+    provider: _Provider,
+    *,
+    limit: int | None = None,
+    expected_gateway_model: str | None = None,
 ) -> BoundaryServices:
     return BoundaryServices(
         run_dir=tmp_path,
@@ -51,14 +55,19 @@ def _services(
         model=(_BASE, _KEY, limit),
         model_transport=httpx.MockTransport(provider),
         item="SCN-1",
+        expected_gateway_model=expected_gateway_model,
     )
 
 
 def _post(base_url: str, key: str) -> httpx.Response:
+    return _post_model(base_url, key, "m")
+
+
+def _post_model(base_url: str, key: str, model: str) -> httpx.Response:
     return httpx.post(
         base_url + "/chat/completions",
         headers={"Authorization": f"Bearer {key}"},
-        json={"model": "m", "messages": [{"role": "user", "content": "q"}]},
+        json={"model": model, "messages": [{"role": "user", "content": "q"}]},
     )
 
 
@@ -169,6 +178,38 @@ def test_one_cap_covers_both_legs_and_a_refusal_is_recorded(tmp_path: Path) -> N
     )
 
 
+def test_three_model_refusals_leave_the_cap_for_one_request(tmp_path: Path) -> None:
+    # OGX shows the caller an HTTP 500 and retries the relay's 409 twice, so one
+    # refused call leaves three rejected rows.
+    provider = _Provider()
+    with _services(
+        tmp_path, provider, limit=1, expected_gateway_model="m-expected"
+    ) as boundary:
+        endpoints = boundary.endpoints()
+        assert endpoints.model_url is not None
+        refusals = [
+            _post_model(endpoints.model_url, endpoints.model_key, "m-other")
+            for _ in range(3)
+        ]
+        accepted = _post_model(endpoints.model_url, endpoints.model_key, "m-expected")
+
+    assert [reply.status_code for reply in refusals] == [409, 409, 409]
+    assert accepted.status_code == 200
+    assert len(provider.requests) == 1
+    accounting = json.loads(
+        (tmp_path / "boundary" / "model-accounting.json").read_text()
+    )
+    assert (
+        accounting["forwarded"],
+        accounting["refused"],
+        accounting["rejected"],
+    ) == (1, 0, 3)
+    rejected = [row for row in read_model_rows(tmp_path) if row.get("rejected")]
+    assert [
+        (row["status"], row["request_model"], row["expected_model"]) for row in rejected
+    ] == [(409, "m-other", "m-expected")] * 3
+
+
 def test_records_are_written_even_when_no_request_was_made(tmp_path: Path) -> None:
     with _services(tmp_path, _Provider()):
         pass
@@ -231,6 +272,8 @@ def _per_leg_services(
     *,
     limit: int | None = None,
     target_gateway: Any = None,
+    expected_gateway_model: str | None = None,
+    expected_judge_model: str | None = None,
 ) -> BoundaryServices:
     return BoundaryServices(
         run_dir=tmp_path,
@@ -241,6 +284,8 @@ def _per_leg_services(
         model_transport=httpx.MockTransport(providers),
         item="SCN-1",
         target_gateway=target_gateway,
+        expected_gateway_model=expected_gateway_model,
+        expected_judge_model=expected_judge_model,
     )
 
 
@@ -306,6 +351,29 @@ def test_one_request_budget_covers_both_legs_across_their_own_upstreams(
         2,
         2,
     )
+
+
+def test_each_leg_refuses_a_model_other_than_its_own_expected_one(
+    tmp_path: Path,
+) -> None:
+    providers = _TwoProviders()
+    with _per_leg_services(
+        tmp_path,
+        providers,
+        expected_gateway_model="m",
+        expected_judge_model="judge-model",
+    ) as boundary:
+        endpoints = boundary.endpoints()
+        assert endpoints.model_url is not None
+        gateway = _post(endpoints.model_url, endpoints.model_key)
+        with pytest.raises(openai.APIStatusError) as refused:
+            _judge(endpoints.judge_url, endpoints.judge_key)
+
+    assert (gateway.status_code, refused.value.status_code) == (200, 409)
+    assert (len(providers.target.requests), len(providers.judge.requests)) == (1, 0)
+    by_leg = {row["leg"]: row for row in read_model_rows(tmp_path) if "leg" in row}
+    assert by_leg["gateway"]["expected_model"] == "m"
+    assert by_leg["judge"]["expected_model"] == "judge-model"
 
 
 def test_the_target_gateway_entry_rewrites_the_gateway_leg_alone(

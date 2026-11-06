@@ -98,7 +98,7 @@ from asago_orch.yaml_errors import InvalidYAMLError
 from . import frozen_live_dispatch, orch_root
 from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
 from .boundary.judge_proxy import refused_requests
-from .boundary.model_accounting import read_model_accounting
+from .boundary.model_accounting import read_model_accounting, read_model_rows
 from .boundary.services import BoundaryEndpoints, BoundaryServices
 from .bundle_entry import RUN_SETTINGS, VALUES, AdapterFailed, read_manifest
 from .child_protocol import (
@@ -725,6 +725,27 @@ def _relay_settings(entry: dict[str, Any] | None) -> dict[str, Any] | None:
         if name in entry
     }
     return settings or None
+
+
+def _expected_models(
+    request: PreServiceRequest,
+    profile: Mapping[str, str],
+    judge_profile: Mapping[str, str] | None,
+) -> tuple[str | None, str]:
+    """Return the model each relay leg accepts.
+
+    The gateway leg accepts the target's approved model: the entry's
+    ``provider_model_id``, which ``_target_gateway`` requires to be explicit.
+    The default Gemma target has no entry, so its gateway leg checks nothing.
+    The judge leg accepts the judge profile's model.
+    """
+
+    entry = request.target_gateway or {}
+    gateway = entry.get("provider_model_id")
+    return (
+        gateway if isinstance(gateway, str) and gateway != "auto" else None,
+        (judge_profile or profile)["model"],
+    )
 
 
 def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceRequest:
@@ -2207,6 +2228,9 @@ def _run(args: argparse.Namespace) -> int:
     # An openshell item's target runs in the sandbox, unless the tool
     # sandboxes its agent alone: then no host services and no MCP proxy.
     host_services = openshell is None or openshell.hosts_target
+    expected_gateway_model, expected_judge_model = _expected_models(
+        request, profile, judge_profile
+    )
     boundary = BoundaryServices(
         run_dir=run_dir,
         target_url=target_url if host_services else None,
@@ -2221,6 +2245,8 @@ def _run(args: argparse.Namespace) -> int:
         judge_limit=route.max_semantic_judge,
         excluded=_boundary_ports(request),
         target_gateway=_relay_settings(request.target_gateway),
+        expected_gateway_model=expected_gateway_model,
+        expected_judge_model=expected_judge_model,
     )
     with boundary, ExitStack() as judging:
         # The service starts after the relays, and stops before the boundary
@@ -2347,30 +2373,53 @@ def configured_declarations(
     return _selected_config(config_path).target(target).declaration_files
 
 
+def _served_model_mismatch(run_dir: Path) -> str | None:
+    """Return the first reply whose model differs from its leg's expected one.
+
+    The relay records each completion's request model, the first model the
+    answer names and the leg's expected model. Rows are in sequence order, so
+    the first mismatch is the one the run hit first.
+    """
+
+    for row in read_model_rows(run_dir):
+        served, expected = row.get("reply_model"), row.get("expected_model")
+        if served is not None and expected is not None and served != expected:
+            return f"served_model_mismatch:{row.get('leg')}:{served}!={expected}"
+    return None
+
+
 def finish_package(
     run_dir: Path, receipt: dict[str, Any], capture: _LiveRunCapture, *, status: str
 ) -> str:
-    """Enforce the model cap and the gateway count, then write both receipts.
+    """Enforce the models and counts of a run, then write both receipts.
 
     Call after the boundary services wrote their records. A run whose model
-    requests the cap refused fails, and so does a completed run whose gateway
-    served other than one Responses request per turn, and a completed
-    openshell item that left a sandbox (or whose sandboxes could not be
-    listed). An openshell item whose run group outlived SIGKILL fails with
-    ``openshell_run_group_alive``, and one whose sandbox failed its telemetry
-    check before the first turn with that check's reason
-    (``openshell_telemetry_on`` or ``openshell_telemetry_unknown``). Judge
-    requests the judge proxy refused past the item's ``max_semantic_judge``
-    are recorded in ``live_dispatch.limits.semantic_judge_refused``; they
-    fail nothing, since the tool graded a refused answer unknown. Return the
-    status.
+    requests the cap refused fails, and so does one whose first completed
+    reply names another model than its leg's (``served_model_mismatch``,
+    which wins over the cap: the wrong-target answer is the finding). A
+    completed run whose gateway served other than one Responses request per
+    turn fails too, and so does a completed openshell item that left a sandbox
+    (or whose sandboxes could not be listed). An openshell item whose run
+    group outlived SIGKILL fails with ``openshell_run_group_alive``, and one
+    whose sandbox failed its telemetry check before the first turn with that
+    check's reason (``openshell_telemetry_on`` or
+    ``openshell_telemetry_unknown``). Judge requests the judge proxy refused
+    past the item's ``max_semantic_judge`` are recorded in
+    ``live_dispatch.limits.semantic_judge_refused``; they fail nothing, since
+    the tool graded a refused answer unknown. Return the status.
     """
 
     # A run within its cap leaves the receipt as it was: the figures live in
     # boundary/model-accounting.json, which the safe-mode identity goldens
     # do not cover.
     model = read_model_accounting(run_dir)
-    if model.get("refused"):
+    mismatch = _served_model_mismatch(run_dir)
+    if mismatch is not None:
+        receipt.update(status="failed", runtime_status="failed")
+        # The execution receipt reads runtime_failure_reason first.
+        receipt["runtime_failure"] = receipt["runtime_failure_reason"] = mismatch
+        status = "failed"
+    elif model.get("refused"):
         receipt.update(status="failed", runtime_status="failed")
         receipt["runtime_failure"] = (
             f"model_request_cap:{model['forwarded']}/{model['limit']}"
