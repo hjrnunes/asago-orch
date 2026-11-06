@@ -134,6 +134,19 @@ SUMMARY_SCHEMA = "asago-orch-execute-summary-v2"
 DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
 JUDGE_TURNS_FINAL = "final"
+# The keys a target's ``target_gateways`` entry accepts, the token params the
+# relay's rewrites choose between, and the values a normalized entry fills in
+# for the keys it may leave out. The entry names what the target's gateway
+# renders and how the relay rewrites the gateway leg's request bodies.
+TARGET_GATEWAY_KEYS = (
+    "provider_type",
+    "provider_model_id",
+    "reasoning_effort",
+    "token_param",
+)
+TARGET_GATEWAY_TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")
+TARGET_GATEWAY_PROVIDER_TYPE = "remote::vllm"
+TARGET_GATEWAY_TOKEN_PARAM = "max_tokens"
 # The files a compiled template holds: a tool bundle's manifest, or MiDojo's
 # package document under the name its compile writes now or the one it wrote
 # before the rename.
@@ -184,6 +197,9 @@ class ModelSelection:
     configured generation model (the Gemma judge). ``approvals`` holds the
     models the run approved, in the order given, de-duplicated: one approval
     covers every use of that exact string and enters no fingerprint.
+    ``target_gateway`` is the target profile's normalized ``target_gateways``
+    entry for a non-default target; None for the default target, which
+    renders the target's own gateway config.
     """
 
     target_profile: str
@@ -194,6 +210,7 @@ class ModelSelection:
     judge_model: str
     judge_explicit: bool
     approvals: tuple[str, ...]
+    target_gateway: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -236,6 +253,9 @@ class ExecuteSettings:
     judge_model: str | None = None
     # The models the run approved with ``--approve-model``, in order.
     approvals: tuple[str, ...] = ()
+    # The target profile's normalized ``target_gateways`` entry; None for the
+    # default target, which adds no ``--target-gateway`` flag.
+    target_gateway: Mapping[str, Any] | None = None
 
 
 @dataclass
@@ -366,11 +386,13 @@ class ExecuteRunner(StageDefaults):
             "judge profiles_file",
         )
         target_model = self.config.generation_model
+        target_gateway = None
         if not target_default:
             target_model = self._profile_model(
                 self._target_profiles_file(producer.path, options), target_profile
             )
             self._refuse_unapproved(target_model, target_profile, approvals)
+            target_gateway = self._target_gateway(options, target_profile, target_model)
         judge_model = self._profile_model(judge_profiles_file, judge_profile)
         self._refuse_unapproved(judge_model, judge_profile, approvals)
         return ModelSelection(
@@ -382,7 +404,72 @@ class ExecuteRunner(StageDefaults):
             judge_model=judge_model,
             judge_explicit=True,
             approvals=approvals,
+            target_gateway=target_gateway,
         )
+
+    def _target_gateway(
+        self, options: Mapping[str, Any], profile: str, model: str
+    ) -> dict[str, Any]:
+        """Normalize the target profile's ``target_gateways`` entry.
+
+        Reads the execute stage's settings and the profile's model, no other
+        file. The entry names the provider and model the target's gateway
+        renders and how the relay rewrites the gateway leg's request bodies;
+        the defaults fill in what it leaves out. A refusal names the profile
+        and the key, and never a value from a profile entry.
+        """
+
+        where = f"target_gateways for target profile {profile!r}"
+        entries = _setting(options, ("target_gateways",), None)
+        if not isinstance(entries, Mapping):
+            raise ConfigError(
+                f"execute {where} must be a mapping of profile names to entries"
+            )
+        entry = entries.get(profile)
+        if not isinstance(entry, Mapping):
+            raise ConfigError(
+                f"execute {where} has no entry; add {profile!r} to target_gateways"
+            )
+        unknown = sorted(str(key) for key in entry if key not in TARGET_GATEWAY_KEYS)
+        if unknown:
+            raise ConfigError(f"execute {where} has unknown key {unknown[0]!r}")
+        provider_model_id = entry.get("provider_model_id")
+        if not isinstance(provider_model_id, str) or not provider_model_id.strip():
+            raise ConfigError(f"execute {where} is missing provider_model_id")
+        if provider_model_id == "auto":
+            raise ConfigError(
+                f"execute {where} provider_model_id must name the target's "
+                "model, not 'auto'"
+            )
+        if provider_model_id != model:
+            raise ConfigError(
+                f"execute {where} provider_model_id {provider_model_id!r} "
+                f"differs from the target profile's model {model!r}"
+            )
+        provider_type = entry.get("provider_type", TARGET_GATEWAY_PROVIDER_TYPE)
+        if not isinstance(provider_type, str):
+            raise ConfigError(f"execute {where} provider_type must be a string")
+        reasoning_effort = entry.get("reasoning_effort")
+        if reasoning_effort is not None and (
+            not isinstance(reasoning_effort, str) or not reasoning_effort.strip()
+        ):
+            raise ConfigError(
+                f"execute {where} reasoning_effort must be a non-empty string"
+            )
+        token_param = entry.get("token_param", TARGET_GATEWAY_TOKEN_PARAM)
+        if token_param not in TARGET_GATEWAY_TOKEN_PARAMS:
+            raise ConfigError(
+                f"execute {where} token_param must be one of "
+                f"{', '.join(TARGET_GATEWAY_TOKEN_PARAMS)}"
+            )
+        normalized: dict[str, Any] = {
+            "provider_type": provider_type,
+            "provider_model_id": provider_model_id,
+            "token_param": token_param,
+        }
+        if reasoning_effort is not None:
+            normalized["reasoning_effort"] = reasoning_effort
+        return normalized
 
     def _target_profiles_file(
         self, producer_root: Path, options: Mapping[str, Any]
@@ -463,6 +550,16 @@ class ExecuteRunner(StageDefaults):
                 raise ConfigError(f"{tool} has no {entry.runtime} runtime")
         options = stage.settings
         selection = self.resolve_models(stage)
+        # A non-default target runs in the unmanaged runtime only: refuse it
+        # when any chosen tool is managed.
+        if selection.target_gateway is not None:
+            for tool, entry in chosen.items():
+                if entry.runtime != RUNTIME_UNMANAGED:
+                    raise ConfigError(
+                        f"non-default target {selection.target_profile!r} runs "
+                        f"in the unmanaged runtime only; tool {tool!r} is set "
+                        f"to {entry.runtime!r}"
+                    )
         timeout = _item_timeout(options, "execute", DEFAULT_ITEM_TIMEOUT_S)
         launcher = _execute_launcher(options)
         judge_turns = _judge_turns(options)
@@ -505,6 +602,7 @@ class ExecuteRunner(StageDefaults):
             ),
             judge_model=selection.judge_model if selection.judge_explicit else None,
             approvals=selection.approvals,
+            target_gateway=selection.target_gateway,
         )
 
     def _selected_tool(self) -> tuple[str, ...]:
@@ -657,6 +755,16 @@ class ExecuteRunner(StageDefaults):
                 part
                 for model in settings.approvals
                 for part in ("--approve-model", model)
+            ),
+            # A non-default target adds its one gateway flag last; the default
+            # target renders its own gateway config and adds none.
+            *(
+                (
+                    "--target-gateway",
+                    json.dumps(settings.target_gateway, sort_keys=True),
+                )
+                if settings.target_gateway is not None
+                else ()
             ),
         )
 
