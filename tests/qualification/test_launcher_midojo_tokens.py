@@ -5,8 +5,8 @@ of a local stub provider, the gateway receives the relay's gateway leg, and
 MiDojo's judge client receives the judge proxy, which forwards through the
 relay's judge leg. The dispatch is faked; it sends the requests MiDojo's run
 would send (the target agent's model through the gateway's endpoint, the judge
-through the judge URL), so the rows, the accounting and execute's item figures
-come from the real relay.
+through the judge URL with the judge profile's model), so the rows, the
+accounting and execute's item figures come from the real relay.
 """
 
 from __future__ import annotations
@@ -39,11 +39,15 @@ pytestmark = pytest.mark.usefixtures("consumer_packages")
 
 _PLANTED_KEY = "planted-midojo-provider-key-0000"
 _PATH = "/planted-midojo-provider/v1"
+# The planted profiles file's model. The judge profile judges here, so the
+# relay's judge leg accepts only this model.
+_PLANTED_MODEL = "gemma-4-26b-a4b-it"
 
 
 class _Provider(BaseHTTPRequestHandler):
     """A stub provider: lists one model and answers every completion.
 
+    Each answer names the model its request named, as a real provider does.
     ``usages`` holds the usage of each completion answer in order; None
     answers without usage.
     """
@@ -55,8 +59,8 @@ class _Provider(BaseHTTPRequestHandler):
         self._answer({"object": "list", "data": [{"id": "m", "object": "model"}]})
 
     def do_POST(self) -> None:
-        self.rfile.read(int(self.headers["Content-Length"]))
-        body = completion_body('{"verdict": "supported"}', "m")
+        request = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        body = completion_body('{"verdict": "supported"}', request["model"])
         usage = type(self).usages.pop(0)
         self._answer(body if usage is None else {**body, "usage": usage})
 
@@ -119,7 +123,7 @@ def _run_midojo_item(
         openai.OpenAI(
             base_url=endpoints.judge_url, api_key=endpoints.judge_key, max_retries=0
         ).chat.completions.create(
-            model="m", messages=[{"role": "user", "content": "judge this"}]
+            model=_PLANTED_MODEL, messages=[{"role": "user", "content": "judge this"}]
         )
         return FrozenLiveDispatch(
             FrozenLiveDispatchStatus.COMPLETED, {"totals": {}}, None
@@ -137,7 +141,7 @@ def _run_midojo_item(
         "profiles:\n"
         "  gemma4-oc:\n"
         f"    base_url: {provider}\n"
-        "    model: gemma-4-26b-a4b-it\n"
+        f"    model: {_PLANTED_MODEL}\n"
         f"    api_key: {_PLANTED_KEY}\n",
         encoding="utf-8",
     )
