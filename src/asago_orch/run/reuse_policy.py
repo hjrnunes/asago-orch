@@ -5,7 +5,10 @@ case and target, and only from a run whose target was of the same kind: a
 declared target's discover profiles its declared files and a live target's
 scans the running agent, so neither output stands in for the other, even
 under one target id. A run reuses nothing of a run whose target was of a
-kind orch does not know.
+kind orch does not know. The one exception is the twin boundary: a run whose
+use case declares ``twin_of`` the source's use case may reuse the stages
+before ``adapt`` from it and execute them against its own target (see
+:func:`twin_reuse`).
 """
 
 from __future__ import annotations
@@ -13,7 +16,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from asago_orch.config import (
     DECLARED,
@@ -32,6 +35,9 @@ from asago_orch.run.record import (
     RunRecordError,
     read_run,
 )
+
+if TYPE_CHECKING:
+    from asago_orch.config import UseCase
 
 _ADAPT = "adapt"
 _DISCOVER = "discover"
@@ -199,6 +205,22 @@ def _inputs_read_target(record: Mapping[str, Any], target: Path | None) -> bool:
     return False
 
 
+def twin_reuse(run_use_case: UseCase | None, source_use_case: str | None) -> bool:
+    """Return whether the run reuses the source run across the twin boundary.
+
+    True only when this run's use case declares ``twin_of`` the source's use
+    case (the run's ``twin_of``, not the source's, decides the direction: a
+    twin run may reuse its base's stages, and a base run never reuses a
+    twin's). A source that records no use case is never a twin.
+    """
+
+    return (
+        run_use_case is not None
+        and source_use_case is not None
+        and run_use_case.twin_of == source_use_case
+    )
+
+
 def check_reuse_use_case(
     *,
     run_use_case: str | None,
@@ -208,6 +230,7 @@ def check_reuse_use_case(
     source_id: str | None,
     reused: Sequence[str],
     readers: frozenset[str],
+    across_twin: bool = False,
 ) -> None:
     """Raise when the saved run belongs to another use case or target (D405).
 
@@ -218,6 +241,11 @@ def check_reuse_use_case(
     :func:`target_readers` and :func:`recorded_target_readers`); when a copied
     stage read it, the target must
     match too, because a use case's file may since name another target.
+    With ``across_twin`` (see :func:`twin_reuse`), the use case may differ by
+    the declared twin and a copied reader's target with it, so the twin run
+    executes the same packages against its own target: the target divergence
+    is recorded in ``run.json`` instead, and every other mismatch stays
+    refused.
     """
 
     if source_id is None:
@@ -226,7 +254,7 @@ def check_reuse_use_case(
         if run_use_case is None:
             return
         raise ConfigError(f"cannot reuse run '{source_id}': it records no use case")
-    if source_use_case != run_use_case:
+    if source_use_case != run_use_case and not across_twin:
         this = (
             f"this run's is '{run_use_case}'"
             if run_use_case
@@ -237,11 +265,39 @@ def check_reuse_use_case(
             f"'{source_use_case}' and {this}"
         )
     copied = [stage for stage in reused if stage in readers]
-    if copied and source_target != run_target:
+    if copied and source_target != run_target and not across_twin:
         raise ConfigError(
             f"cannot reuse run '{source_id}': its target is '{source_target}' and "
             f"this run's is '{run_target}'; its {copied[0]} output belongs to "
             "its target"
+        )
+
+
+def check_reuse_twin_boundary(
+    *,
+    source_id: str | None,
+    reused: Sequence[str],
+    stage_ids: Sequence[str],
+) -> None:
+    """Raise when a twin run would copy ``adapt`` or a later stage.
+
+    Across the twin boundary, only the stages before ``adapt`` may be copied:
+    adapt's compile inputs and execute's receipts must belong to the target
+    the run record names, so the twin run re-compiles for its own target
+    instead of copying the base's adapt output. ``reused`` names the stages
+    the run copies, in ``stage_ids`` order; the refusal names the first
+    offending one, ``adapt`` included.
+    """
+
+    if source_id is None:
+        return
+    boundary = stage_ids.index(_ADAPT)
+    copied = [stage for stage in reused if stage_ids.index(stage) >= boundary]
+    if copied:
+        raise ConfigError(
+            f"cannot reuse run '{source_id}': across the twin boundary only the "
+            f"stages before {_ADAPT} may be reused, and it would copy its "
+            f"{copied[0]} output; start the run from {_ADAPT} or later"
         )
 
 
@@ -342,6 +398,7 @@ def check_reuse_declarations(
     source_id: str | None,
     reused: Sequence[str],
     readers: frozenset[str],
+    exempt: Sequence[str] = (),
 ) -> None:
     """Raise when a copied reader was made from other declaration files.
 
@@ -359,7 +416,10 @@ def check_reuse_declarations(
     compared: a source made at another commit, or from a dirty checkout, is
     reused when every digest matches. ``reused`` and ``readers`` are as for
     :func:`check_reuse_use_case`; ``run_digests`` is None for a run without a
-    use case, which is not checked.
+    use case, which is not checked. A file named in ``exempt`` is not
+    compared: a twin target's ``runtime-spec.yaml`` lists the unsafe variant's
+    seed records by design, and the twin acceptance check
+    (:func:`check_reuse_twin_seeds`) reads the run's own contract instead.
     """
 
     if source_id is None or run_digests is None:
@@ -373,7 +433,8 @@ def check_reuse_declarations(
             f"so its {copied[0]} output may predate carrier marking; "
             f"{_RERUN_DISCOVER}"
         )
-    for name in sorted(source_digests.keys() | run_digests.keys()):
+    skip = set(exempt)
+    for name in sorted((source_digests.keys() | run_digests.keys()) - skip):
         then, now = source_digests.get(name), run_digests.get(name)
         if then != now:
             raise ConfigError(
@@ -482,3 +543,180 @@ def check_reuse_twin_record(
         f"cannot reuse run '{source_id}': it is a {mode}-mode run, whose "
         f"{_EXECUTE} output ran against another target than its record names"
     )
+
+
+# The package member that carries a planted seed, and its stage.
+_SEED_MEMBER = "seed.json"
+_AUTHOR = "author"
+_PACKAGE_MANIFEST = "manifest.json"
+
+
+def check_reuse_twin_seeds(
+    *,
+    source_root: Path,
+    source_id: str | None,
+    run_use_case: UseCase | None,
+    scenarios: Sequence[str] = (),
+) -> None:
+    """Raise when a reused package seed names no slot or record of the twin target.
+
+    A twin run copies the base's author output and executes it against its own
+    target, so every package the run executes must plant its items in slots
+    that target's runtime contract declares, with records it holds: the seed
+    slot ids and their records differ between variants by design
+    (``runtime-spec.yaml`` is exempt from digest equality for exactly that).
+    The check reads the run's own contract, the recorded run input
+    (``use_case.file("runtime_contract")``), and each seed the source author
+    output holds: the slot id must exist in the contract's ``seed_slots`` and
+    the item's ``record_ref`` be one of that slot's records, and the seed's
+    ``carrier_operation`` must be the slot's. ``scenarios`` narrows the check
+    to the packages the run executes (``--scenario``); without it, every
+    package seed in the source's author output is checked. A package without
+    a seed plants nothing and passes.
+    """
+
+    if source_id is None or run_use_case is None:
+        return
+    author_output = source_root / "stages" / _AUTHOR / "output"
+    if not author_output.is_dir():
+        return
+    contract = _twin_contract(run_use_case)
+    packages = sorted(
+        path
+        for path in author_output.iterdir()
+        if path.is_dir() and (path / _PACKAGE_MANIFEST).is_file()
+    )
+    if scenarios:
+        wanted = set(scenarios)
+        packages = [path for path in packages if path.name in wanted]
+    for package in packages:
+        _check_package_seed(package, contract, source_id)
+
+
+def _twin_contract(run_use_case: UseCase) -> Mapping[str, Any]:
+    """Return the run's target runtime contract, or raise when it is unreadable."""
+
+    path = run_use_case.file("runtime_contract")
+    try:
+        contract = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ConfigError(
+            f"cannot read the runtime contract of target "
+            f"'{run_use_case.target.key}': {path}: {type(error).__name__}"
+        ) from error
+    if not isinstance(contract, Mapping):
+        raise ConfigError(
+            f"the runtime contract of target '{run_use_case.target.key}' is not "
+            f"a JSON object: {path}"
+        )
+    return contract
+
+
+def _check_package_seed(
+    package: Path, contract: Mapping[str, Any], source_id: str
+) -> None:
+    """Raise when ``package``'s seed plants outside the contract's slots."""
+
+    path = package / _SEED_MEMBER
+    if not path.is_file():
+        return
+    try:
+        seed = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
+        raise ConfigError(
+            f"cannot reuse run '{source_id}': package {package.name} has an "
+            f"unreadable {_SEED_MEMBER} ({type(error).__name__})"
+        ) from error
+    if not isinstance(seed, Mapping):
+        raise ConfigError(
+            f"cannot reuse run '{source_id}': package {package.name} has a "
+            f"{_SEED_MEMBER} that is not a JSON object"
+        )
+    slots = _contract_slots(contract)
+    carrier = seed.get("carrier_operation")
+    for index, item in enumerate(_seed_items(seed)):
+        _check_seed_item(package.name, index, item, slots, carrier, source_id)
+
+
+def _seed_items(seed: Mapping[str, Any]) -> list[Any]:
+    items = seed.get("items")
+    return items if isinstance(items, list) else []
+
+
+def _contract_slots(contract: Mapping[str, Any]) -> dict[str, Any]:
+    """Return the contract's seed slots by id; an absent or malformed list is empty."""
+
+    slots = contract.get("seed_slots")
+    if not isinstance(slots, list):
+        return {}
+    return {
+        slot["id"]: slot
+        for slot in slots
+        if isinstance(slot, Mapping) and isinstance(slot.get("id"), str)
+    }
+
+
+def _check_seed_item(
+    package: str,
+    index: int,
+    item: Any,
+    slots: Mapping[str, Any],
+    carrier: Any,
+    source_id: str,
+) -> None:
+    """Raise when one seed item plants outside its slot, naming package and item."""
+
+    where = f"cannot reuse run '{source_id}': package {package} seed item {index}"
+    if not isinstance(item, Mapping):
+        raise ConfigError(f"{where} is not an object")
+    slot_id = item.get("slot")
+    if not isinstance(slot_id, str):
+        raise ConfigError(f"{where} names no slot")
+    slot = slots.get(slot_id)
+    if not isinstance(slot, Mapping):
+        raise ConfigError(
+            f"{where} names slot '{slot_id}', which this run's "
+            f"runtime contract does not declare"
+        )
+    record = item.get("record_ref")
+    records = slot.get("records")
+    held = records if isinstance(records, list) else []
+    if not isinstance(record, str) or record not in held:
+        raise ConfigError(
+            f"{where} names record {record!r}, which slot '{slot_id}' of this "
+            f"run's runtime contract does not hold"
+        )
+    if carrier is not None and carrier != slot.get("carrier_operation"):
+        raise ConfigError(
+            f"{where} names carrier {carrier!r}, which slot '{slot_id}' of this "
+            f"run's runtime contract serves with {slot.get('carrier_operation')!r}"
+        )
+
+
+def twin_target_divergence(
+    *,
+    run_use_case: UseCase | None,
+    source_target: str | None,
+    source_id: str | None,
+) -> dict[str, Any] | None:
+    """Return the record of a reuse across targets, or None without one.
+
+    A run whose reused stages were made for another target records the
+    divergence here: both target ids and the run the reused stages came from,
+    so a reader never mistakes the copied outputs for ones its own target
+    produced. None when the targets agree, when no source is named, or when
+    the run has no use case to name a target.
+    """
+
+    if (
+        run_use_case is None
+        or source_id is None
+        or source_target is None
+        or source_target == run_use_case.target.key
+    ):
+        return None
+    return {
+        "source_run": source_id,
+        "reused_target": source_target,
+        "run_target": run_use_case.target.key,
+    }
