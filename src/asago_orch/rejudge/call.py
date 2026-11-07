@@ -88,17 +88,22 @@ class Rule:
     comparability: str
     token_field: str
     reasoning_effort: str | None
+    dropped_params: tuple[str, ...] = ()
 
 
 # Keyed by the exact model id. GLM 5.3 reasons by default and a 512-token cap
 # can end in finish_reason length with empty content; GPT-6-sol accepts the
-# original cap but reasons by default too. An approved model outside the table
-# gets the original body and is only ``adapted`` because the endpoint is not
-# the one the saved exchanges were sent to.
+# original cap but reasons by default too, and its endpoint answers 400
+# "Unknown parameter: 'chat_template_kwargs'" to the original body. An
+# approved model outside the table gets the original body and is only
+# ``adapted`` because the endpoint is not the one the saved exchanges were
+# sent to.
 RULES = {
     GEMMA_MODEL: Rule(EXACT, ORIGINAL_TOKEN_FIELD, None),
     GLM_MODEL: Rule(ADAPTED, "max_tokens", "none"),
-    GPT_SOL_MODEL: Rule(ADAPTED, ORIGINAL_TOKEN_FIELD, "none"),
+    GPT_SOL_MODEL: Rule(
+        ADAPTED, ORIGINAL_TOKEN_FIELD, "none", dropped_params=("chat_template_kwargs",)
+    ),
 }
 DEFAULT_RULE = Rule(ADAPTED, ORIGINAL_TOKEN_FIELD, None)
 
@@ -331,8 +336,9 @@ def build_request(
     """Return the body the new judge is sent for one saved exchange.
 
     The body starts as the original judge's request and the model's rule
-    renames or adds the fields its endpoint needs; the operator's flags are
-    applied last so a live run can adapt to an endpoint without a code change.
+    renames, adds or drops the fields its endpoint needs; the operator's flags
+    are applied last so a live run can adapt to an endpoint without a code
+    change.
     """
 
     body = _original_body(model, messages)
@@ -359,6 +365,13 @@ def build_request(
             "sent": rule.reasoning_effort,
             "why": ENDPOINT_REQUIREMENT,
         }
+    for name in rule.dropped_params:
+        if name in body:
+            adapted[name] = {
+                "original": body.pop(name),
+                "sent": None,
+                "why": ENDPOINT_REQUIREMENT,
+            }
     provenance = {
         name: (
             ENDPOINT_REQUIREMENT

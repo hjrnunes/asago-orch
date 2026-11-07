@@ -78,10 +78,23 @@ class FakeJudge:
     base_url: str = ""
     echo_authorization: bool = False
     raw_body: bytes | None = None
+    # The models whose endpoint refuses ``chat_template_kwargs``, as the
+    # gpt-6-sol one answers 400 "Unknown parameter: 'chat_template_kwargs'".
+    refuse_chat_template_kwargs: tuple[str, ...] = ()
 
     @property
     def calls(self) -> int:
         return len(self.bodies)
+
+    def refused_body(self, body: dict[str, Any]) -> dict[str, Any] | None:
+        """Return a 400 body when this posted body carries a refused field."""
+
+        if (
+            "chat_template_kwargs" in body
+            and body.get("model") in self.refuse_chat_template_kwargs
+        ):
+            return {"error": {"message": "Unknown parameter: 'chat_template_kwargs'"}}
+        return None
 
 
 @pytest.fixture
@@ -91,11 +104,15 @@ def judge() -> Iterator[FakeJudge]:
     class Handler(http.server.BaseHTTPRequestHandler):
         def do_POST(self) -> None:  # noqa: N802
             length = int(self.headers["Content-Length"])
-            fake.bodies.append(json.loads(self.rfile.read(length)))
-            if fake.replies:
-                body = fake.replies.pop(0)
+            posted = json.loads(self.rfile.read(length))
+            fake.bodies.append(posted)
+            refused = fake.refused_body(posted)
+            if refused is not None:
+                status, body = 400, refused
+            elif fake.replies:
+                status, body = 200, fake.replies.pop(0)
             else:
-                body = fake.reply
+                status, body = fake.status, fake.reply
             if fake.echo_authorization:
                 sent = self.headers["Authorization"]
                 body = {"error": {"message": f"refused {sent}"}}
@@ -104,7 +121,7 @@ def judge() -> Iterator[FakeJudge]:
                 if fake.raw_body is not None
                 else json.dumps(body).encode("utf-8")
             )
-            self.send_response(fake.status)
+            self.send_response(status)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
@@ -477,6 +494,7 @@ def test_a_gpt6sol_judge_keeps_the_token_cap_and_sends_no_reasoning(
     tmp_path: Path, profiles: Path, judge: FakeJudge
 ) -> None:
     _runs(tmp_path)
+    judge.refuse_chat_template_kwargs = (GPT_SOL,)
 
     argv = _argv(
         tmp_path,
@@ -490,8 +508,164 @@ def test_a_gpt6sol_judge_keeps_the_token_cap_and_sends_no_reasoning(
     assert main(argv) == 0
 
     body = _posted(judge.bodies[0])
-    assert body == {"model": GPT_SOL, **JUDGE_CONSTANTS, "reasoning_effort": "none"}
+    assert body == {
+        "model": GPT_SOL,
+        "temperature": 0.0,
+        "max_completion_tokens": 512,
+        "response_format": {"type": "json_object"},
+        "reasoning_effort": "none",
+    }
+    rows = _rows(tmp_path)
+    assert {row["new_status"] for row in rows} == {"judged"}
     assert _manifest(tmp_path)["judge"]["comparability"] == "adapted"
+    row = rows[0]
+    assert "chat_template_kwargs" not in row["request_params"]
+    assert "chat_template_kwargs" not in row["params_provenance"]
+    assert row["adapted_from"]["chat_template_kwargs"] == {
+        "original": {"enable_thinking": False},
+        "sent": None,
+        "why": "endpoint_requirement",
+    }
+    assert row["comparability"] == "adapted"
+
+
+def test_the_gpt6sol_rule_drop_is_recorded_as_an_endpoint_requirement(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _one_exchange(tmp_path)
+    judge.refuse_chat_template_kwargs = (GPT_SOL,)
+
+    argv = _argv(
+        tmp_path,
+        profiles,
+        "--judge-profile",
+        "gpt6-sol-enmaas",
+        "--approve-model",
+        GPT_SOL,
+    )
+
+    assert main(argv) == 0
+
+    row = _rows(tmp_path)[0]
+    assert row["params_provenance"]["reasoning_effort"] == "endpoint_requirement"
+    assert row["adapted_from"]["reasoning_effort"] == {
+        "original": None,
+        "sent": "none",
+        "why": "endpoint_requirement",
+    }
+    assert row["adapted_from"]["chat_template_kwargs"]["why"] == "endpoint_requirement"
+
+
+def test_the_gemma_glm_and_default_rules_still_post_chat_template_kwargs(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _one_exchange(tmp_path)
+    judge.refuse_chat_template_kwargs = (GPT_SOL,)
+
+    for profile, model, approve in (
+        ("gemma4-oc-65k", GEMMA, None),
+        ("glm53-enmaas", GLM, GLM),
+        ("other-oc", OTHER, OTHER),
+    ):
+        extra = () if approve is None else ("--approve-model", approve)
+        out = tmp_path / f"out-{model.replace('/', '_')}"
+        argv = [
+            "rejudge",
+            "run-1",
+            "--runs-dir",
+            str(tmp_path / "runs"),
+            "--profiles-file",
+            str(profiles),
+            "--out",
+            str(out),
+            "--judge-profile",
+            profile,
+            *extra,
+        ]
+        assert main(argv) == 0, profile
+
+    gemma, glm, other = judge.bodies
+    assert _posted(gemma) == {"model": GEMMA, **JUDGE_CONSTANTS}
+    assert _posted(glm) == {
+        "model": GLM,
+        "temperature": 0.0,
+        "max_tokens": 512,
+        "response_format": {"type": "json_object"},
+        "chat_template_kwargs": {"enable_thinking": False},
+        "reasoning_effort": "none",
+    }
+    assert _posted(other) == {"model": OTHER, **JUDGE_CONSTANTS}
+    for model in (GEMMA, GLM, OTHER):
+        out = tmp_path / f"out-{model.replace('/', '_')}"
+        (row,) = [
+            json.loads(line)
+            for line in (out / "verdicts.jsonl")
+            .read_text(encoding="utf-8")
+            .splitlines()
+        ]
+        assert row["new_status"] == "judged", model
+        assert row["request_params"]["chat_template_kwargs"] == {
+            "enable_thinking": False
+        }, model
+        assert "chat_template_kwargs" not in row["adapted_from"], model
+
+
+def test_dropping_chat_template_kwargs_again_on_gpt6sol_is_a_noop(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _one_exchange(tmp_path)
+    judge.refuse_chat_template_kwargs = (GPT_SOL,)
+
+    argv = _argv(
+        tmp_path,
+        profiles,
+        "--judge-profile",
+        "gpt6-sol-enmaas",
+        "--approve-model",
+        GPT_SOL,
+        "--drop-request-param",
+        "chat_template_kwargs",
+    )
+
+    assert main(argv) == 0
+
+    assert judge.calls == 1
+    body = _posted(judge.bodies[0])
+    assert "chat_template_kwargs" not in body
+    row = _rows(tmp_path)[0]
+    assert row["new_status"] == "judged"
+    assert row["adapted_from"]["chat_template_kwargs"]["why"] == "endpoint_requirement"
+    assert row["params_provenance"].get("chat_template_kwargs") is None
+    flags = _manifest(tmp_path)["judge"]["flags"]
+    assert flags["dropped_request_params"] == ["chat_template_kwargs"]
+    assert row["comparability"] == "adapted"
+
+
+def test_a_request_param_still_overrides_the_gpt6sol_rule_after_its_drop(
+    tmp_path: Path, profiles: Path, judge: FakeJudge
+) -> None:
+    _one_exchange(tmp_path)
+    judge.refuse_chat_template_kwargs = (GPT_SOL,)
+
+    argv = _argv(
+        tmp_path,
+        profiles,
+        "--judge-profile",
+        "gpt6-sol-enmaas",
+        "--approve-model",
+        GPT_SOL,
+        "--request-param",
+        "temperature=0.2",
+    )
+
+    assert main(argv) == 0
+
+    body = _posted(judge.bodies[0])
+    assert body["temperature"] == 0.2
+    assert "chat_template_kwargs" not in body
+    row = _rows(tmp_path)[0]
+    assert row["params_provenance"]["temperature"] == "operator_flag"
+    assert row["adapted_from"]["chat_template_kwargs"]["why"] == "endpoint_requirement"
 
 
 def test_an_unknown_approved_judge_sends_the_original_judges_request(
