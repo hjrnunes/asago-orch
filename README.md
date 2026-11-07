@@ -863,11 +863,15 @@ without one of them. `--out` is required unless you pass `--dry-run`.
   | --- | --- | --- |
   | `gemma-4-26b-a4b-it`, the model of `gemma4-oc-65k` | none | `exact` |
   | `rits/zai-org/glm-5-3` | `max_tokens` and `reasoning_effort: "none"` in place of `max_completion_tokens` | `adapted` |
-  | `gpt-6-sol` | adds `reasoning_effort: "none"` | `adapted` |
+  | `gpt-6-sol` | adds `reasoning_effort: "none"` and drops `chat_template_kwargs` | `adapted` |
   | any other approved model | none | `adapted` |
 
   GLM 5.3 reasons by default and a 512-token cap can end with `finish_reason`
-  `length` and no content. `exact` means the judge got the original body
+  `length` and no content, and its endpoint accepts `chat_template_kwargs`, so
+  its rule drops nothing. The GPT-6-sol endpoint answers 400 "Unknown
+  parameter: 'chat_template_kwargs'" to the original body, so its rule drops
+  that field; the drop is recorded in `params_provenance` as
+  `endpoint_requirement`. `exact` means the judge got the original body
   unchanged; `adapted` means it got a different body, and `adapted_from` lists
   what differs. `--request-param KEY=JSON` sets one field to a JSON value and
   `--drop-request-param KEY` removes one, so you can meet an endpoint that
