@@ -369,7 +369,11 @@ names and the other does not differs, so a record from before value facts is
 refused once the target has them, since its discover scanned without them,
 and kept while the target has none; a record from before the key is read from
 the copies its `target.files` lists, and a record with neither is refused,
-since nothing shows what its discover scanned or that it marked carriers). The
+since nothing shows what its discover scanned or that it marked carriers).
+Across the twin boundary, `runtime-spec.yaml` is exempt from the comparison
+(the twin target's spec names the unsafe variant's seed records by design);
+the seed acceptance check reads the run's contract instead (see Resume by
+verified copy). The
 digests gate the declarations: a source made at another target commit, or
 from a dirty checkout, is reused when every recorded declaration digest
 matches, and the new run records its own `revision`. A copied discover output
@@ -703,7 +707,39 @@ than `live` or `declared`, an empty or
 non-string `kind` included (`cannot reuse run '<id>': its target kind is
 '<kind>'; known kinds are live, declared`, with the source's path for `<id>`
 when its record names no run id); only a record without a `kind` key names a
-live target. Resume never copies a stage this run does not plan. Resume copies every predecessor
+live target.
+
+The one exception to D405 is the twin boundary
+(`run/reuse_policy.py`, `twin_reuse`): when this run's use case declares the
+source's in `twin_of`, the use case may differ by exactly that twin and a
+copied reader's target with it, because the twin target serves the same
+domain with the unsafe variant's seed records, so the same packages execute
+against it. The direction is the run's `twin_of` alone (`klarna-unsafe`
+declares `twin_of: klarna`): a twin run may reuse its base's stages, a base
+run never reuses a twin's, and a source that records no use case is never a
+twin. Across the boundary only the stages before `adapt` may be copied
+(`check_reuse_twin_boundary`), because adapt's compile inputs and execute's
+receipts must belong to the target the run record names
+(`cannot reuse run '<id>': across the twin boundary only the stages before
+adapt may be reused, and it would copy its adapt output; start the run from
+adapt or later`). Under the twin condition `check_reuse_declarations` exempts
+`runtime-spec.yaml` from the digest comparison, the unsafe variant's spec
+naming its own seed records by design; `tools-list.json` and `value-facts.json`
+must still match, and the kind, state and carrier-marking checks are unchanged.
+In place of the spec comparison, and only when the run copies `author`,
+`check_reuse_twin_seeds` reads each seed in the source author output
+(`--scenario` narrows it to the packages the run executes) against this run's
+runtime contract: the slot must be declared, the `record_ref` held by it, and
+the seed's `carrier_operation` the slot's (`cannot reuse run '<id>': package
+SCN-1 seed item 0 names record 'REC-9', which slot 'demo.note' of this run's
+runtime contract does not hold`). The check runs during reuse resolution,
+before the run record exists, so a dry run refuses too. A run that reuses
+across targets records the divergence in `run.json` `target_divergence`
+(the source run and both target ids, `twin_target_divergence`) and notes it
+in the run notes, so a reader never mistakes the copied outputs for ones its
+own target produced.
+
+Resume never copies a stage this run does not plan. Resume copies every predecessor
 output and records the source status, config digest, and owner repository pin
 in each `reused_from` reference. A source stage is reusable when its status is
 `succeeded`, `partial`, or `reused`, or when it is `failed` with failure kind

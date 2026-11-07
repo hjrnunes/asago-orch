@@ -169,6 +169,10 @@ class RunRecord:
     # pinned when the run starts (``asago_orch.run.inputs``); a run that pins
     # nothing adds no key.
     pinned_inputs: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # The reuse across targets: both target ids and the source run, recorded
+    # only when a run reuses stages made for another target (the twin
+    # boundary); a run that does not adds no key.
+    target_divergence: dict[str, Any] | None = None
 
     @classmethod
     def create(
@@ -185,6 +189,7 @@ class RunRecord:
         use_case: Mapping[str, Any] | None = None,
         persist: bool = True,
         tools: Sequence[str] = (),
+        target_divergence: Mapping[str, Any] | None = None,
     ) -> RunRecord:
         """Create a run record, optionally without touching the filesystem."""
 
@@ -216,6 +221,9 @@ class RunRecord:
             use_case=dict(use_case) if use_case is not None else None,
             persist=persist,
             tools=tuple(tools),
+            target_divergence=(
+                dict(target_divergence) if target_divergence is not None else None
+            ),
         )
         if persist:
             run.write()
@@ -331,6 +339,10 @@ class RunRecord:
                 reference: dict(entry)
                 for reference, entry in self.pinned_inputs.items()
             }
+        # Present only when the run reused stages made for another target,
+        # so records of every other run keep their earlier shape.
+        if self.target_divergence is not None:
+            document["target_divergence"] = dict(self.target_divergence)
         return document
 
     def write(self) -> Path:

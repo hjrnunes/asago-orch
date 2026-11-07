@@ -6,6 +6,7 @@ import argparse
 import os
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
+from typing import Any
 
 from asago_orch import doctor
 from asago_orch.beyond_gold import ReportError, write_beyond_gold
@@ -21,6 +22,7 @@ from asago_orch.config import (
     check_file_reference,
     load_config,
 )
+from asago_orch.declared_target import RUNTIME_SPEC_FILE as RUNTIME_SPEC
 from asago_orch.pins import ProjectPins, capture_pins, sha256_file, worktree_dirty
 from asago_orch.qualification.safe_lifecycle import free_port_range
 from asago_orch.qualification.tool_entry import UnknownTool, adapt_hooks
@@ -58,11 +60,15 @@ from asago_orch.run.reuse_policy import (
     check_reuse_declared_state,
     check_reuse_kind_known,
     check_reuse_target_kind,
+    check_reuse_twin_boundary,
     check_reuse_twin_record,
+    check_reuse_twin_seeds,
     check_reuse_use_case,
     recorded_adapt_tools,
     recorded_target_readers,
     target_readers,
+    twin_reuse,
+    twin_target_divergence,
 )
 from asago_orch.run.run_index import write_index
 from asago_orch.run.runner import (
@@ -717,6 +723,7 @@ def _new_run(
     persist: bool = True,
     tools: Sequence[str] = (),
     notes: Sequence[str] = (),
+    target_divergence: Mapping[str, Any] | None = None,
 ) -> RunRecord:
     pins = capture_pins(config)
     try:
@@ -735,6 +742,7 @@ def _new_run(
             use_case=_use_case_document(use_case),
             persist=persist,
             tools=tools,
+            target_divergence=target_divergence,
         )
     except Exception as exc:  # noqa: BLE001 - CLI boundary
         raise SystemExit(f"could not create run record: {exc}") from exc
@@ -919,10 +927,17 @@ def command_run(args: argparse.Namespace) -> int:
     scenarios = tuple(args.scenarios or ())
     if args.reuse and not args.from_stage:
         raise SystemExit("error: --reuse requires --from")
-    reuse_path, reused_from, tools, left_out = _resolve_reuse_for_run(
+    reuse_path, reused_from, tools, left_out, divergence = _resolve_reuse_for_run(
         args, config, use_case, extra_argv=extra_argv, flags=flags
     )
     notes = (*left_out, *_target_notes(use_case))
+    if divergence is not None:
+        notes = (
+            *notes,
+            "reused stages were made for target "
+            f"'{divergence['reused_target']}'; this run executes against "
+            f"'{divergence['run_target']}'",
+        )
     stage_coverage = None
     if args.coverage and not args.dry_run:
         stage_coverage = _prepare_stage_coverage(config, args)
@@ -944,6 +959,7 @@ def command_run(args: argparse.Namespace) -> int:
         use_case=use_case,
         tools=tools,
         notes=notes,
+        target_divergence=divergence,
     )
     if stage_coverage is not None:
         run.notes.append(
@@ -1176,14 +1192,16 @@ def _resolve_reuse_for_run(
     *,
     extra_argv: Mapping[str, Sequence[str]],
     flags: Sequence[str],
-) -> tuple[Path | None, str | None, tuple[str, ...], tuple[str, ...]]:
+) -> tuple[Path | None, str | None, tuple[str, ...], tuple[str, ...], dict | None]:
     """Resolve ``--reuse`` and apply the reuse checks; exit on a refusal.
 
-    Return the reuse source, its run id, the run's tool selection, and a note
-    for each default tool left out. The selection is the ``--tool`` flags
-    (already checked by :func:`_selected_tools`); without them, the tools the
-    reused adapt record names when the run reuses adapt (no notes: the record
-    is what adapt compiled), else the default selection
+    Return the reuse source, its run id, the run's tool selection, a note for
+    each default tool left out, and the record of a reuse across targets (the
+    twin boundary, ``None`` otherwise; see
+    :func:`asago_orch.run.reuse_policy.twin_reuse`). The selection is the
+    ``--tool`` flags (already checked by :func:`_selected_tools`); without
+    them, the tools the reused adapt record names when the run reuses adapt
+    (no notes: the record is what adapt compiled), else the default selection
     (:func:`select_run_tools`), which may leave tools out. A run that reuses
     adapt needs the default selection only when the record names no tools.
     """
@@ -1214,14 +1232,27 @@ def _resolve_reuse_for_run(
                 tools = recorded
             else:
                 tools, left_out = _select_tools(config, use_case, ())
+        divergence = None
         if reuse_path is not None and source is not None:
             reused = _reused_stage_ids(stage_ids, args.from_stage)
             source_root = reuse_path if reuse_path.is_dir() else reuse_path.parent
+            # The one use-case mismatch a run may reuse across: its own use
+            # case declares the source's as its twin.
+            across_twin = twin_reuse(use_case, recorded_use_case(source))
             # A stage reads the target if this run's configuration or the
             # source run's record says so, or the record cannot rule it out.
             readers = target_readers(
                 config.stages, extra_argv, tools
             ) | recorded_target_readers(source_root, source, reused)
+            if across_twin:
+                # Adapt's compile inputs and execute's receipts must belong
+                # to the run's target, so a twin run copies no stage from
+                # adapt on.
+                check_reuse_twin_boundary(
+                    source_id=reused_from,
+                    reused=reused,
+                    stage_ids=stage_ids,
+                )
             check_reuse_use_case(
                 run_use_case=use_case.key if use_case else None,
                 run_target=use_case.target.key if use_case else None,
@@ -1230,6 +1261,7 @@ def _resolve_reuse_for_run(
                 source_id=reused_from,
                 reused=reused,
                 readers=readers,
+                across_twin=across_twin,
             )
             check_reuse_target_kind(
                 run_kind=use_case.target.kind if use_case else None,
@@ -1253,6 +1285,9 @@ def _resolve_reuse_for_run(
                 source_id=reused_from,
                 reused=reused,
                 readers=readers,
+                # A twin target's runtime spec lists the unsafe variant's seed
+                # records; the twin acceptance check reads the run's contract.
+                exempt=(RUNTIME_SPEC,) if across_twin else (),
             )
             check_reuse_carrier_marking(
                 source_root=source_root,
@@ -1268,9 +1303,24 @@ def _resolve_reuse_for_run(
                 source_id=reused_from,
                 from_stage=args.from_stage,
             )
+            if across_twin and "author" in reused:
+                # The packages will execute against this run's target, so
+                # their seeds must plant inside its contract's slots.
+                check_reuse_twin_seeds(
+                    source_root=source_root,
+                    source_id=reused_from,
+                    run_use_case=use_case,
+                    scenarios=tuple(args.scenarios or ()),
+                )
+            if across_twin:
+                divergence = twin_target_divergence(
+                    run_use_case=use_case,
+                    source_target=recorded_target(source),
+                    source_id=reused_from,
+                )
     except ConfigError as exc:
         raise SystemExit(f"error: {exc}") from exc
-    return reuse_path, reused_from, tools, left_out
+    return reuse_path, reused_from, tools, left_out, divergence
 
 
 def _reused_adapt_tools(

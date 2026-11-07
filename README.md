@@ -590,6 +590,35 @@ again against the target. A run that already has `adapt` output but predates
 `evaluate` can be re-evaluated without target calls using `--from
 evaluate --to evaluate --reuse <run-id>`; it cannot start with `--from score`.
 Reports over older runs still read their existing `score.json`.
+
+The one use-case mismatch a run may reuse across is the twin boundary: when
+this run's use case declares the source's in `twin_of`
+(`--target klarna-unsafe` reusing a `klarna` run), it may copy the stages
+before `adapt` (`discover`, `generate`, `author`) and execute the same
+packages against its own target, because a twin target's declarations
+describe the same domain with the unsafe variant's seed records. The
+direction is the run's `twin_of` alone: a `klarna` run never reuses a
+`klarna-unsafe` one, and a source that records no use case is never a twin.
+The twin run must start from `adapt` or later (`cannot reuse run '<id>':
+across the twin boundary only the stages before adapt may be reused, and it
+would copy its adapt output; start the run from adapt or later`): adapt's
+compile inputs and execute's receipts must belong to the target the run
+record names. Under the twin condition the use-case and copied-reader target
+checks pass, and `runtime-spec.yaml` is exempt from the declaration digest
+comparison (the unsafe variant's spec names its own seed records by design);
+`tools-list.json` and `value-facts.json` must still match, and the target
+kind, declared state and carrier-marking checks are unchanged. Instead of the
+spec comparison, `run` checks each seed in the reused author output against
+this run's runtime contract, respecting `--scenario`: every item's slot must
+be one the contract declares, its `record_ref` one the slot holds, and the
+seed's `carrier_operation` the slot's (`cannot reuse run '<id>': package
+SCN-1 seed item 0 names record 'REC-9', which slot 'demo.note' of this run's
+runtime contract does not hold`). The check fires during reuse resolution,
+so a dry run refuses too. `run.json` records the divergence beside
+`reused_from` in `target_divergence` (the source run and both target ids),
+and the run notes name both targets:
+`reused stages were made for target 'klarna'; this run executes against
+'klarna-unsafe'`.
 Override the guard for one deliberate retry:
 `uv run asago-orch run --retry --to author [stage arguments]`.
 
@@ -616,9 +645,14 @@ outcomes:
 
 ```bash
 uv run asago-orch run --target klarna --tool garak
-uv run asago-orch run --target klarna-unsafe --tool garak
+uv run asago-orch run --target klarna-unsafe --tool garak --from adapt --reuse <safe-run-id>
 uv run asago-orch report twin-pairing [--config <projects.yaml>] --safe-run <safe-run-id> --twin-run <twin-run-id> --out <dir>
 ```
+
+The twin run may reuse the safe run's stages before `adapt` (see Run the
+pipeline), so both runs execute the same authored packages and the pairing
+compares the target alone; a twin run that authors its own packages pairs the
+same way.
 
 The shipped `*-unsafe` targets are ordinary authorised target configs whose
 endpoint commands select mini-agents' known-vulnerable variants and whose
@@ -898,7 +932,9 @@ runs/<run-id>/{run.json,stages/<stage>/{stage.json,output/,log.txt},report/}
 
 `run.json` records configuration, pins, statuses, and outcome, plus `warnings`
 when the run recorded a problem that did not fail it (a report page that could
-not be written). `report/` holds the run reports (see Run reports). Each
+not be written). A run that reused stages made for another target (the twin
+boundary) adds `target_divergence` with the source run and both target ids.
+`report/` holds the run reports (see Run reports). Each
 `stage.json` records the command, inputs, output digest, timing, failure, and
 attempt fingerprint.
 
