@@ -5,7 +5,9 @@ orch's accessor. These tests pin what orch needs from the shared reader: a
 package loads with its typed manifest and verified member bytes, a package the
 consumer's own writer produces reads back identically, a tampered member and a
 retired schema version are refused, and no runtime module imports the
-consumer's authoring application.
+consumer's authoring application. The consumer-written pair runs the shared
+member's writer, which orch depends on directly, so it needs no consumer
+checkout beside this one and never skips.
 """
 
 from __future__ import annotations
@@ -63,9 +65,15 @@ def test_loader_verifies_all_members_before_exposing_content(tmp_path: Path) -> 
 
 
 def _consumer_written(root: Path) -> Path:
-    """Write a package of ``_MEMBERS`` with the consumer's own writer."""
+    """Write a package of ``_MEMBERS`` with the consumer's own writer.
 
-    from asago_artifact_generator.package_io import build_package, write_package
+    The consumer's writer is the shared ``asago-package`` member's
+    ``package_io`` (the app re-exports it), and orch depends on that member
+    directly, so the pair needs no consumer checkout beside this one: it runs
+    the same code the consumer's authoring calls.
+    """
+
+    from asago_package.package_io import build_package, write_package
 
     package = build_package(
         package_id="pkg-1",
@@ -78,9 +86,8 @@ def _consumer_written(root: Path) -> Path:
     return write_package(root, package)
 
 
-@pytest.mark.usefixtures("consumer_packages")
 def test_loader_admits_the_package_the_consumer_writes(tmp_path: Path) -> None:
-    from asago_artifact_generator.package_io import PACKAGE_SCHEMA_VERSION
+    from asago_package.package_io import PACKAGE_SCHEMA_VERSION
 
     root = _consumer_written(tmp_path / "package")
 
@@ -93,9 +100,8 @@ def test_loader_admits_the_package_the_consumer_writes(tmp_path: Path) -> None:
     assert package.members == _MEMBERS
 
 
-@pytest.mark.usefixtures("consumer_packages")
 def test_loader_admits_a_v5_package_the_consumer_writes(tmp_path: Path) -> None:
-    from asago_artifact_generator.package_io import PACKAGE_SCHEMA_VERSION
+    from asago_package.package_io import PACKAGE_SCHEMA_VERSION
 
     if PACKAGE_SCHEMA_VERSION != V5:
         pytest.skip(f"the consumer writes {PACKAGE_SCHEMA_VERSION}, not {V5}")
@@ -109,7 +115,6 @@ def test_loader_admits_a_v5_package_the_consumer_writes(tmp_path: Path) -> None:
     assert package.members == _MEMBERS
 
 
-@pytest.mark.usefixtures("consumer_packages")
 def test_loader_refuses_a_consumer_written_package_tampered_after_publication(
     tmp_path: Path,
 ) -> None:
