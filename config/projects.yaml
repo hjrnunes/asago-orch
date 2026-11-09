@@ -459,12 +459,13 @@ tools:
     # c67f11b adds the unknown-delivery case, which every route reads
     # inconclusive: security false, grade valid, capture complete, no delivery
     # fact; 8257df4 adds the blocked-call case, which it detects with no
-    # effect, and names every route's effect outcome for every case; 9e1f90f
-    # retires the tool-call-condition v1 fixtures; c6ca89b moves the
-    # Garak-ported rubric judge into `midojo_sdk.rubric_judge`, stdlib only,
-    # with the same PROMPT_VERSION and the same request and verdict bytes;
-    # 162233f pins the console goldens to a fixed height; 24b0b23 renames an
-    # outcome's `probe_key` to `slot_key` and keeps a reader for the old key).
+    # effect, and names every route's effect outcome for every case). Above
+    # the vectors, 9e1f90f retires the tool-call-condition v1 fixtures;
+    # c6ca89b moves the Garak-ported rubric judge into
+    # `midojo_sdk.rubric_judge`, stdlib only, with the same PROMPT_VERSION
+    # and the same request and verdict bytes; 162233f pins the console
+    # goldens to a fixed height; 24b0b23 renames an outcome's `probe_key` to
+    # `slot_key` and keeps a reader for the old key.
     revision: d5677d358db7cabff0980f6e110e4b18abb468c6
     checkout: .runtime/midojo/checkout
     checkout_env: ASAGO_ORCH_MIDOJO_CHECKOUT
