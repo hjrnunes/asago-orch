@@ -51,6 +51,10 @@ READY = "midojo-intercept-serve listening on"
 # What a driver reads: the service's binding URL and its bind credential.
 URL_ENV = "MIDOJO_INTERCEPTOR_URL"
 CREDENTIAL_ENV = "MIDOJO_INTERCEPTOR_CREDENTIAL"
+# What the runner reads to reach MiDojo's interceptor service: only a remote
+# item's own endpoint sets them, and an in-process item's run drops any
+# inherited pair, so an ambient export never switches a run to remote.
+INTERCEPTOR_SERVICE_ENV = (URL_ENV, CREDENTIAL_ENV)
 # Where the service's identity, stop result and log go, under the run directory.
 STATE_DIR = "interceptor_service"
 LOG_NAME = "service.log"
@@ -219,6 +223,7 @@ class InterceptorService:
 __all__ = [
     "COMMAND",
     "CREDENTIAL_ENV",
+    "INTERCEPTOR_SERVICE_ENV",
     "InterceptorEndpoint",
     "InterceptorService",
     "InterceptorServiceError",
