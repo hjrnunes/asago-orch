@@ -316,7 +316,6 @@ def _dispatch_generation(
             stimulus=rendered,
             bindings=values,
             prerequisites=receipt["prerequisites"],
-            ledger_record=generation_records[0],
             detection=detection,
         )
     except TurnFailed as exc:

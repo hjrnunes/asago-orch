@@ -153,7 +153,6 @@ class GenerationRequest:
     stimulus: dict[str, Any]
     bindings: dict[str, Any]
     prerequisites: dict[str, Any]
-    ledger_record: dict[str, Any]
     detection: dict[str, Any] | None
     target_domain: str
     target_port: int
