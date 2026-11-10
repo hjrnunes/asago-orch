@@ -393,7 +393,7 @@ def check_runtime_contracts(
 ) -> Iterator[Finding]:
     """Check that each live target's runtime contract is the one its spec builds.
 
-    The producer's builder applies the target's runtime spec to the shared
+    The consumer's builder applies the target's runtime spec to the shared
     base; the contract lists the target's seed slots, so a consumer can choose
     only slots the target has. A target that does not load is already a
     problem in the operations check. A declared target's contract is built and

@@ -1,6 +1,6 @@
 """Write each live target's runtime contract from its runtime spec.
 
-The producer's builder applies the ``runtime-spec.yaml`` beside each live
+The consumer's builder applies the ``runtime-spec.yaml`` beside each live
 target's ``target.yaml`` to the shared base, and the contract is written to the
 file the target names. Run from the orch checkout after a target's declaration
 files or the shared base change:

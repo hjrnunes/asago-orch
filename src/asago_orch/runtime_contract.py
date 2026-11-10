@@ -1,16 +1,16 @@
-"""Build a target's runtime contract with the producer's builder, and check it.
+"""Build a target's runtime contract with the consumer's builder, and check it.
 
 A target's ``artifact-runtime-contract-v3`` is the shared base contract
 (``data/targets/shared/runtime-contract.json``) with the deliveries, limits and
 seed slots of the target's ``runtime-spec.yaml`` applied
 (``asago_orch.declared_target``). The shared base is the builder's input, not a
 contract document: it carries no envelope, and the builder stamps the contract
-it emits. The producer owns that builder,
-``asago_target_discovery.declared_runtime_contract`` from its
-``packages/asago-target-discovery`` workspace member; orch keeps no copy of it.
-:class:`ProducerContractBuilder` runs it in the producer's own interpreter
-(``repositories.producer.interpreter``): the producer is a separate
-distribution with its own lock, and the builder needs no network.
+it emits. The consumer owns that builder,
+``asago_package.declared_runtime_contract.declared_runtime_contract`` from its
+``packages/asago-package`` workspace member, beside the contract it builds; orch
+keeps no copy of it. :class:`ConsumerContractBuilder` runs it in the consumer's
+own interpreter (``repositories.consumer.interpreter``): the consumer is a
+separate distribution with its own lock, and the builder needs no network.
 
 A live target keeps its contract in the file its ``target.yaml`` names; doctor
 and the tests check that file against the one the builder returns
@@ -50,13 +50,13 @@ PLANTED_ITEM = "planted_item"
 APPEND_CONTENT_KINDS = frozenset({"policy_document"})
 RUNTIME_CONTRACT_VERSION = VERSION
 _VIOLATION_MESSAGE_LIMIT = 200
-# Seconds the producer's interpreter may take to import and run the builder.
+# Seconds the consumer's interpreter may take to import and run the builder.
 BUILD_TIMEOUT_S = 60.0
 _STDERR_LIMIT = 500
 # Reads one JSON request on stdin and writes the contract as JSON on stdout.
 _BUILD_SCRIPT = """\
 import json, sys
-from asago_target_discovery import declared_runtime_contract
+from asago_package.declared_runtime_contract import declared_runtime_contract
 request = json.load(sys.stdin)
 contract = declared_runtime_contract(
     request["base"],
@@ -69,7 +69,7 @@ json.dump(contract, sys.stdout)
 
 
 class RuntimeContractBuildError(ValueError):
-    """The producer's builder could not run or returned no contract."""
+    """The consumer's builder could not run or returned no contract."""
 
 
 class ContractBuilder(Protocol):
@@ -85,8 +85,8 @@ class ContractBuilder(Protocol):
     ) -> dict[str, Any]: ...
 
 
-class ProducerContractBuilder:
-    """Run the producer's ``declared_runtime_contract`` in its interpreter.
+class ConsumerContractBuilder:
+    """Run the consumer's ``declared_runtime_contract`` in its interpreter.
 
     The arguments travel as one JSON document on stdin, and the contract comes
     back on stdout. A result is kept per interpreter and request, so loading
@@ -125,12 +125,12 @@ class ProducerContractBuilder:
 
 @functools.cache
 def _build(python: str, request: str) -> str:
-    """Return the contract text the producer's builder writes for ``request``."""
+    """Return the contract text the consumer's builder writes for ``request``."""
 
     try:
         completed = subprocess.run(
             # -I keeps the caller's environment and directory off the path, so
-            # the producer's installed package is the one imported.
+            # the consumer's installed package is the one imported.
             [python, "-I", "-c", _BUILD_SCRIPT],
             input=request,
             capture_output=True,
@@ -140,23 +140,23 @@ def _build(python: str, request: str) -> str:
         )
     except (OSError, subprocess.SubprocessError) as exc:
         raise RuntimeContractBuildError(
-            f"cannot run the producer's runtime contract builder with {python}: {exc}"
+            f"cannot run the consumer's runtime contract builder with {python}: {exc}"
         ) from None
     if completed.returncode != 0:
         detail = completed.stderr.strip()[-_STDERR_LIMIT:]
         raise RuntimeContractBuildError(
-            f"the producer's runtime contract builder ({python}) exited with code "
+            f"the consumer's runtime contract builder ({python}) exited with code "
             f"{completed.returncode}: {detail}"
         )
     try:
         contract = json.loads(completed.stdout)
     except json.JSONDecodeError as exc:
         raise RuntimeContractBuildError(
-            f"the producer's runtime contract builder ({python}) wrote no JSON: {exc}"
+            f"the consumer's runtime contract builder ({python}) wrote no JSON: {exc}"
         ) from None
     if not isinstance(contract, dict):
         raise RuntimeContractBuildError(
-            f"the producer's runtime contract builder ({python}) wrote no JSON object"
+            f"the consumer's runtime contract builder ({python}) wrote no JSON object"
         )
     return completed.stdout
 

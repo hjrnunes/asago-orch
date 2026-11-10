@@ -25,7 +25,7 @@ from asago_orch.declared_target import (
     build_runtime_contract,
     load_declared_target,
 )
-from asago_orch.runtime_contract import ContractBuilder, ProducerContractBuilder
+from asago_orch.runtime_contract import ConsumerContractBuilder, ContractBuilder
 from asago_orch.yaml_errors import yaml_error_detail
 
 CONFIG_FILENAME = "projects.yaml"
@@ -663,7 +663,7 @@ class Target:
             if build is None:
                 raise ConfigError(
                     f"{label} ({manifest}) is declared: loading it builds its "
-                    "runtime contract, which needs the producer's builder"
+                    "runtime contract, which needs the consumer's builder"
                 )
             declared = replace(
                 declared, runtime_contract=build_runtime_contract(declared, build)
@@ -1295,10 +1295,10 @@ class ProjectsConfig:
             )
         return target
 
-    def contract_builder(self) -> ProducerContractBuilder:
-        """Return the producer's runtime contract builder, run in its interpreter."""
+    def contract_builder(self) -> ConsumerContractBuilder:
+        """Return the consumer's runtime contract builder, run in its interpreter."""
 
-        return ProducerContractBuilder(self.repository("producer").python)
+        return ConsumerContractBuilder(self.repository("consumer").python)
 
     def tool_for(self, tool_id: str, stage: str) -> Tool:
         """Return a pinned tool with a checkout, or raise.

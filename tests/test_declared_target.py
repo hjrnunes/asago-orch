@@ -15,7 +15,7 @@ from typing import Any
 
 import pytest
 import yaml
-from declared_support import DECLARED, install_declared, producer_build
+from declared_support import DECLARED, consumer_build, install_declared
 
 from asago_orch.config import DECLARED as DECLARED_KIND
 from asago_orch.config import ConfigError, UseCase
@@ -25,7 +25,7 @@ from asago_orch.runtime_contract import read_base, runtime_contract_violation
 
 def _load(data: Path, key: str = DECLARED) -> UseCase:
     return UseCase.load(
-        data / "use-cases", data / "targets", key, build=producer_build()
+        data / "use-cases", data / "targets", key, build=consumer_build()
     )
 
 
