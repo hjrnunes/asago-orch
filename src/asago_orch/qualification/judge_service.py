@@ -76,6 +76,9 @@ COMMAND = "judge-serve"
 # What the grading process reads: the service's URL and its bearer token.
 URL_ENV = "JUDGE_URL"
 TOKEN_ENV = "JUDGE_TOKEN"
+# What the run's grading reads to reach the judge service: only the item's
+# own endpoint sets them, never the launcher's environment.
+JUDGE_SERVICE_ENV = (URL_ENV, TOKEN_ENV)
 # What the service reads: its model's base URL, the model, the model's key and
 # the bearer token it requires.
 MODEL_URL_ENV = "JUDGE_MODEL_URL"
@@ -291,6 +294,7 @@ __all__ = [
     "JUDGE_ASKS",
     "JUDGE_MARGIN_SECONDS",
     "JUDGE_SECONDS_PER_TURN",
+    "JUDGE_SERVICE_ENV",
     "JudgeEndpoint",
     "JudgeService",
     "JudgeServiceError",
