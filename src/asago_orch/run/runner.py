@@ -1488,15 +1488,24 @@ class RunRunner:
         if configured_file is None:
             return None
         try:
-            value = stage.resolve_value(
-                configured_file, self.config, use_case=self.use_case
-            )
+            anchored = self._anchored_profiles_file(stage, configured_file)
         except ConfigError:
             return None
-        resolved = Path(value)
-        if not resolved.is_absolute():
-            resolved = self._cwd(stage) / resolved
-        return resolved.resolve()
+        return anchored.resolve()
+
+    def _anchored_profiles_file(self, stage: Stage, configured_file: str) -> Path:
+        """Expand a command's profiles-file value and anchor it at the stage.
+
+        Raises ``ConfigError`` when a placeholder in the value cannot resolve.
+        A relative value is relative to the stage's working directory. The
+        caller decides how to normalize the result.
+        """
+
+        value = stage.resolve_value(
+            configured_file, self.config, use_case=self.use_case
+        )
+        path = Path(value)
+        return path if path.is_absolute() else self._cwd(stage) / path
 
     def _in_process_profile_fingerprint(self, stage: Stage) -> dict[str, Any]:
         stage_runner = self.in_process.get(stage.id)
@@ -1524,17 +1533,9 @@ class RunRunner:
                 for flag, name in sorted(names.items())
             }
         try:
-            resolved = Path(
-                stage.resolve_value(
-                    configured_file,
-                    self.config,
-                    use_case=self.use_case,
-                )
-            )
+            resolved = self._anchored_profiles_file(stage, configured_file)
         except ConfigError as exc:
             return {"error": str(exc)}
-        if not resolved.is_absolute():
-            resolved = self._cwd(stage) / resolved
         return profile_fingerprint(
             {flag: (name, resolved) for flag, name in names.items()}
         )
