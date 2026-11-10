@@ -10,7 +10,9 @@ reads ``target.yaml`` beside the two files it names, and the fingerprint
 covers the sources' digests (a copy's digest is its source's).
 
 MiDojo's episode compile and Garak's probe-source compile both read these
-three files; this module is the one place that stages them.
+three files; this module is the one place that stages them. It also builds
+the one compile option both entries pass besides the target: the turns a
+reply's judge grades.
 """
 
 from __future__ import annotations
@@ -20,6 +22,8 @@ from pathlib import Path
 
 from asago_orch.config import ConfigError, Target
 from asago_orch.pins import sha256_file
+
+from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
 
 # The files a compile reads from its target directory, under these names: the
 # target config first, then its two declaration files.
@@ -97,12 +101,21 @@ def fingerprint_inputs(target: Target | None, tool: str) -> dict[str, str]:
         ) from None
 
 
+def midojo_judge_turns_options(judge_turns: str) -> tuple[str, ...]:
+    """Return the compile option of the turns a reply's judge grades."""
+
+    if judge_turns not in (JUDGE_TURNS_FINAL, JUDGE_TURNS_ALL):
+        raise ConfigError(f"judge_turns must be final or all, not {judge_turns!r}")
+    return ("--judge-turns", judge_turns)
+
+
 __all__ = [
     "COMPILE_INPUTS",
     "TARGET_INPUTS",
     "adapt_compile_options",
     "compile_options",
     "fingerprint_inputs",
+    "midojo_judge_turns_options",
     "stage_compile_inputs",
     "stage_target_config",
 ]

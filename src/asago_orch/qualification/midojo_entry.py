@@ -92,18 +92,14 @@ from typing import Any, ClassVar
 import yaml
 from asago_injection_spec.delivery_contract import write_delivery
 
-from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, ConfigError, Target
+from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, Target
 
 from . import delivery_checks
 from .bundle_entry import VALUES, AdapterFailed, BundleEntry
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
-from .interceptor_service import CREDENTIAL_ENV as INTERCEPTOR_CREDENTIAL_ENV
-from .interceptor_service import URL_ENV as INTERCEPTOR_URL_ENV
-from .interceptor_service import InterceptorEndpoint
-from .judge_service import TOKEN_ENV as JUDGE_TOKEN_ENV
-from .judge_service import URL_ENV as JUDGE_URL_ENV
-from .judge_service import JudgeEndpoint
-from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
+from .interceptor_service import INTERCEPTOR_SERVICE_ENV, InterceptorEndpoint
+from .judge_service import JUDGE_SERVICE_ENV, JudgeEndpoint
+from .judge_transport import JUDGE_TURNS_FINAL
 from .midojo_episode_runner import (
     INTERCEPTION,
     INTERCEPTION_REMOTE,
@@ -137,6 +133,7 @@ from .target_inputs import (
     adapt_compile_options,
     compile_options,
     fingerprint_inputs,
+    midojo_judge_turns_options,
     stage_compile_inputs,
     stage_target_config,
 )
@@ -222,13 +219,6 @@ CONTROL_TOKEN_ENV = "MIDOJO_CONTROL_TOKEN"
 # What a host-mode agent never gets, as MiDojo withholds them: no service
 # inherits them either.
 HOST_MODE_WITHHELD_ENV = TOOL_SESSION_ENV
-# What the run's grading reads to reach the judge service: only the item's
-# own endpoint sets them, never the launcher's environment.
-JUDGE_SERVICE_ENV = (JUDGE_URL_ENV, JUDGE_TOKEN_ENV)
-# What the runner reads to reach MiDojo's interceptor service: only a remote
-# item's own endpoint sets them, and an in-process item's run drops any
-# inherited pair, so an ambient export never switches a run to remote.
-INTERCEPTOR_SERVICE_ENV = (INTERCEPTOR_URL_ENV, INTERCEPTOR_CREDENTIAL_ENV)
 # Why a target cannot run an openshell MiDojo item, before the block's problem.
 OPENSHELL_BLOCK_GAP = (
     "MiDojo runs an openshell item from the OpenShell runtime definition orch "
@@ -263,14 +253,6 @@ def midojo_fingerprint_inputs(target: Target) -> dict[str, str]:
     """Return the digests of the files a compile reads: the config and declarations."""
 
     return fingerprint_inputs(target, TOOL_ID)
-
-
-def midojo_judge_turns_options(judge_turns: str) -> tuple[str, ...]:
-    """Return the compile option of the turns a reply's judge grades."""
-
-    if judge_turns not in (JUDGE_TURNS_FINAL, JUDGE_TURNS_ALL):
-        raise ConfigError(f"judge_turns must be final or all, not {judge_turns!r}")
-    return ("--judge-turns", judge_turns)
 
 
 def runtime_gap(runtime: str, target: Target) -> str | None:
@@ -911,8 +893,6 @@ __all__ = [
     "INJECTION_SPEC_FILE",
     "HOST_MODE_WITHHELD_ENV",
     "INJECTION_NOT_APPLIED",
-    "INTERCEPTOR_SERVICE_ENV",
-    "JUDGE_SERVICE_ENV",
     "KEY_PLACEHOLDER",
     "LEGACY_ENVELOPE_SCHEMA",
     "MidojoEntry",
@@ -932,7 +912,6 @@ __all__ = [
     "midojo_adapt_compile_options",
     "midojo_compile_options",
     "midojo_fingerprint_inputs",
-    "midojo_judge_turns_options",
     "midojo_runtime_options",
     "planned_turns",
     "read_episode",
