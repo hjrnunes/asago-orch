@@ -151,7 +151,7 @@ class ReuseCheck:
     refuse: Callable[[Path], str | None]
 
 
-HANDOFF_SCHEMA_VERSIONS = frozenset({"scenario-handoff-v5"})
+HANDOFF_SCHEMA_VERSIONS = frozenset({"scenario-handoff-v6"})
 
 
 def unreadable_handoffs(output: Path) -> str | None:

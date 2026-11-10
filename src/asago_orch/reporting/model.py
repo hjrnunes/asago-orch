@@ -82,7 +82,7 @@ class NarrationFallback:
 
 @dataclass(frozen=True)
 class Scenario:
-    """One scenario handoff (v5), with the handoff itself in *handoff*.
+    """One scenario handoff (v6), with the handoff itself in *handoff*.
 
     *title* is the Gherkin scenario name. *gherkin_text* is the ``.feature``
     file when the producer wrote one, else the text composed from the handoff.

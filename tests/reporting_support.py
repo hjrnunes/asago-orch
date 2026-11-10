@@ -3,7 +3,7 @@
 ``write_component_tree`` lays out a run directory the way the AP3 run does:
 ``stages/<stage>/output/`` for generate, author, adapt and execute, plus
 ``run.json``. The files are small but follow the contracts: the producer's
-policy coverage, scenario handoff v5 (YAML and ``.feature``) and Attack Flow
+policy coverage, scenario handoff v6 (YAML and ``.feature``) and Attack Flow
 files, the consumer's artifact packages, stage summary and execution receipts,
 and orch's own adapt output. The tree also holds the files the reports must
 never read (``receipt.json``, ``loss-analysis.yaml``, the author's failure
@@ -309,13 +309,13 @@ def feature_text(gherkin: dict[str, Any]) -> str:
 
 
 def handoff_document(scenario_id: str) -> dict[str, Any]:
-    """Return a scenario-handoff-v5 document for *scenario_id*."""
+    """Return a scenario-handoff-v6 document for *scenario_id*."""
 
     n = _number(scenario_id)
     hazard = hazard_of(scenario_id)
     adversarial = n % 2 == 1
     return {
-        "schema_version": "scenario-handoff-v5",
+        "schema_version": "scenario-handoff-v6",
         "scenario_id": scenario_id,
         "scenario_version": 1,
         "kind": "adversarial" if adversarial else "functional",

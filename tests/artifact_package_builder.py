@@ -8,7 +8,7 @@ from typing import Any
 V2 = "artifact-package-v2"
 V4 = "artifact-package-v4"
 V5 = "artifact-package-v5"
-_INPUT_KINDS = {V4: "scenario-handoff-v5", V5: "scenario-handoff-v5"}
+_INPUT_KINDS = {V4: "scenario-handoff-v6", V5: "scenario-handoff-v6"}
 # A v5 manifest records only the authoring outcome.
 V5_AUTHORING = {
     "status": "accepted",
@@ -39,7 +39,7 @@ def write_artifact_package(
 ) -> Path:
     """Write ``members`` and a digest-sealed manifest under a new ``root``.
 
-    The default manifest is ``artifact-package-v5``: it names a v5 handoff and
+    The default manifest is ``artifact-package-v5``: it names a v6 handoff and
     records ``V5_AUTHORING`` unless ``authoring`` is given. A v4 manifest, for
     the refusal tests, and a v2 manifest, which every loader rejects, carry the
     same members; a v2 manifest also carries ``detector_interface`` and a v1

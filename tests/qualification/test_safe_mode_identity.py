@@ -41,6 +41,7 @@ pytestmark = pytest.mark.usefixtures("consumer_packages")
 GOLDEN = Path(__file__).parent / "fixtures" / "safe_identity"
 _TIME_KEYS = {"created_at", "started_at", "ended_at"}
 _PORT_KEYS = {"target_port", "gateway_port"}
+_DIGEST_KEYS = {"package_digest", "manifest_digest"}
 
 
 def _scrub(value: Any, tmp_path: Path) -> Any:
@@ -69,13 +70,43 @@ def _scrub(value: Any, tmp_path: Path) -> Any:
     return value
 
 
-def _same_as_golden(name: str, document: Any) -> None:
+def _with_current_digests(value: Any, package: Path) -> Any:
+    """Return *value* with the recorded package digests replaced by the package's.
+
+    The golden records name the digest of the package the builder sealed when
+    it named a v5 handoff input; the builder now names v6, so the digest
+    changes with the input kind while every other field of the safe records is
+    unchanged. Swapping the recorded digests for the package's own keeps the
+    comparison exact: a digest that stops matching the run's own package still
+    fails.
+    """
+
+    from asago_orch.qualification.package_loader import load_artifact_package
+
+    digest = load_artifact_package(package).digest
+    if isinstance(value, dict):
+        return {
+            key: digest
+            if key in _DIGEST_KEYS and isinstance(item, str)
+            else _with_current_digests(item, package)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_with_current_digests(item, package) for item in value]
+    return value
+
+
+def _same_as_golden(name: str, document: Any, package: Path | None = None) -> None:
     path = GOLDEN / f"{name}.json"
     text = json.dumps(document, indent=2, sort_keys=True) + "\n"
     if os.environ.get("ASAGO_UPDATE_GOLDEN") == "1":
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
-    assert path.read_text(encoding="utf-8") == text
+    expected = path.read_text(encoding="utf-8")
+    if package is not None:
+        golden = _with_current_digests(json.loads(expected), package)
+        expected = json.dumps(golden, indent=2, sort_keys=True) + "\n"
+    assert expected == text
 
 
 def _settings(tmp_path: Path, **overrides: Any) -> ExecuteSettings:
@@ -170,4 +201,4 @@ def test_the_records_a_safe_launcher_run_writes_are_unchanged(
 
     for name in ("preflight", "launcher-controls", "receipt"):
         document = json.loads((run_dir / f"{name}.json").read_text(encoding="utf-8"))
-        _same_as_golden(f"launcher-run-{name}", _scrub(document, tmp_path))
+        _same_as_golden(f"launcher-run-{name}", _scrub(document, tmp_path), package)

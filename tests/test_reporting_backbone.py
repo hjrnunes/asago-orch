@@ -271,18 +271,18 @@ def test_a_handoff_v4_scenario_is_refused(tmp_path: Path) -> None:
         load_backbone(inputs)
 
     assert str(refusal.value) == (
-        f"{path}: scenario-handoff-v4 is older than scenario-handoff-v5"
+        f"{path}: scenario-handoff-v4 is older than scenario-handoff-v6"
     )
 
 
-@pytest.mark.parametrize("version", [None, "scenario-handoff-v6", "other", 5])
+@pytest.mark.parametrize("version", [None, "scenario-handoff-v5", "other", 6])
 def test_a_scenario_of_a_version_the_reports_do_not_read_is_refused(
     tmp_path: Path, version: Any
 ) -> None:
     inputs = write_component_tree(tmp_path)
     path = _set_handoff_version(inputs, "SCN-001", version)
 
-    with pytest.raises(ReportError, match=rf"{path.name}: .*scenario-handoff-v5"):
+    with pytest.raises(ReportError, match=rf"{path.name}: .*scenario-handoff-v6"):
         load_backbone(inputs)
 
 

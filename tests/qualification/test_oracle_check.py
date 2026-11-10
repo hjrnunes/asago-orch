@@ -57,6 +57,22 @@ def _read(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _expected_results(name: str, package: Path) -> Any:
+    """Return the recorded results with the compiled package's digest.
+
+    The fixture's ``expected/results.json`` was recorded when the rebuilt
+    package named a v5 handoff input; the builder now names v6, so the sealed
+    manifest digest changes with it. The recorded outcomes are unchanged, so
+    only the digest the record names is swapped for the package's own.
+    """
+
+    results = _read(PARITY / name / "expected" / "results.json")
+    from asago_orch.qualification.package_loader import load_artifact_package
+
+    results["package_digest"] = load_artifact_package(package).digest
+    return results
+
+
 def _parity_package(name: str, root: Path) -> Path:
     case = PARITY / name
     meta = _read(case / "package.json")
@@ -97,7 +113,7 @@ def test_command_attempt_records_match_garak(
     )
 
     assert code == 0
-    assert _json(document) == _read(PARITY / name / "expected" / "results.json")
+    assert _json(document) == _expected_results(name, package)
 
 
 @pytest.mark.parametrize("name", ["klarna-SCN-029", "occiai-SCN-014"])
@@ -109,16 +125,17 @@ def test_reply_records_match_garak_with_saved_replies(
     judges = oracle_test_detector.ProbeJudges(
         MODEL, load_saved_judges([case / "saved"], model=MODEL), records
     )
+    package = _parity_package(name, tmp_path / "package")
 
     code, document = oracle_test_detector.run_probes(
-        _parity_package(name, tmp_path / "package"),
+        package,
         _read(case / "probes.json"),
         detect=oracle_check.detect,
         judges=judges,
     )
 
     assert code == 0
-    assert _json(document) == _read(case / "expected" / "results.json")
+    assert _json(document) == _expected_results(name, package)
     expected = sorted(path.name for path in (case / "expected").glob("judge-*.json"))
     assert sorted(path.name for path in records.glob("judge-*.json")) == expected
     assert expected

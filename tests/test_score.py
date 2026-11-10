@@ -399,7 +399,7 @@ def _write_generate_with_coverage(output: Path) -> None:
                     "kind": "adversarial",
                     "id": scenario_id,
                     "scenario_id": scenario_id,
-                    "schema_version": "scenario-handoff-v5",
+                    "schema_version": "scenario-handoff-v6",
                 }
             ),
             encoding="utf-8",

@@ -1207,7 +1207,7 @@ def test_admit_refuses_an_unpublished_package_with_no_root(tmp_path: Path) -> No
     package = build_package(
         package_id="pkg-1",
         scenario_id="SCN-1",
-        input_kind="scenario-handoff-v5",
+        input_kind="scenario-handoff-v6",
         source_digests={"input": "a" * 64},
         members={"plan.json": b"{}\n"},
     )

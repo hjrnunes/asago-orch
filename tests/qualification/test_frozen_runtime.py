@@ -802,7 +802,7 @@ def test_an_unpublished_package_fails_as_package_invalid(tmp_path: Path) -> None
     package = build_package(
         package_id="pkg-1",
         scenario_id="SCN-1",
-        input_kind="scenario-handoff-v5",
+        input_kind="scenario-handoff-v6",
         source_digests={"input": "a" * 64},
         members={
             "plan.json": b'{"observation_claim":{"claim_level":"command_attempt"}}\n'

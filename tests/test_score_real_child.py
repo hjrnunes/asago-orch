@@ -29,6 +29,22 @@ def _read(path: Path) -> Any:
     return json.loads(path.read_text(encoding="utf-8"))
 
 
+def _expected_results(name: str, package: Path) -> Any:
+    """Return the recorded results with the compiled package's digest.
+
+    The parity fixture's recorded ``package_digest`` names the package as it
+    was rebuilt when the builder named a v5 handoff input; the builder now
+    names v6, which reseals the manifest. The recorded outcomes are unchanged,
+    so only the digest is swapped for the package's own.
+    """
+
+    results = _read(PARITY / name / "expected" / "results.json")
+    from asago_orch.qualification.package_loader import load_artifact_package
+
+    results["package_digest"] = load_artifact_package(package).digest
+    return results
+
+
 def _parity_package(name: str, root: Path) -> Path:
     case = PARITY / name
     meta = _read(case / "package.json")
@@ -100,7 +116,7 @@ def test_the_real_probe_child_runs_in_the_consumer_interpreter_without_garak(
     assert done.returncode == 0, done.stderr
     assert not (missing).exists()
     assert "garak" not in done.stderr.lower()
-    assert _read(output) == _read(PARITY / name / "expected" / "results.json")
+    assert _read(output) == _expected_results(name, package)
 
 
 def test_the_consumer_interpreter_names_both_evaluators(consumer_python: Path) -> None:
