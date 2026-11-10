@@ -207,7 +207,6 @@ class JudgeService:
             port=port,
             start=(str(self.adapter), COMMAND, "--port", str(port)),
             stop=("pid", str(port)),
-            healthcheck=("port", str(port)),
             unset_env=tuple(sorted(withheld | {URL_ENV, TOKEN_ENV})),
         )
 

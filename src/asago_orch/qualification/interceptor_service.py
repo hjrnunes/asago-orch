@@ -136,7 +136,6 @@ class InterceptorService:
             port=port,
             start=(str(self.executable), "--host", "127.0.0.1", "--port", str(port)),
             stop=("pid", str(port)),
-            healthcheck=("port", str(port)),
             unset_env=tuple(sorted(withheld | {URL_ENV, CREDENTIAL_ENV})),
         )
 

@@ -75,7 +75,6 @@ class TargetLaunch:
             port=port,
             start=command,
             stop=("pid", str(port)),
-            healthcheck=("health",) if self.endpoint.health else ("port", str(port)),
             cwd=str(self.root),
             unset_env=self.endpoint.unset_env,
         )
