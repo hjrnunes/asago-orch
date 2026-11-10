@@ -1488,23 +1488,29 @@ class RunRunner:
         if configured_file is None:
             return None
         try:
-            anchored = self._anchored_profiles_file(stage, configured_file)
+            expanded = self._expanded_profiles_file(stage, configured_file)
         except ConfigError:
             return None
-        return anchored.resolve()
+        return self._anchored_at_stage(stage, expanded).resolve()
 
-    def _anchored_profiles_file(self, stage: Stage, configured_file: str) -> Path:
-        """Expand a command's profiles-file value and anchor it at the stage.
+    def _expanded_profiles_file(self, stage: Stage, configured_file: str) -> Path:
+        """Expand the placeholders of a command's profiles-file value.
 
-        Raises ``ConfigError`` when a placeholder in the value cannot resolve.
-        A relative value is relative to the stage's working directory. The
-        caller decides how to normalize the result.
+        Raises ``ConfigError`` when a placeholder cannot resolve.
         """
 
         value = stage.resolve_value(
             configured_file, self.config, use_case=self.use_case
         )
-        path = Path(value)
+        return Path(value)
+
+    def _anchored_at_stage(self, stage: Stage, path: Path) -> Path:
+        """Join a relative path to the stage's working directory.
+
+        Call this outside a ``ConfigError`` handler: only an unresolvable
+        value is left to the stage, not a failing working-directory lookup.
+        """
+
         return path if path.is_absolute() else self._cwd(stage) / path
 
     def _in_process_profile_fingerprint(self, stage: Stage) -> dict[str, Any]:
@@ -1533,9 +1539,10 @@ class RunRunner:
                 for flag, name in sorted(names.items())
             }
         try:
-            resolved = self._anchored_profiles_file(stage, configured_file)
+            expanded = self._expanded_profiles_file(stage, configured_file)
         except ConfigError as exc:
             return {"error": str(exc)}
+        resolved = self._anchored_at_stage(stage, expanded)
         return profile_fingerprint(
             {flag: (name, resolved) for flag, name in names.items()}
         )
