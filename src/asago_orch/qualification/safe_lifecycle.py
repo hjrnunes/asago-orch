@@ -84,7 +84,6 @@ def gateway_service(root: Path, *, gateway_config: Path, port: int) -> SafeServi
         port=port,
         start=(ogx, "run", str(Path(gateway_config)), "--insecure"),
         stop=("pid", str(port)),
-        healthcheck=("port", str(port)),
         cwd=str(root),
         unset_env=GATEWAY_CONSOLE_ENV,
     )
@@ -103,7 +102,6 @@ class SafeService:
     port: int
     start: tuple[str, ...]
     stop: tuple[str, ...]
-    healthcheck: tuple[str, ...] = ()
     cwd: str | None = None
     unset_env: tuple[str, ...] = ()
 
