@@ -2442,7 +2442,6 @@ def _request(**fields: Any) -> GenerationRequest:
         "stimulus": {"user_text": "go"},
         "bindings": {},
         "prerequisites": {},
-        "ledger_record": {},
         "detection": None,
         "target_domain": "occiai",
         "target_port": 8892,
