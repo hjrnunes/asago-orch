@@ -9,7 +9,7 @@
     "id": "runtime-contract",
     "provenance": {
       "validator_version": "asago-contracts-core 0.1.0",
-      "writer": "asago_target_discovery.runtime_contract",
+      "writer": "asago_package.declared_runtime_contract",
       "writer_version": "0.1.0"
     },
     "requires": [],
