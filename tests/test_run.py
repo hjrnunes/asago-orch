@@ -1893,6 +1893,44 @@ def test_profile_fingerprint_ignores_header_secrets_only(tmp_path: Path) -> None
     )
 
 
+def test_an_unresolvable_profiles_file_is_left_to_the_stage(tmp_path: Path) -> None:
+    _, config = _profile_config(tmp_path, {"alpha": _profile_entry()})
+    stage = config.stage("generate")
+    runner = RunRunner(
+        config,
+        _ledger(config, tmp_path),
+        extra_argv={"generate": ["--profiles-file", "{nope}/profiles.yaml"]},
+    )
+
+    fingerprint = runner._profile_fingerprint(stage)
+
+    assert runner._command_profiles_file(stage) is None
+    assert list(fingerprint) == ["error"]
+    assert "unknown placeholder" in fingerprint["error"]
+
+
+def test_a_failing_working_directory_lookup_is_not_left_to_the_stage(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _, config = _profile_config(tmp_path, {"alpha": _profile_entry()})
+    stage = config.stage("generate")
+    runner = RunRunner(
+        config,
+        _ledger(config, tmp_path),
+        extra_argv={"generate": ["--profiles-file", "relative.yaml"]},
+    )
+
+    def refuse(_self: RunRunner, _stage: object) -> Path:
+        raise ConfigError("no working directory")
+
+    monkeypatch.setattr(RunRunner, "_cwd", refuse)
+
+    with pytest.raises(ConfigError, match="no working directory"):
+        runner._command_profiles_file(stage)
+    with pytest.raises(ConfigError, match="no working directory"):
+        runner._profile_fingerprint(stage)
+
+
 def test_output_digest_ignores_finder_metadata_files(tmp_path: Path) -> None:
     (tmp_path / "SCN-001").mkdir()
     (tmp_path / "SCN-001" / "receipt.json").write_text("{}", encoding="utf-8")
