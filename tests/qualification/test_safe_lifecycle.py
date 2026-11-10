@@ -73,7 +73,6 @@ def test_the_gateway_service_runs_the_checkout_s_ogx_on_its_port(
         port=SAFE_GATEWAY_PORT,
         start=("ogx", "run", str(config), "--insecure"),
         stop=("pid", str(SAFE_GATEWAY_PORT)),
-        healthcheck=("port", str(SAFE_GATEWAY_PORT)),
         cwd=str(tmp_path),
         unset_env=GATEWAY_CONSOLE_ENV,
     )
