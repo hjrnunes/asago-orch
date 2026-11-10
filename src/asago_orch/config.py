@@ -2045,9 +2045,7 @@ def load_config(
     )
 
     if "contract" in document:
-        # Keep the old shape's type errors actionable for local overlays while
-        # the shipped configuration uses the explicit contracts list below.
-        _validate_legacy_contract(document["contract"], repositories)
+        raise ConfigError("contract is no longer read; use contracts")
     contracts = _load_contracts(document.get("contracts", []), repositories)
     _reject_nul_bytes(stages)
     _reject_gold_settings(
@@ -2134,18 +2132,6 @@ def _repo_relative(
     if not isinstance(raw, str) or not raw:
         raise ConfigError(f"contract.{key} path must be a non-empty string")
     return repositories[key].path / raw
-
-
-def _validate_legacy_contract(
-    raw: Any,
-    repositories: Mapping[str, Repository],
-) -> None:
-    """Validate the removed contract shape for compatibility error messages."""
-
-    contract = _as_mapping(raw, "contract")
-    _repo_relative(contract.get("producer_lock"), repositories, "producer")
-    _repo_relative(contract.get("consumer_lock"), repositories, "consumer")
-    _repo_relative(contract.get("consumer_upstream_lock"), repositories, "consumer")
 
 
 def _load_contracts(

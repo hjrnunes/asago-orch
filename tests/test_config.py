@@ -1586,9 +1586,9 @@ def test_explicit_overrides_replace_the_process_environment(
     assert empty.repository("producer").path == configured.repository("producer").path
 
 
-def test_rejects_a_contract_path_of_the_wrong_type(tmp_path: Path) -> None:
-    body = MINIMAL + "\ncontract:\n  producer_lock: 7\n"
-    with pytest.raises(ConfigError, match="must be a non-empty string"):
+def test_rejects_the_removed_contract_key(tmp_path: Path) -> None:
+    body = MINIMAL + "\ncontract:\n  producer_lock: kit/CONTRACT.lock\n"
+    with pytest.raises(ConfigError, match="contract is no longer read; use contracts"):
         load_config(_write(tmp_path, body))
 
 
