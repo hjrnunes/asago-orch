@@ -1125,8 +1125,8 @@ inherited `MINI_AGENTS_STATE_SUMMARY` reaches them. They name the observer in
 stays out of every later stage's inventory.
 
 Each live target's `runtime-contract.json` is generated, never edited:
-`scripts/gen_runtime_contracts.py` runs the producer's builder
-(`declared_runtime_contract`, in the producer's interpreter) on the shared base
+`scripts/gen_runtime_contracts.py` runs the consumer's builder
+(`declared_runtime_contract`, in the consumer's interpreter) on the shared base
 and the target's `runtime-spec.yaml`. Each slot states the spec's `max_chars`
 and `mode`: `append` for a policy document, which the carrier finds by words
 in its body, and `replace` otherwise. Doctor reports a contract that differs

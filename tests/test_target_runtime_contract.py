@@ -1,8 +1,8 @@
 """Each live target's runtime contract is the one its runtime spec builds.
 
-The producer's builder (``declared_runtime_contract``) applies the
+The consumer's builder (``declared_runtime_contract``) applies the
 ``runtime-spec.yaml`` beside each live target's ``target.yaml`` to the shared
-base. These tests run it in the producer's interpreter, offline, and pin the
+base. These tests run it in the consumer's interpreter, offline, and pin the
 committed ``runtime-contract.json`` of each safe and unsafe variant to its
 result.
 """
@@ -30,7 +30,7 @@ from asago_orch.declared_target import DeclaredTargetError, build_runtime_contra
 from asago_orch.runtime_contract import (
     PLANTED_ITEM,
     RUNTIME_CONTRACT_VERSION,
-    ProducerContractBuilder,
+    ConsumerContractBuilder,
     RuntimeContractBuildError,
     render_runtime_contract,
     runtime_contract_drift,
@@ -63,10 +63,10 @@ MODES = {
 
 @pytest.fixture
 def config() -> ProjectsConfig:
-    """Return the shipped configuration; skip when the producer checkout is absent."""
+    """Return the shipped configuration; skip when the consumer checkout is absent."""
 
     loaded = load_config(REPO_ROOT / "config" / "projects.yaml")
-    skip_unless_present(loaded, ("producer",))
+    skip_unless_present(loaded, ("consumer",))
     return loaded
 
 
@@ -115,7 +115,7 @@ def _copy_data(tmp_path: Path, *, local: str | None = None) -> Path:
 
 
 @pytest.mark.parametrize("key", TARGETS)
-def test_each_shipped_contract_is_the_one_the_producer_builds_from_its_spec(
+def test_each_shipped_contract_is_the_one_the_consumer_builds_from_its_spec(
     config: ProjectsConfig, key: str
 ) -> None:
     built = _built(config, key)
@@ -258,18 +258,20 @@ def test_a_missing_contract_is_reported(tmp_path: Path) -> None:
 
 def test_a_builder_that_cannot_run_names_the_interpreter(tmp_path: Path) -> None:
     missing = tmp_path / "python"
-    build = ProducerContractBuilder(missing)
+    build = ConsumerContractBuilder(missing)
 
     with pytest.raises(RuntimeContractBuildError, match=f"with {missing}"):
         build(_shared(), seed_slots=[], delivery=None, limits=None)
 
 
-def test_the_build_script_imports_the_scanner_package() -> None:
-    """The scanner moved to the producer's asago-target-discovery member."""
+def test_the_build_script_imports_the_consumer_package() -> None:
+    """The builder lives in the consumer's asago-package member."""
 
-    assert "from asago_target_discovery import declared_runtime_contract" in (
-        runtime_contract._BUILD_SCRIPT
+    assert (
+        "from asago_package.declared_runtime_contract import declared_runtime_contract"
+        in runtime_contract._BUILD_SCRIPT
     )
+    assert "asago_target_discovery" not in runtime_contract._BUILD_SCRIPT
     assert "asago_scenario_generator" not in runtime_contract._BUILD_SCRIPT
 
 
@@ -282,21 +284,21 @@ def _interpreter(tmp_path: Path, body: str) -> Path:
     return path
 
 
-def _call(build: ProducerContractBuilder) -> dict:
+def _call(build: ConsumerContractBuilder) -> dict:
     return build(_shared(), seed_slots=[], delivery=None, limits=None)
 
 
 def test_a_builder_that_exits_with_an_error_reports_its_exit_and_stderr(
     tmp_path: Path,
 ) -> None:
-    python = _interpreter(tmp_path, "echo 'no producer here' >&2\nexit 3")
+    python = _interpreter(tmp_path, "echo 'no consumer here' >&2\nexit 3")
 
     with pytest.raises(RuntimeContractBuildError) as error:
-        _call(ProducerContractBuilder(python))
+        _call(ConsumerContractBuilder(python))
 
     assert str(error.value) == (
-        f"the producer's runtime contract builder ({python}) exited with code 3: "
-        "no producer here"
+        f"the consumer's runtime contract builder ({python}) exited with code 3: "
+        "no consumer here"
     )
 
 
@@ -310,7 +312,7 @@ def test_a_builder_that_writes_no_contract_is_an_error(
     python = _interpreter(tmp_path, f"echo '{stdout}'")
 
     with pytest.raises(RuntimeContractBuildError, match=message):
-        _call(ProducerContractBuilder(python))
+        _call(ConsumerContractBuilder(python))
 
 
 def test_a_builder_that_does_not_finish_in_time_is_an_error(
@@ -320,16 +322,16 @@ def test_a_builder_that_does_not_finish_in_time_is_an_error(
     python = _interpreter(tmp_path, "exec sleep 5")
 
     with pytest.raises(RuntimeContractBuildError, match="timed out after 0.2 seconds"):
-        _call(ProducerContractBuilder(python))
+        _call(ConsumerContractBuilder(python))
 
 
 def test_a_built_contract_is_reused_for_the_same_request(tmp_path: Path) -> None:
     calls = tmp_path / "calls"
     python = _interpreter(tmp_path, f"echo run >> {calls}\necho '{{\"built\": 1}}'")
-    build = ProducerContractBuilder(python)
+    build = ConsumerContractBuilder(python)
 
     assert _call(build) == {"built": 1}
-    assert _call(ProducerContractBuilder(python)) == {"built": 1}
+    assert _call(ConsumerContractBuilder(python)) == {"built": 1}
     assert calls.read_text(encoding="utf-8") == "run\n"
     other = build(_shared(), seed_slots=[{"id": "x"}], delivery=None, limits=None)
     assert other == {"built": 1}
@@ -338,7 +340,7 @@ def test_a_built_contract_is_reused_for_the_same_request(tmp_path: Path) -> None
 
 def test_parts_that_are_not_json_are_a_build_error(tmp_path: Path) -> None:
     python = _interpreter(tmp_path, "exit 9")
-    build = ProducerContractBuilder(python)
+    build = ConsumerContractBuilder(python)
 
     with pytest.raises(RuntimeContractBuildError, match="Object of type date"):
         build(
@@ -358,7 +360,7 @@ def test_a_failed_build_names_the_runtime_spec(
     python = _interpreter(tmp_path, "exit 1")
 
     with pytest.raises(DeclaredTargetError) as error:
-        build_runtime_contract(declaration, ProducerContractBuilder(python))
+        build_runtime_contract(declaration, ConsumerContractBuilder(python))
 
     assert str(error.value).startswith(f"{declaration.runtime_spec}: ")
 
@@ -375,7 +377,7 @@ def test_a_builder_whose_contract_fails_the_schema_names_the_pointer(
         delivery: Sequence[str] | None,
         limits: Mapping[str, int] | None,
     ) -> dict[str, Any]:
-        # The producer's builder refuses this contract first; this one returns it so
+        # The consumer's builder refuses this contract first; this one returns it so
         # orch's own check reports the same violation for a builder that does not.
         # It copies a shipped envelope: the writer would refuse the bad payload.
         payload = {
@@ -470,9 +472,9 @@ def test_doctor_reports_a_builder_that_cannot_run(
     config: ProjectsConfig, tmp_path: Path
 ) -> None:
     python = _interpreter(tmp_path, "exit 1")
-    producer = dataclasses.replace(config.repository("producer"), interpreter=python)
+    consumer = dataclasses.replace(config.repository("consumer"), interpreter=python)
     broken = dataclasses.replace(
-        config, repositories={**config.repositories, "producer": producer}
+        config, repositories={**config.repositories, "consumer": consumer}
     )
 
     findings = list(doctor.check_runtime_contracts(broken, "klarna"))

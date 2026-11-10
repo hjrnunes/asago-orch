@@ -3,7 +3,7 @@ target: klarna
 # A live target: the safe variant of the mini-agents' klarna domain. It is
 # described by the mini-agents' own declaration files, read from the
 # configured target checkout (repositories.target, ASAGO_ORCH_TARGET), and
-# runtime-contract.json is the contract the producer's builder makes from that
+# runtime-contract.json is the contract the consumer's builder makes from that
 # runtime-spec.yaml (scripts/gen_runtime_contracts.py).
 kind: live
 # What the target is: mock (a stand-in built for testing) or test_instance (a

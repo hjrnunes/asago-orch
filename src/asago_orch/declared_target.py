@@ -23,7 +23,7 @@ Orch reads both when the target loads. A tool with ``readOnlyHint: true`` is
 read-only; any other annotated tool is mutating (MCP's ``readOnlyHint``
 defaults to false, and ``destructiveHint`` only refines a mutating tool). The
 target's ``artifact-runtime-contract-v3`` is the shared base with the spec's
-deliveries, limits and seed slots applied, built by the producer's builder
+deliveries, limits and seed slots applied, built by the consumer's builder
 (``asago_orch.runtime_contract``) and read through the installed spec set that
 ``asago_package`` carries. A live target is described by the same two files,
 plus an ``endpoint`` block in its ``target.yaml`` (``asago_orch.config``); its

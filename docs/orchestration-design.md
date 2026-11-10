@@ -388,7 +388,7 @@ end.
 `asago-orch doctor` fails when an operation the declaration
 classifies is in neither list, a listed operation is not declared, or a list
 disagrees with the declaration's class, and checks that the target's
-`runtime_contract` file is the one the producer's builder makes from its
+`runtime_contract` file is the one the consumer's builder makes from its
 runtime spec (`scripts/gen_runtime_contracts.py` writes it). The loader
 rejects a missing required key or an unknown key and names the manifest file
 and the key.
@@ -410,11 +410,11 @@ pre-v3 spec may still name one `controller`, which the loader reads as a
 one-element `writable_by` list; a spec that states both is refused.
 `readOnlyHint: true` classifies a tool read-only; any other hint classifies it
 mutating. The loader builds the target's `artifact-runtime-contract-v3` from
-the spec and `data/targets/shared/runtime-contract.json` with the producer's
-builder, `asago_target_discovery.declared_runtime_contract` (the producer's
-`packages/asago-target-discovery` workspace member), which
-`runtime_contract.ProducerContractBuilder` runs in the producer's interpreter
-(`repositories.producer.interpreter`; offline, one process per distinct spec),
+the spec and `data/targets/shared/runtime-contract.json` with the consumer's
+builder, `asago_package.declared_runtime_contract.declared_runtime_contract` (the
+consumer's `packages/asago-package` workspace member), which
+`runtime_contract.ConsumerContractBuilder` runs in the consumer's interpreter
+(`repositories.consumer.interpreter`; offline, one process per distinct spec),
 and checks it against the mirrored schema. A declared slot lists the records the spec names, or the
 placeholder `planned-record`, because the consumer plants text only in a
 listed record, so an empty list would leave every indirect scenario

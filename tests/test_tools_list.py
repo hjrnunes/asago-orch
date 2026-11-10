@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from declared_support import DECLARED, FIXTURE, install_declared, producer_build
+from declared_support import DECLARED, FIXTURE, consumer_build, install_declared
 
 from asago_orch.config import ConfigError, UseCase
 
@@ -288,7 +288,7 @@ def _load(tmp_path: Path, content: Any) -> tuple[Path, Callable[[], UseCase]]:
     data = tmp_path / "data"
     install_declared(data)
     path = _write(data, content).resolve()
-    build = producer_build()
+    build = consumer_build()
     return path, lambda: UseCase.load(
         data / "use-cases", data / "targets", DECLARED, build=build
     )

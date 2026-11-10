@@ -18,7 +18,7 @@ from typing import Any
 
 import pytest
 import yaml
-from declared_support import DECLARED, FIXTURE, install_declared, producer_build
+from declared_support import DECLARED, FIXTURE, consumer_build, install_declared
 from evaluate_support import read_json, write_generate
 from profiles_fixture import PROFILES_FILE, with_profiles, write_profiles
 from reporting_support import write_component_tree
@@ -98,7 +98,7 @@ NOT_ATTEMPTED = {
     "receipt_sha256": None,
 }
 
-# Test configurations name a stand-in producer; declared targets need its builder.
+# Test configurations name a stand-in consumer; declared targets need its builder.
 pytestmark = pytest.mark.usefixtures("real_contract_builder")
 
 
@@ -1628,7 +1628,7 @@ def test_condition_grounding_reads_the_declared_state(
     data = tmp_path / "data"
     install_declared(data)
     declared = UseCase.load(
-        data / "use-cases", data / "targets", DECLARED, build=producer_build()
+        data / "use-cases", data / "targets", DECLARED, build=consumer_build()
     ).target.declared
     generate = tmp_path / "generate"
     (generate / "scenarios").mkdir(parents=True)
