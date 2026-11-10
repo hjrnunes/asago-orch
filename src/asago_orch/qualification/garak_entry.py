@@ -49,14 +49,9 @@ from .bundle_entry import (
     read_manifest,
 )
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
-from .interceptor_service import InterceptorEndpoint
-from .judge_service import JudgeEndpoint
+from .interceptor_service import INTERCEPTOR_SERVICE_ENV, InterceptorEndpoint
+from .judge_service import JUDGE_SERVICE_ENV, JudgeEndpoint
 from .judge_transport import JUDGE_TURNS_FINAL
-from .midojo_entry import (
-    INTERCEPTOR_SERVICE_ENV,
-    JUDGE_SERVICE_ENV,
-    midojo_judge_turns_options,
-)
 from .model_limits import GENERATION_MAX_OUTPUT_TOKENS, GENERATION_TIMEOUT_SECONDS
 from .preparation import Preparation
 from .target_inputs import (
@@ -64,6 +59,7 @@ from .target_inputs import (
     adapt_compile_options,
     compile_options,
     fingerprint_inputs,
+    midojo_judge_turns_options,
     stage_compile_inputs,
     stage_target_config,
 )

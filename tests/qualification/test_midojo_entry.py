@@ -36,11 +36,10 @@ from asago_orch.qualification.interceptor_service import (
     URL_ENV as INTERCEPTOR_URL_ENV,
 )
 from asago_orch.qualification.interceptor_service import InterceptorEndpoint
-from asago_orch.qualification.judge_service import JudgeEndpoint
+from asago_orch.qualification.judge_service import JUDGE_SERVICE_ENV, JudgeEndpoint
 from asago_orch.qualification.midojo_entry import (
     HOST_MODE_WITHHELD_ENV,
     INJECTION_NOT_APPLIED,
-    JUDGE_SERVICE_ENV,
     KEY_PLACEHOLDER,
     PROXY_CALLS_MISMATCH,
     RUN_VALUES,
