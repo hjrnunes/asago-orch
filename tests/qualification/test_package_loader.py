@@ -78,7 +78,7 @@ def _consumer_written(root: Path) -> Path:
     package = build_package(
         package_id="pkg-1",
         scenario_id="SCN-1",
-        input_kind="scenario-handoff-v5",
+        input_kind="scenario-handoff-v6",
         source_digests={"input": "a" * 64},
         members=_MEMBERS,
         authoring=V5_AUTHORING,
@@ -148,7 +148,7 @@ def _in_memory_package():
     return build_package(
         package_id="pkg-1",
         scenario_id="SCN-1",
-        input_kind="scenario-handoff-v5",
+        input_kind="scenario-handoff-v6",
         source_digests={"input": "a" * 64},
         members=_MEMBERS,
         authoring=V5_AUTHORING,

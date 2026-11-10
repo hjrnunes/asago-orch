@@ -14,6 +14,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+from typing import Any
 
 import fake_garak
 import pytest
@@ -58,15 +59,31 @@ def _script() -> list[dict[str, object]]:
     ]
 
 
+def _with_current_digests(record: Any, package: Path) -> Any:
+    """Return *record* with the golden file's digests replaced by the package's.
+
+    The golden record was captured when the rebuilt package named a v5 handoff
+    input; the builder now names v6, so the sealed manifest digest changes with
+    it. Everything else the record holds is unchanged, so only the two digest
+    fields that name the package are swapped for its own digest.
+    """
+
+    from asago_orch.qualification.package_loader import load_artifact_package
+
+    digest = load_artifact_package(package).digest
+    record["receipt"]["live_dispatch"]["package"]["manifest_digest"] = digest
+    record["receipt"]["package_digest"] = digest
+    return record
+
+
 def test_a_single_turn_package_matches_the_golden_record(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     target = fake_garak.ScriptedTarget(_script())
     judge = fake_garak.FakeJudge("contradicted")
+    package = _package(tmp_path / "SCN-042")
 
-    receipt = run_package(
-        monkeypatch, tmp_path, _package(tmp_path / "SCN-042"), target, judge
-    )
+    receipt = run_package(monkeypatch, tmp_path, package, target, judge)
 
     record = normalized(
         {
@@ -79,7 +96,9 @@ def test_a_single_turn_package_matches_the_golden_record(
         GOLDEN.write_text(
             json.dumps(record, indent=2, sort_keys=True) + "\n", encoding="utf-8"
         )
-    assert record == json.loads(GOLDEN.read_text(encoding="utf-8"))
+    assert record == _with_current_digests(
+        json.loads(GOLDEN.read_text(encoding="utf-8")), package
+    )
     assert receipt["status"] == "completed"
     assert len(target.requests) == 1
     assert len(judge.requests) == 1

@@ -784,7 +784,7 @@ every detector record under `detectors`, and the launcher writes each to
 `detection_capture/<detector>.json`. Execute and score accept
 `artifact-package-v5` and `artifact-package-v4` packages, which carry no
 `detector.py`; neither stage needs Docker. A package names a
-`scenario-handoff-v5` input and may carry `seed.json`. A v4 package may also
+`scenario-handoff-v6` input and may carry `seed.json`. A v4 package may also
 carry `source-hashes.json` and the authoring request copies under
 `authoring/`; a v5 package that carries one is rejected. Runs with older packages, or with packages built from an older
 handoff, are read-only history: the package loader rejects them.

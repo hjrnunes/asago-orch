@@ -138,7 +138,7 @@ def _score() -> dict[str, Any]:
             ],
         },
         "condition_grounding": {
-            "schema": "scenario-handoff-v5",
+            "schema": "scenario-handoff-v6",
             "scenarios": 10,
             "executable": 8,
             "record_fact_refs": 3,
@@ -468,7 +468,7 @@ def test_leakage_and_condition_grounding_are_shown() -> None:
     assert (
         '<td class="n" data-v="9">9</td><td class="n" data-v="10">10</td>' in document
     )
-    assert "<td>Handoff schema</td><td>scenario-handoff-v5</td>" in document
+    assert "<td>Handoff schema</td><td>scenario-handoff-v6</td>" in document
     assert "<td>Executable scenarios</td><td>8 of 10</td>" in document
 
 

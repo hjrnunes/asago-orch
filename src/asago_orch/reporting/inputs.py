@@ -70,7 +70,7 @@ def load_backbone(inputs: ReportInputs) -> Backbone:
     """Read the inputs' analysis and artifacts and join them.
 
     Raises :class:`~asago_orch.reporting.ReportError` when the generate output
-    has no policy coverage or holds a scenario handoff older than v5. An
+    has no policy coverage or holds a scenario handoff other than v6. An
     absent author, adapt or execute directory, or absent Attack Flow files,
     give empty maps; so does a stage with no readable stage summary. An
     optional file that exists but cannot be read is read as absent and named in

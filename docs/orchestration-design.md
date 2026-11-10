@@ -54,7 +54,7 @@ contract and checks the file against the schema before it reads it; orch
 mirrors the contract in `contracts/runtime-context/`. The schema carries no
 `schema_version` field, because the producer's parser rejects unknown
 top-level keys; the version lives in the schema file name and the lock.
-`generate` invokes the producer, which publishes `scenario-handoff-v5`
+`generate` invokes the producer, which publishes `scenario-handoff-v6`
 handoffs and a report with a hazard view. `author` invokes the consumer once
 per sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
 file. Before each invocation it applies the stage's item filter and records a
@@ -753,10 +753,10 @@ never moves or edits the source outputs.
 Before it copies a `generate` output, the hub reads each
 `scenarios/*.yaml` handoff's `schema_version` (`run/handoff.py`,
 `DEFAULT_REUSE_CHECKS`). When any handoff names a version other than
-`scenario-handoff-v5`, resume fails with `cannot reuse stage 'generate' from
+`scenario-handoff-v6`, resume fails with `cannot reuse stage 'generate' from
 run '<id>'`, the count of retired handoffs, and their versions, and `run`
 exits 1. The refusal applies only when the new run runs `author`, the one
-reader that needs v5 (`ReuseCheck.reader`). `--from execute` and
+reader that needs v6 (`ReuseCheck.reader`). `--from execute` and
 `--from score` reuse `author` as well, so they copy the generate output as
 before: execute reads the saved packages, and score reads any handoff version.
 A handoff that names no `schema_version` is left to the author stage.
@@ -995,7 +995,7 @@ capability gaps, and executions.
   `description`, `loss_ids`, `scenario_ids`) and `hazard_ids` on each harm; a v1
   document reads as a run without a hazard layer. Hazard-to-loss links come from
   the file, never from scenario lineage. The scenarios must be
-  `scenario-handoff-v5`; the module refuses an older handoff or a run with no
+  `scenario-handoff-v6`; the module refuses an older handoff or a run with no
   policy coverage and names what is missing.
 - `generate/output/report/attack-flow/<hazard-id>.json` (`attack-flow-2.0.0`)
   holds a hazard's attack tree. The engineering report draws the tree from the
