@@ -41,7 +41,8 @@ from test_run_fresh_package_live import (
 
 from asago_orch.qualification import frozen_live_dispatch, judge_service
 from asago_orch.qualification import run_fresh_package_live as fresh
-from asago_orch.qualification.boundary.judge_proxy import PLACEHOLDER_KEY, JudgeProxy
+from asago_orch.qualification.boundary import services as boundary_services
+from asago_orch.qualification.boundary.model_relay import PLACEHOLDER_KEY
 from asago_orch.qualification.judge_service import (
     LOG_NAME,
     RECORD_NAME,
@@ -155,7 +156,7 @@ def _assert_scrubbed(judge: JudgeService, token: str) -> None:
     assert b"token <redacted>" in judge.log_path.read_bytes()
 
 
-def test_the_service_listens_on_loopback_with_the_judge_proxy_as_its_model(
+def test_the_service_listens_on_loopback_with_the_judge_relay_as_its_model(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     record = tmp_path / "service-environment.json"
@@ -401,14 +402,14 @@ def test_the_judge_budget_allows_three_asks_per_judged_turn(
 
 
 class _Events:
-    """Record, in order, the service's start and stop and the proxy's write."""
+    """Record service lifecycle and the boundary's final accounting."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.events: list[str] = []
         self.services: list[JudgeService] = []
         events, services = self.events, self.services
         real_start, real_stop = JudgeService.start, JudgeService.stop
-        real_write = JudgeProxy.write_exchanges
+        real_write = boundary_services.write_model_accounting
 
         def start(judge: JudgeService) -> Any:
             services.append(judge)
@@ -420,13 +421,13 @@ class _Events:
                 events.append("stop")
             real_stop(judge)
 
-        def write(proxy: JudgeProxy, run_dir: Path) -> Path:
-            events.append("write_exchanges")
-            return real_write(proxy, run_dir)
+        def write(run_dir: Path, *, limit: int | None) -> Path:
+            events.append("write_accounting")
+            return real_write(run_dir, limit=limit)
 
         monkeypatch.setattr(JudgeService, "start", start)
         monkeypatch.setattr(JudgeService, "stop", stop)
-        monkeypatch.setattr(JudgeProxy, "write_exchanges", write)
+        monkeypatch.setattr(boundary_services, "write_model_accounting", write)
 
 
 def _adapters(tmp_path: Path) -> dict[str, Path]:
@@ -545,12 +546,11 @@ def test_a_reply_midojo_item_runs_the_service_after_the_relays_and_stops_it_firs
     ((endpoint, listening),) = seen
     assert listening is True
     (judge,) = events.services
-    # Its model is the boundary's judge proxy, which forwards through the
-    # relay's judge leg, with the proxy's placeholder key.
+    # The service uses the judge relay's placeholder key.
     assert judge.model_url.startswith("http://127.0.0.1:")
     assert judge.model_key == PLACEHOLDER_KEY
     assert judge.model == "gemma-4-26b-a4b-it"
-    assert events.events == ["start", "stop", "write_exchanges"]
+    assert events.events == ["start", "stop", "write_accounting"]
     assert not port_is_listening(_port(endpoint.url))
     _assert_scrubbed(judge, endpoint.token)
     # No record of the run names the token.
@@ -649,11 +649,11 @@ def test_a_planted_reply_garak_item_runs_the_garak_adapter_service(
     adapters = _adapters(tmp_path)
     assert judge.adapter == adapters["garak"]
     assert judge.adapter != adapters["midojo"]
-    # Its model is the boundary's judge proxy, with the proxy's placeholder key.
+    # Its model is the boundary's judge relay, with its placeholder key.
     assert judge.model_url.startswith("http://127.0.0.1:")
     assert judge.model_key == PLACEHOLDER_KEY
     assert judge.model == "gemma-4-26b-a4b-it"
-    assert events.events == ["start", "stop", "write_exchanges"]
+    assert events.events == ["start", "stop", "write_accounting"]
     assert not port_is_listening(_port(endpoint.url))
     _assert_scrubbed(judge, endpoint.token)
     # No record of the run names the token.
@@ -670,7 +670,7 @@ def test_a_garak_reply_item_whose_bundle_is_not_the_episode_starts_no_service(
     A planted Garak package compiles to ``garak-ipi-episode``, so its reply
     claim needs the judge service. A package whose compiled template
     declares another template (or none) runs a plain Garak probe that grades
-    through the judge proxy inside Garak, whatever its delivery says.
+    through the judge relay inside Garak, whatever its delivery says.
     """
 
     spy, events = _Spy(monkeypatch), _Events(monkeypatch)
@@ -680,7 +680,7 @@ def test_a_garak_reply_item_whose_bundle_is_not_the_episode_starts_no_service(
     )
 
     assert events.services == []
-    assert events.events == ["write_exchanges"]
+    assert events.events == ["write_accounting"]
     (options,) = spy.capture_options
     assert options["judge_service"] is None
     assert not (run_dir / STATE_DIR).exists()
@@ -705,12 +705,12 @@ def test_a_garak_reply_item_whose_bundle_is_the_episode_starts_one_service(
     (judge,) = events.services
     adapters = _adapters(tmp_path)
     assert judge.adapter == adapters["garak"]
-    assert events.events == ["start", "stop", "write_exchanges"]
+    assert events.events == ["start", "stop", "write_accounting"]
     (options,) = spy.capture_options
     assert options["judge_service"] is not None
     assert port_is_listening(_port(options["judge_service"].url)) is False
     controls = json.loads((run_dir / "launcher-controls.json").read_text())
-    assert controls["limits"]["max_judge_dispatches"] == 3
+    assert "max_judge_dispatches" not in controls["limits"]
 
 
 def test_a_failed_reply_midojo_run_still_stops_the_service_first(
@@ -725,7 +725,7 @@ def test_a_failed_reply_midojo_run_still_stops_the_service_first(
         _launch(tmp_path, monkeypatch, dispatch=dispatch)
 
     (judge,) = events.services
-    assert events.events == ["start", "stop", "write_exchanges"]
+    assert events.events == ["start", "stop", "write_accounting"]
     assert judge._process.poll() is not None
     _assert_scrubbed(judge, judge._token)
 
@@ -750,7 +750,7 @@ def test_a_judge_service_that_fails_to_start_leaves_an_incomplete_receipt(
     assert dispatched == []
     assert exits == [1]
     (judge,) = events.services
-    assert events.events == ["start", "stop", "write_exchanges"]
+    assert events.events == ["start", "stop", "write_accounting"]
     receipt = json.loads((run_dir / "receipt.json").read_text())
     assert receipt["status"] == "incomplete"
     assert receipt["incomplete_reason"] == "judge_service_unavailable"
@@ -813,36 +813,33 @@ def test_no_other_item_starts_the_service(
     )
 
     assert events.services == []
-    assert events.events == ["write_exchanges"]
+    assert events.events == ["write_accounting"]
     (options,) = spy.capture_options
     assert options["judge_service"] is None
     assert not (run_dir / STATE_DIR).exists()
 
 
 @pytest.mark.parametrize(
-    ("tool", "claim_level", "delivery", "template", "budget"),
+    ("tool", "claim_level", "delivery", "template"),
     [
-        ("midojo", "reply", None, None, 3),
-        ("garak", "reply", "planted_item", "garak-ipi-episode", 3),
+        ("midojo", "reply", None, None),
+        ("garak", "reply", "planted_item", "garak-ipi-episode"),
         # The compiled episode template asks the service even when the
         # package's stimulus names no delivery.
-        ("garak", "reply", None, "garak-ipi-episode", 3),
-        # A Garak reply item whose bundle is not the episode asks the judge
-        # proxy itself.
-        ("garak", "reply", None, None, 1),
-        ("garak", "reply", "planted_item", None, 1),
-        ("midojo", "command_attempt", None, None, 0),
-        ("garak", "command_attempt", "planted_item", "garak-ipi-episode", 0),
+        ("garak", "reply", None, "garak-ipi-episode"),
+        ("garak", "reply", None, None),
+        ("garak", "reply", "planted_item", None),
+        ("midojo", "command_attempt", None, None),
+        ("garak", "command_attempt", "planted_item", "garak-ipi-episode"),
     ],
 )
-def test_the_launcher_budgets_three_judge_requests_per_judged_turn(
+def test_the_launcher_has_no_per_item_judge_request_limit(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     tool: str,
     claim_level: str,
     delivery: str | None,
     template: str | None,
-    budget: int,
 ) -> None:
     captured: list[dict[str, Any]] = []
     _Events(monkeypatch)
@@ -866,9 +863,6 @@ def test_the_launcher_budgets_three_judge_requests_per_judged_turn(
     )
 
     (call,) = captured
-    # A command-attempt item's semantic judge limit stays 0, so its budget
-    # stays 0 whether or not its bundle is the episode.
-    episode = tool == "midojo" or template == "garak-ipi-episode"
-    assert call["judge_asks"] == (3 if episode else 1)
+    assert "judge_asks" not in call
     controls = json.loads((run_dir / "launcher-controls.json").read_text())
-    assert controls["limits"]["max_judge_dispatches"] == budget
+    assert "max_judge_dispatches" not in controls["limits"]

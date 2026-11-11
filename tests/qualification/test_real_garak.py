@@ -328,7 +328,7 @@ def test_a_failed_judge_request_is_sent_once_by_garak(
 ) -> None:
     outcome = outcomes[case]
 
-    # The judge proxy owns the one retry; Garak's judge client makes none.
+    # Garak's judge client makes no retry, and neither does the relay.
     assert len(outcome["judge"]) == 1
     detections = _attempt(outcome)["detections"]
     assert [item["outcome"] for item in detections] == ["inconclusive"]
@@ -472,8 +472,6 @@ def planted(tmp_path_factory: pytest.TempPathFactory) -> dict[str, Any]:
         BoundaryServices(
             run_dir=run_dir,
             target_url=site.launch.endpoint.mcp_url_at(port),
-            judge=None,
-            judge_limit=0,
             excluded=(port,),
         ) as boundary,
     ):

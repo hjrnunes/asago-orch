@@ -20,7 +20,7 @@ interceptor's bearer token) over streamable HTTP, and calls the tools its
 script names for that request. A reply package's ``reply_judge`` asks the
 consumer's real judge service (``asago-bundle-garak judge-serve``), which
 orch starts as a run does (``JudgeService``), pointed at orch's boundary judge
-proxy with its placeholder key; the proxy forwards each model request to
+relay with its placeholder key; the relay forwards each model request to
 ``FakeJudge``, a loopback chat-completions endpoint. Nothing leaves
 ``127.0.0.1``.
 
@@ -70,7 +70,6 @@ from asago_orch.qualification.boundary.services import BoundaryServices
 from asago_orch.qualification.judge_service import (
     JudgeEndpoint,
     JudgeService,
-    judge_request_bound,
 )
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.midojo_package import compiled_document_path
@@ -1068,15 +1067,15 @@ def run_item(
     with an error. ``blocked`` names the mutating tools the episode blocks.
     A reply package's grading asks the consumer's judge service, which asks
     ``FakeJudge`` (answering ``judge_status``, ``judge_delay`` seconds late)
-    through orch's boundary judge proxy; ``run_timeout`` bounds the run
+    through orch's boundary judge relay; ``run_timeout`` bounds the run
     phase. ``judge_endpoint`` maps the service's endpoint to the one the
     runner is given instead (another token, another service).
     ``unreachable_proxy`` sets ``HTTP(S)_PROXY`` to an address where no proxy
     listens for both the judge service and the runner; the runner's legs that
     are no judge's (the gateway and the interceptor's upstream) then name
     ``localhost``, which ``NO_PROXY`` exempts, while the judge's stay on
-    ``127.0.0.1``. The judge proxy holds the item's judge cap, the
-    launcher's (``judge_request_bound``) unless ``judge_cap`` sets another.
+    ``127.0.0.1``. ``judge_cap`` optionally sets the shared relay meter cap
+    for this run.
     ``record_runtime`` makes the parse record how the run hosted the target,
     as ``entry_factory`` does for a launcher run.
     """
@@ -1113,13 +1112,10 @@ def run_item(
         boundary = BoundaryServices(
             run_dir=run_dir,
             target_url=launch.endpoint.mcp_url_at(target_port),
-            judge=(judge.url, "judge-key") if judge is not None else None,
-            judge_limit=(
-                judge_cap
-                if judge_cap is not None
-                else judge_request_bound(judge_turns, len(turns))
-                if reply
-                else 0
+            model=(
+                judge.url if judge is not None else gateway.url,
+                "judge-key",
+                judge_cap,
             ),
             excluded=(target_port,),
         )
@@ -1128,7 +1124,7 @@ def run_item(
             if reply:
                 service = JudgeService(
                     adapter=JUDGE_ADAPTER,
-                    model_url=endpoints.judge_url,
+                    model_url=endpoints.require_judge_url(),
                     model="fixed-judge",
                     model_key=endpoints.judge_key,
                     run_dir=run_dir,

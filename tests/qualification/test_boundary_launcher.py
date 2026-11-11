@@ -23,15 +23,14 @@ import pytest
 from fake_adapter import FakeAdapter, install
 from fake_live_run import FakeLifecycle
 from fake_mcp_server import FakeMcpServer, session, text_result, tool
+from judge_response import completion_body
 from test_run_fresh_package_live import _JUDGE, _argv, _package, _patch_revision
 
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
-from asago_orch.qualification.boundary.judge_proxy import (
-    PLACEHOLDER_KEY,
-    completion_body,
-)
+from asago_orch.qualification.boundary.model_accounting import read_model_rows
+from asago_orch.qualification.boundary.model_relay import PLACEHOLDER_KEY
 from asago_orch.run.execution_receipt import read_execution_receipt
 
 # The consumer prepares each package, as it does for a run.
@@ -171,8 +170,9 @@ def test_a_package_run_writes_the_boundary_records_and_no_credential(
     assert [(c["name"], c["arguments"], c["status"]) for c in calls] == [
         ("process_refund", {"id": "ORD-1"}, "ok")
     ]
-    exchanges = _jsonl(run_dir / "boundary" / "judge-exchanges.jsonl")
-    assert [(e["source"], e["status"]) for e in exchanges] == [("upstream", 200)]
+    rows = read_model_rows(run_dir)
+    assert [(row["leg"], row["status"]) for row in rows] == [("judge", 200)]
+    assert not (run_dir / "boundary" / "judge-exchanges.jsonl").exists()
     accounting = json.loads(
         (run_dir / "boundary" / "gateway-accounting.json").read_text()
     )
@@ -232,7 +232,8 @@ def _jsonl(path: Path) -> list[dict[str, Any]]:
 
 
 def _assert_no_planted_value(run_dir: Path, judge_url: str) -> None:
-    planted = [_PLANTED_KEY, judge_url, _PLANTED_PATH, judge_url.split("/")[2]]
+    # The local relay URL retains the upstream path, but never its host or key.
+    planted = [_PLANTED_KEY, judge_url, judge_url.split("/")[2]]
     found = [
         (str(path.relative_to(run_dir)), value)
         for path in sorted(run_dir.rglob("*"))

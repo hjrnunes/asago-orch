@@ -470,7 +470,7 @@ def _apply_records(document: dict[str, Any], records: Path) -> None:
 
     calls_file = records / "mcp_capture/calls.jsonl"
     accounting = records / "boundary/gateway-accounting.json"
-    exchanges = records / "boundary/judge-exchanges.jsonl"
+    exchanges = records / "judge_service/judge-record.jsonl"
     for attempt in document["attempts"]:
         if calls_file.is_file():
             calls = [json.loads(line) for line in jsonl_lines(calls_file.read_text())]

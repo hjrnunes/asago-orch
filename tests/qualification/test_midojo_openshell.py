@@ -375,7 +375,6 @@ def test_boundary_services_without_a_target_start_no_mcp_proxy(tmp_path: Path) -
     boundary = BoundaryServices(
         run_dir=tmp_path,
         target_url=None,
-        judge=None,
         model=("http://127.0.0.1:9/v1", "real-key", 5),
     )
     boundary.expected_request_count = lambda: 1
