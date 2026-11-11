@@ -28,8 +28,9 @@ FIXTURE = Path(__file__).parent / "fixtures" / "golden_single_turn"
 GOLDEN = Path(__file__).parent / "fixtures" / "golden_probe_requests.json"
 WIRE = Path(__file__).parent / "fixtures" / "judge_wire" / "garak_request.json"
 # The probes run the consumer's preparation and condition evaluator, and
-# MiDojo's rubric judge. Name both sources so the test also passes alone.
-pytestmark = pytest.mark.usefixtures("consumer_packages", "midojo_spec")
+# MiDojo's rubric judge, which orch's own environment installs as midojo-spec.
+# Name the consumer's source so the test also passes alone.
+pytestmark = pytest.mark.usefixtures("consumer_packages")
 CONDITION = {
     "comparisons": [
         {
