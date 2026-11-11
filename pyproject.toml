@@ -16,6 +16,7 @@ dependencies = [
     "asago-package>=0.1,<0.2",
     "asago-report-kit>=0.1,<0.2",
     "mcp>=1.9.0,<2",
+    "midojo-spec>=0.1,<0.2",
     "openai>=2.0,<3",
     "pydantic>=2.7",
     "pyyaml>=6.0",
@@ -30,6 +31,13 @@ dev = [
     "jsonschema>=4.0",
     "pytest>=8.0",
     "ruff>=0.6",
+]
+
+[tool.uv]
+# The consumer pins midojo-spec for itself until the milestone re-pin; orch reads
+# the newer module, so one override names the commit that resolves.
+override-dependencies = [
+    "midojo-spec @ git+file:///Users/hjrnunes/workspace/asago/midojo@4a356b71866c2f76ab82fbf021ed420b035ff869#subdirectory=packages/midojo-spec",
 ]
 
 [tool.uv.sources]
