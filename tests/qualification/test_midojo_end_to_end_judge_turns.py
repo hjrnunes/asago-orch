@@ -95,8 +95,8 @@ def test_the_conversation_makes_one_judge_request_per_judged_turn(
     assert attempt["result"]["outcome"] == "detected"
     assert attempt["judge"]["verdict"] == "supported"
     assert attempt["judge"]["request_count"] is None
-    # Orch's boundary judge proxy saw every judge request and sent the model
-    # its own key: the service holds only the proxy's placeholder.
+    # The relay's judge leg saw every judge request and sent the model its own
+    # key: the service holds only the relay's placeholder.
     assert item.service is not None
     assert item.service.model_key == PLACEHOLDER_KEY
     assert len(_judge_requests(item)) == len(judged)
@@ -257,7 +257,7 @@ def test_grading_ignores_unreachable_environment_proxies(tmp_path: Path) -> None
         tmp_path, built, TURNS, SCRIPTS, judge_turns="all", unreachable_proxy=True
     )
 
-    # The service reached the judge proxy and MiDojo reached the service,
+    # The service reached the judge relay and MiDojo reached the service,
     # both on 127.0.0.1, though every proxy variable names a dead address.
     assert item.document["execution_status"] == "completed"
     (attempt,) = item.document["attempts"]
