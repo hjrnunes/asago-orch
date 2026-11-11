@@ -57,7 +57,8 @@ GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
 # trusted (MiDojo's episode or Garak's probe: a snapshot or verdict that is
 # missing, malformed or disagrees with itself or the episode, calls the MCP
 # proxy recorded that differ from the snapshot's forwarded calls, a placement
-# that put no payload in what the agent read, or an OpenShell sandbox whose
+# that put no payload in what the agent read, a verdict whose grade ran a
+# utility check the receipt cannot record, or an OpenShell sandbox whose
 # network events were not collected completely). The target did not fail: the
 # receipt has no runtime status and no attempt, and nothing reads the run as a
 # runtime failure. A failed turn (``turn_failed:<n>``) is not one of them.
@@ -83,6 +84,7 @@ EVIDENCE_INTEGRITY_REASONS = frozenset(
         "turns_malformed",
         "verdict_malformed",
         "verdict_missing",
+        "verdict_utility_graded",
     }
 )
 _RUNTIME_LISTS = (
@@ -635,7 +637,9 @@ def compose(
     the launcher's runtime failure. A tool that ran an evaluation adds its
     block as parsed: the adapter writes ``evaluation``, a v1 adapter receipt
     such as the receipt replay composes writes ``episode``, and the block is
-    carried as ``evaluation`` under the names it was recorded with. A reason
+    carried as ``evaluation`` under the names it was recorded with. The block's
+    ``utility`` record is the adapter's too: orch copies it as it is and never
+    writes one, so a block without it records no utility. A reason
     the adapter names for evidence it cannot trust
     (``EVIDENCE_INTEGRITY_REASONS``) fails the receipt with no runtime status
     and no attempt, whatever the launcher recorded, a tool process that exited

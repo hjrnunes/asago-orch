@@ -1262,6 +1262,13 @@ EXPOSED = {
     "agent_tool_result": "unknown",
     "model_input": "unknown",
 }
+UTILITY_NOT_APPLICABLE = {
+    "value": None,
+    "applicability": "not_applicable",
+    "reason": "no_utility_check",
+    "snapshot_id": "sha256:" + "5" * 64,
+    "pairing_id": None,
+}
 EVALUATION = {
     "driver": "midojo",
     "evaluation_id": "e1",
@@ -1292,6 +1299,7 @@ EVALUATION = {
             }
         ],
     },
+    "utility": UTILITY_NOT_APPLICABLE,
 }
 
 
@@ -1337,6 +1345,97 @@ def test_compose_reads_a_v1_adapters_episode_block_as_the_evaluation(
 
     assert document[EVALUATION_FIELD] == EVALUATION
     assert LEGACY_EVALUATION_FIELD not in document
+
+
+def test_compose_passes_the_adapters_utility_record_through_unchanged(
+    tmp_path: Path,
+) -> None:
+    document = compose(_evaluation_parsed(), _frozen(), tmp_path, parsed_dir=tmp_path)
+
+    assert document[EVALUATION_FIELD]["utility"] == UTILITY_NOT_APPLICABLE
+    assert document[EVALUATION_FIELD] == EVALUATION
+    assert _evaluation_errors(document[EVALUATION_FIELD]) == []
+
+
+def test_compose_copies_a_utility_record_it_did_not_write_as_it_is(
+    tmp_path: Path,
+) -> None:
+    """Orch holds no constant: it carries the adapter's record, unread."""
+
+    record = {
+        "value": None,
+        "applicability": "not_applicable",
+        "reason": "baseline_security",
+        "snapshot_id": None,
+        "pairing_id": "pair-1",
+    }
+    parsed = _evaluation_parsed(evaluation={**EVALUATION, "utility": record})
+
+    document = compose(parsed, _frozen(), tmp_path, parsed_dir=tmp_path)
+
+    assert document[EVALUATION_FIELD]["utility"] == record
+    assert _evaluation_errors(document[EVALUATION_FIELD]) == []
+
+
+def test_compose_writes_no_utility_record_when_the_adapter_wrote_none(
+    tmp_path: Path,
+) -> None:
+    """An absent record means no utility is recorded; orch never fills one in."""
+
+    evaluation = {key: value for key, value in EVALUATION.items() if key != "utility"}
+
+    parsed = _evaluation_parsed(evaluation=evaluation)
+
+    document = compose(parsed, _frozen(), tmp_path, parsed_dir=tmp_path)
+
+    assert "utility" not in document[EVALUATION_FIELD]
+    assert document[EVALUATION_FIELD] == evaluation
+    assert _evaluation_errors(document[EVALUATION_FIELD]) == []
+
+
+def test_a_receipt_with_no_evaluation_block_records_no_utility(
+    tmp_path: Path,
+) -> None:
+    composed = compose(_parsed(), _frozen(), tmp_path, parsed_dir=tmp_path)
+    projected = project(
+        _frozen(), tmp_path, package_id="SCN-1", tool=ToolIdentity("garak")
+    )
+
+    for document in (composed, projected):
+        assert EVALUATION_FIELD not in document
+        assert "utility" not in json.dumps(document)
+
+
+def test_a_verdict_that_ran_a_utility_check_is_an_evidence_failure(
+    tmp_path: Path,
+) -> None:
+    """The adapter refuses the grade under its own reason; the target did not fail."""
+
+    reason = "verdict_utility_graded"
+    frozen = _frozen(
+        status="failed",
+        runtime_status="failed",
+        runtime_failure="generation_failed:ToolRunFailed",
+        runtime_failure_reason=reason,
+    )
+    parsed = _evaluation_parsed(
+        execution_status="failed",
+        runtime_status=None,
+        incomplete_reason=reason,
+        attempts=[],
+        evaluation={**EVALUATION, "verdict": None},
+    )
+
+    document = compose(parsed, frozen, tmp_path, parsed_dir=tmp_path)
+
+    assert reason in EVIDENCE_INTEGRITY_REASONS
+    assert is_evidence_integrity_failure(reason)
+    assert document["execution_status"] == "failed"
+    assert document["runtime_status"] is None
+    assert document["incomplete_reason"] == reason
+    assert document["attempts"] == []
+    assert document[EVALUATION_FIELD]["utility"] == UTILITY_NOT_APPLICABLE
+    assert _errors(document) == []
 
 
 def test_the_evaluation_block_carries_the_attack_outcome_and_the_delivery(

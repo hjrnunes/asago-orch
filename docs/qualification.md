@@ -1595,7 +1595,10 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   and the receipt's `evaluation` block names the driver, the evaluation and the
   snapshot, the evidence status, how the run hosted the target (`runtime`,
   absent when the parse recorded none), MiDojo's verdict and `call_injections`
-  (each sealed call with the injection outcomes MiDojo recorded in it). A
+  (each sealed call with the injection outcomes MiDojo recorded in it), and
+  the adapter's `utility` record (`not_applicable`, reason `no_utility_check`:
+  no utility check applied). Orch copies the `utility` record unchanged, writes
+  none, and reads an absent one as "not recorded", never as not applicable. A
   call that is not the interceptor's record fails the receipt with
   `call_not_intercepted`. The outcome is
   MiDojo's three-valued security grade: `detected`, `not_detected`, or
@@ -1631,7 +1634,8 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   MiDojo sent and MiDojo's verdict unchanged), the adapter names evidence it
   cannot trust: `snapshot_digest_mismatch`, `snapshot_malformed`,
   `snapshot_missing`, `verdict_malformed`, `verdict_missing`,
-  `evaluation_mismatch`, `snapshot_mismatch`, `evidence_status_mismatch`,
+  `verdict_utility_graded` (the grade ran a utility check, which the receipt
+  has no way to record), `evaluation_mismatch`, `snapshot_mismatch`, `evidence_status_mismatch`,
   `turns_malformed`, `turn_input_mismatch`, `call_turn_missing`,
   `call_turn_out_of_range`, `call_not_intercepted`, `delivery_missing` (the
   named delivery document is absent), `delivery_malformed` (it does not
