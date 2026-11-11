@@ -36,7 +36,7 @@ from asago_orch.qualification.judge_transport import (
 )
 from asago_orch.qualification.probe_judge import load_saved_judges
 
-pytestmark = pytest.mark.usefixtures("consumer_packages", "midojo_spec")
+pytestmark = pytest.mark.usefixtures("consumer_packages")
 
 FIXTURES = Path(__file__).parent / "fixtures"
 PARITY = FIXTURES / "oracle_parity"
