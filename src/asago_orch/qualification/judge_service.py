@@ -161,7 +161,7 @@ class JudgeService:
     """Run ``<adapter> judge-serve --record <path>`` on a free loopback port.
 
     ``model_url``, ``model`` and ``model_key`` are what the service asks: the
-    judge proxy's URL, the judge model and the proxy's placeholder key.
+    judge relay leg's URL, the judge model and the relay's placeholder key.
     ``excluded`` names ports the service must not take. Use it as a context
     manager: entering starts the service and waits until it prints its ready
     line; leaving stops it and scrubs its token from the log. The service

@@ -591,7 +591,7 @@ def test_a_judge_profile_gives_the_service_the_judge_model(
 
     (judge,) = events.services
     assert judge.model == _JUDGE_MODEL
-    # Its URL and key stay the judge proxy's.
+    # Its URL and key stay the judge relay leg's.
     assert judge.model_url.startswith("http://127.0.0.1:")
     assert judge.model_key == PLACEHOLDER_KEY
     # The generation leg keeps the target's approved model.
