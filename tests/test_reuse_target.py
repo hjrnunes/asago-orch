@@ -719,8 +719,8 @@ SHIPPED = Path(__file__).resolve().parents[1] / "config" / "projects.yaml"
     ("tools", "expected"),
     [
         (("garak",), {"discover", "author", "execute", "score"}),
-        (("midojo",), {"discover", "author", "adapt", "execute", "score"}),
-        (("garak", "midojo"), {"discover", "author", "adapt", "execute", "score"}),
+        (("midojo",), {"discover", "author", "execute", "score"}),
+        (("garak", "midojo"), {"discover", "author", "execute", "score"}),
     ],
 )
 def test_the_shipped_stages_that_read_the_target(

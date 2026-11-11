@@ -368,6 +368,31 @@ def _patch_execute(
     )
 
 
+class _Spy:
+    """Record what `_run` hands to the boundary services and the capture."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.sinks: list[Any] = []
+        self.target_urls: list[Any] = []
+        self.capture_options: list[dict[str, Any]] = []
+        spy = self
+        real_boundary, real_capture = fresh.BoundaryServices, fresh._LiveRunCapture
+
+        class Boundary(real_boundary):  # type: ignore[valid-type, misc]
+            def __init__(self, **kwargs: Any) -> None:
+                spy.sinks.append(kwargs.get("sink"))
+                spy.target_urls.append(kwargs.get("target_url"))
+                super().__init__(**kwargs)
+
+        class Capture(real_capture):  # type: ignore[valid-type, misc]
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                spy.capture_options.append(kwargs)
+                super().__init__(*args, **kwargs)
+
+        monkeypatch.setattr(fresh, "BoundaryServices", Boundary)
+        monkeypatch.setattr(fresh, "_LiveRunCapture", Capture)
+
+
 def _run_launcher(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, *extra: str
 ) -> tuple[Path, list[dict[str, Any]]]:

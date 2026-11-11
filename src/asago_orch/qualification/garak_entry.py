@@ -49,7 +49,6 @@ from .bundle_entry import (
     read_manifest,
 )
 from .child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
-from .interceptor_service import INTERCEPTOR_SERVICE_ENV, InterceptorEndpoint
 from .judge_service import JUDGE_SERVICE_ENV, JudgeEndpoint
 from .judge_transport import JUDGE_TURNS_FINAL
 from .model_limits import GENERATION_MAX_OUTPUT_TOKENS, GENERATION_TIMEOUT_SECONDS
@@ -94,6 +93,10 @@ FINAL_STATUS = 2
 # The notes keys that hold the probe's trace; the earlier fork wrote
 # ``episode_trace``, the pinned one ``evaluation_trace``.
 TRACE_KEYS = ("evaluation_trace", "episode_trace")
+# The MiDojo interceptor pair a Garak process never inherits: the probe's
+# in-process interceptor reads neither, and an ambient export must not point
+# a default run at a remote one.
+INTERCEPTOR_ENV = ("MIDOJO_INTERCEPTOR_URL", "MIDOJO_INTERCEPTOR_CREDENTIAL")
 # The planted-item source the consumer's compile writes, one entry per episode;
 # its entry carries the injection spec under ``injection_spec``, and readers
 # before the rename find it under ``episode``.
@@ -243,9 +246,6 @@ class GarakEntry(BundleEntry):
     # episode: its ``reply_judge`` check asks the service. A Garak reply item
     # that is not planted grades inside Garak and gets none.
     judge_service: JudgeEndpoint | None = None
-    # The MiDojo interceptor service a remote item's probe dials; None keeps
-    # the interceptor in Garak's own process, the default.
-    interceptor: InterceptorEndpoint | None = None
     identity = ToolIdentity(TOOL_ID)
     adapter_name: ClassVar[str] = ADAPTER
     run_failed: ClassVar[type[ToolRunFailed]] = GarakRunFailed
@@ -482,21 +482,18 @@ class GarakEntry(BundleEntry):
         A planted reply item's episode grades through the judge service, so
         its URL and token (``JUDGE_SERVICE_ENV``) come from its
         ``judge_service`` alone; any other item's run gets neither, even when
-        the launcher inherited them. A remote item's probe dials MiDojo's
-        interceptor service, whose URL and bind credential
-        (``INTERCEPTOR_SERVICE_ENV``) come from its ``interceptor`` alone; any
-        other item's run drops an inherited pair. Garak's own reply detector
-        reads the gateway through ``OPENAICOMPATIBLE_API_KEY``, which the
-        bundle sets.
+        the launcher inherited them. Every item's run drops an inherited
+        MiDojo interceptor pair (``INTERCEPTOR_ENV``): the probe keeps the
+        interceptor in its own process, and an ambient export must not point
+        it at a remote one. Garak's own reply detector reads the gateway
+        through ``OPENAICOMPATIBLE_API_KEY``, which the bundle sets.
         """
 
         environment = {**base, GARAK_LOG_FILE_ENV: str(self.work / GARAK_LOG)}
-        for name in (*JUDGE_SERVICE_ENV, *INTERCEPTOR_SERVICE_ENV):
+        for name in (*JUDGE_SERVICE_ENV, *INTERCEPTOR_ENV):
             environment.pop(name, None)
         if self.judge_service is not None:
             environment.update(self.judge_service.environment())
-        if self.interceptor is not None:
-            environment.update(self.interceptor.environment())
         return environment
 
     def native(self) -> list[FileNative]:
@@ -606,7 +603,6 @@ def _garak_entry(context: EntryContext) -> GarakEntry:
         run_timeout_s=context.run_timeout_s,
         judge_turns=context.judge_turns,
         judge_service=context.judge_service,
-        interceptor=context.interceptor,
     )
 
 
@@ -619,6 +615,7 @@ __all__ = [
     "GARAK_ADAPT",
     "GarakEntry",
     "GarakRunFailed",
+    "INTERCEPTOR_ENV",
     "RUNTIME_GAP",
     "TOOL_ID",
     "compiled_judge_turns",

@@ -1396,25 +1396,6 @@ def test_loads_a_minimal_document(tmp_path: Path) -> None:
     assert loaded.default_profile == "gemma4-oc"
 
 
-def test_the_interception_switch_defaults_to_in_process(tmp_path: Path) -> None:
-    loaded = load_config(_write(tmp_path, MINIMAL))
-
-    assert loaded.midojo_interception == "in-process"
-
-
-def test_the_interception_switch_accepts_remote(tmp_path: Path) -> None:
-    loaded = load_config(_write(tmp_path, MINIMAL + "midojo_interception: remote\n"))
-
-    assert loaded.midojo_interception == "remote"
-
-
-def test_the_interception_switch_refuses_another_value(tmp_path: Path) -> None:
-    body = MINIMAL + "midojo_interception: sandbox\n"
-
-    with pytest.raises(ConfigError, match="midojo_interception must be one of"):
-        load_config(_write(tmp_path, body))
-
-
 @pytest.mark.parametrize("key", sorted(CONFIG_KEYS))
 def test_rejects_a_document_without_a_qualification_key(
     tmp_path: Path, key: str

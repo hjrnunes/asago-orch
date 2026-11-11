@@ -107,8 +107,8 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.qualification.bundle_entry import BUNDLE
-from asago_orch.qualification.midojo_entry import EPISODE_DIR
 from asago_orch.qualification.midojo_package import (
+    EPISODE_DIR,
     compiled_document_path,
     episode_envelope_problem,
 )

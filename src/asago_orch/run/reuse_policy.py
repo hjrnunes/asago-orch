@@ -25,7 +25,6 @@ from asago_orch.config import (
     ConfigError,
     Stage,
 )
-from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO
 from asago_orch.run.adapt import SUMMARY_FILENAME as ADAPT_SUMMARY_FILENAME
 from asago_orch.run.carrier_marking import APPLIED as MARKING_APPLIED
 from asago_orch.run.carrier_marking import EVIDENCE_FILENAME as MARKING_EVIDENCE
@@ -42,6 +41,10 @@ if TYPE_CHECKING:
 _ADAPT = "adapt"
 _DISCOVER = "discover"
 _EXECUTE = "execute"
+# The tool id a saved run's adapt record may name: its compile read the
+# target's config, so the run's adapt output is target-bound. The tool is
+# gone, but a recorded run may still have selected it.
+_MIDOJO = "midojo"
 # Hub stages whose output depends on the target whatever their configuration:
 # discover and execute run against it, and score's leakage scan reads the
 # target's files (the use case's ``used_files()`` include them).
@@ -71,16 +74,14 @@ def target_readers(
     """Return the stages that read the target in this run's configuration.
 
     A stage reads the target when one of its templates names a target-owned
-    file (``{target:KEY}`` or a ``target_inputs`` key the target supplies),
-    when it is a hub stage of :data:`TARGET_STAGES`, or when it is adapt and
-    the run compiles for MiDojo.
+    file (``{target:KEY}`` or a ``target_inputs`` key the target supplies) or
+    when it is a hub stage of :data:`TARGET_STAGES`.
     """
 
     return frozenset(
         stage.id
         for stage in stages
         if stage.id in TARGET_STAGES
-        or (stage.id == _ADAPT and MIDOJO in tools)
         or set(stage.target_keys(extra_argv.get(stage.id, ()))) & set(TARGET_FILE_KEYS)
     )
 
@@ -186,8 +187,15 @@ def _recorded_target_dir(source: Mapping[str, Any]) -> Path | None:
 
 
 def _compiled_for_midojo(source: Mapping[str, Any]) -> bool:
+    """Say whether a recorded run's adapt compiled for a target-reading tool.
+
+    The MiDojo tool read the target's config in its compile, and a recorded
+    run whose adapt record names no tools may have selected it, so its adapt
+    output stays target-bound.
+    """
+
     tools = source.get("tools")
-    return not isinstance(tools, list) or MIDOJO in tools
+    return not isinstance(tools, list) or _MIDOJO in tools
 
 
 def _inputs_read_target(record: Mapping[str, Any], target: Path | None) -> bool:

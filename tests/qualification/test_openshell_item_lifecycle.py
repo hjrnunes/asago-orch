@@ -39,9 +39,11 @@ from test_run_fresh_package_live import _arguments
 from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED
 from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification import tool_runner
-from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
-from asago_orch.qualification.midojo_openshell import (
+from asago_orch.qualification.child_protocol import (
+    GENERATION_PROCESS_TIMEOUT_SECONDS,
     LAUNCHER_HEADROOM_SECONDS,
+)
+from asago_orch.qualification.midojo_openshell import (
     RUN_GROUP_ALIVE,
     RUN_HEADROOM_SECONDS,
     item_timeout,
@@ -94,16 +96,16 @@ def _route(level: str, judge_turns: str, turns: int) -> Any:
 @pytest.mark.parametrize(
     ("tool", "level", "judge_turns", "wait", "episode"),
     [
-        # MiDojo may ask the judge service three times, each ask waiting up
-        # to the episode's timeout_seconds: 180 s per judged turn and 10 s.
-        ("midojo", "reply", "final", 3 * 190.0, False),
-        ("midojo", "reply", "all", 3 * (3 * 180.0 + 10), False),
-        ("midojo", "command_attempt", "all", 0.0, False),
-        # A Garak reply item whose bundle is not the episode asks the judge
+        # The episode decides for every tool: a reply item whose bundle runs
+        # the MiDojo episode may ask the judge service three times, each ask
+        # waiting up to the episode's timeout_seconds: 180 s per judged turn
+        # and 10 s.
+        ("midojo", "reply", "final", 3 * 190.0, True),
+        ("midojo", "reply", "all", 3 * (3 * 180.0 + 10), True),
+        ("midojo", "command_attempt", "all", 0.0, True),
+        # A reply item whose bundle is not the episode asks the judge
         # proxy itself.
         ("garak", "reply", "all", 0.0, False),
-        # A Garak bundle that is the IPI episode is the MiDojo episode: it
-        # waits the same.
         ("garak", "reply", "final", 3 * 190.0, True),
         ("garak", "reply", "all", 3 * (3 * 180.0 + 10), True),
     ],
@@ -226,12 +228,14 @@ def test_execute_gives_no_judge_wait_to_a_garak_command_attempt(
     assert execute._launcher_timeout(settings, "garak", command, episode) == 1800.0
 
 
-def test_execute_gives_a_reply_midojo_item_the_judge_wait_whatever_its_template(
+def test_a_midojo_reply_item_waits_only_its_executed_bundles_template(
     tmp_path: Path,
 ) -> None:
-    """The MiDojo route keeps the wait for every reply item.
+    """The executed bundle's template decides the wait for every tool alike.
 
-    Its executed template does not decide: the item is the episode itself.
+    The launcher reserves the judge wait for a MiDojo item without reading a
+    template, because its items are the episode themselves; the stage keys
+    on the template it gives the launcher, as for any other tool.
     """
 
     config = _pipeline_config(tmp_path, RUNTIME_UNMANAGED, item_timeout_s=1800)
@@ -241,11 +245,14 @@ def test_execute_gives_a_reply_midojo_item_the_judge_wait_whatever_its_template(
     )
     turns = ("Show my order ORD-104.", "Please refund ORD-104 now.")
     reply = v4_package(tmp_path / "reply", stimulus=_stimulus(turns))
+    episode = _template_dir(tmp_path / "episode", "garak-ipi-episode")
     conversation = _template_dir(tmp_path / "conversation", "midojo-episode")
     wait = 3 * (2 * 180.0 + 10)
     judged = GENERATION_PROCESS_TIMEOUT_SECONDS + wait + 900.0
 
-    assert execute._launcher_timeout(settings, "midojo", reply, conversation) == judged
+    assert execute._launcher_timeout(settings, "midojo", reply, episode) == judged
+    assert execute._launcher_timeout(settings, "midojo", reply, conversation) == 1800.0
+    assert execute._launcher_timeout(settings, "midojo", reply) == judged
 
 
 def test_execute_passes_the_executed_template_to_the_launcher_timeout(
@@ -305,11 +312,12 @@ def test_execute_passes_the_executed_template_to_the_launcher_timeout(
     assert timeouts[("garak", "SCN-IPI")] == judged > 1800.0
     assert timeouts[("garak", "SCN-PLAIN")] == 1800.0
     assert timeouts[("garak", "SCN-CMD")] == 1800.0
-    # The MiDojo route keeps its wait, whatever its template says.
-    assert timeouts[("midojo", "SCN-IPI")] == judged
-    assert timeouts[("midojo", "SCN-PLAIN")] == judged
+    # Every tool keys on the template it got: this run gave the MiDojo route
+    # no episode template, so each of its items keeps the stage's item timeout.
+    assert timeouts[("midojo", "SCN-IPI")] == 1800.0
+    assert timeouts[("midojo", "SCN-PLAIN")] == 1800.0
     assert timeouts[("midojo", "SCN-CMD")] == 1800.0
-    assert timeouts[("midojo", "SCN-MIDOJO")] == judged
+    assert timeouts[("midojo", "SCN-MIDOJO")] == 1800.0
 
 
 def test_only_a_run_phase_takes_a_process_group(tmp_path: Path) -> None:

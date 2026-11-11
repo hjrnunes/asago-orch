@@ -67,7 +67,10 @@ from asago_orch.qualification.bundle_entry import (
     read_manifest,
     runs_tool_python,
 )
-from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
+from asago_orch.qualification.child_protocol import (
+    GENERATION_PROCESS_TIMEOUT_SECONDS,
+    LAUNCHER_HEADROOM_SECONDS,
+)
 from asago_orch.qualification.frozen_live_dispatch import (
     package_observation_level,
     package_turn_plan,
@@ -77,10 +80,7 @@ from asago_orch.qualification.judge_route import (
     template_is_episode,
 )
 from asago_orch.qualification.judge_service import judge_wait_seconds
-from asago_orch.qualification.midojo_openshell import (
-    LAUNCHER_HEADROOM_SECONDS,
-    item_timeout,
-)
+from asago_orch.qualification.midojo_openshell import item_timeout
 from asago_orch.qualification.midojo_package import compiled_document_path
 from asago_orch.qualification.model_profiles import ProfileNotFoundError, profile_entry
 from asago_orch.qualification.package_loader import load_artifact_package

@@ -1,10 +1,10 @@
 """Which items grade through the consumer's judge service.
 
-A reply item grades through the judge service when its tool is MiDojo or when
-the executed bundle is the consumer's IPI episode. The launcher reads the
-executed bundle's manifest before it starts the service, and execute reads
-the same template it gives the launcher so its timeout reserves the same
-wait. Both call the predicates here rather than repeat the rule.
+A reply item grades through the judge service when the executed bundle is the
+consumer's IPI episode. The launcher reads the executed bundle's manifest
+before it starts the service, and execute reads the same template it gives
+the launcher so its timeout reserves the same wait. Both call the predicates
+here rather than repeat the rule.
 """
 
 from __future__ import annotations
@@ -12,7 +12,6 @@ from __future__ import annotations
 from pathlib import Path
 
 from asago_orch.qualification.bundle_entry import TEMPLATE, read_manifest
-from asago_orch.qualification.midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
 
 # The template the consumer compiles a Garak package to when its items are
 # MiDojo episodes; such a bundle asks the judge service. The name is the
@@ -24,30 +23,31 @@ GARAK_IPI_TEMPLATE = "garak-ipi-episode"
 def judges_through_service(tool: str, observation_level: str, *, episode: bool) -> bool:
     """Return whether the item's grading asks the consumer's judge service.
 
-    A reply MiDojo item does: its ``reply_judge`` check asks the service. So
-    does any other tool's reply item whose executed bundle is the consumer's
-    IPI episode (``garak-ipi-episode``, which runs a MiDojo episode and asks
-    the service from it); that bundle's manifest says so, not the package's
-    delivery. A reply item of another tool whose bundle is not the episode
-    grades inside the tool itself, Garak's ``RubricJudge`` through the
-    boundary's judge relay, say.
-    """
+A reply item whose executed bundle is the consumer's IPI episode
+    (``garak-ipi-episode``, which runs a MiDojo episode and asks the service
+    from it) does; that bundle's manifest says so, not the package's
+    delivery. A reply item whose bundle is not the episode grades inside the
+    tool itself, Garak's ``RubricJudge`` through the boundary's judge relay,
+    say. ``tool`` is the item's tool id; no tool of the unmanaged route is
+    keyed on it here.
+        """
 
     if observation_level != "reply":
         return False
-    return tool == MIDOJO_TOOL_ID or episode
+    return episode
 
 
 def grades_through_service(tool: str, *, episode: bool) -> bool:
     """Return whether ``tool`` grades the item through the service at all.
 
-    MiDojo's items do; so does any other tool's item whose executed bundle is
-    the IPI episode, which the consumer compiles from the template its adapt
-    stage supplied. A command-attempt item asks no judge, so its ask count
-    stays 1 whatever this says; only its admission budget reads it.
+    An item whose executed bundle is the IPI episode does; the consumer
+    compiles that bundle from the template its adapt stage supplied. A
+    command-attempt item asks no judge, so its ask count stays 1 whatever
+    this says; only its admission budget reads it. ``tool`` is the item's
+    tool id; no tool of the unmanaged route is keyed on it here.
     """
 
-    return tool == MIDOJO_TOOL_ID or episode
+    return episode
 
 
 def template_is_episode(template: Path) -> bool:

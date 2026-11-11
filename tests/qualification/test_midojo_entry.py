@@ -25,17 +25,9 @@ from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED
 from asago_orch.qualification import (
     delivery_checks,
     midojo_entry,
-    midojo_episode_runner,
 )
 from asago_orch.qualification.boundary.records import write_jsonl
 from asago_orch.qualification.bundle_entry import AdapterFailed, BundleEntry
-from asago_orch.qualification.interceptor_service import (
-    CREDENTIAL_ENV as INTERCEPTOR_CREDENTIAL_ENV,
-)
-from asago_orch.qualification.interceptor_service import (
-    URL_ENV as INTERCEPTOR_URL_ENV,
-)
-from asago_orch.qualification.interceptor_service import InterceptorEndpoint
 from asago_orch.qualification.judge_service import JUDGE_SERVICE_ENV, JudgeEndpoint
 from asago_orch.qualification.midojo_entry import (
     HOST_MODE_WITHHELD_ENV,
@@ -506,9 +498,9 @@ def test_the_runner_leaves_its_files_in_the_bundle_with_a_placeholder_key(
 
 
 SERVICE = JudgeEndpoint("http://127.0.0.1:24680/judge", "judge-token-0123456789")
-INTERCEPTOR = InterceptorEndpoint(
-    "http://127.0.0.1:18301/v1/bindings", "interceptor-credential-0123456789"
-)
+# The MiDojo interceptor pair a run never inherits, as the entry drops it.
+INTERCEPTOR_URL_ENV = "MIDOJO_INTERCEPTOR_URL"
+INTERCEPTOR_CREDENTIAL_ENV = "MIDOJO_INTERCEPTOR_CREDENTIAL"
 
 
 def test_a_reply_items_run_gets_the_judge_service_in_its_environment_alone(
@@ -544,70 +536,6 @@ def test_an_item_without_a_judge_service_drops_an_inherited_one(
     assert not set(JUDGE_SERVICE_ENV) & set(environment)
 
 
-def test_a_remote_item_gets_the_interceptor_service_and_no_port_candidates(
-    tmp_path: Path,
-) -> None:
-    """A remote item's runner dials the service; orch reserves no ports for it.
-
-    The endpoint is the only thing the runner gets: no settings file, capture
-    or receipt names the credential.
-    """
-
-    adapter = FakeMidojoAdapter()
-    entry = make_entry(tmp_path, adapter, interceptor=INTERCEPTOR)
-    sparse = {
-        key: value for key, value in values().items() if key != "interceptor_ports"
-    }
-    bundle = entry.build(Path("/pkg"), sparse)
-
-    assert entry.requires(Path("/pkg")) == [
-        key for key in RUN_VALUES if key != "interceptor_ports"
-    ]
-    settings = json.loads((tmp_path / "work" / "values.json").read_text())
-    assert "interceptor_ports" not in settings
-    # The marker is the runner's to read: it dials the service, not its own
-    # interceptor. The file the entry wrote is the one the runner accepts.
-    assert settings["interception"] == "remote"
-    assert midojo_episode_runner.read_settings(tmp_path / "work" / "values.json") == (
-        settings
-    )
-    environment = entry.environment(
-        {
-            "PATH": os.environ["PATH"],
-            INTERCEPTOR_URL_ENV: "http://127.0.0.1:1/stale",
-            INTERCEPTOR_CREDENTIAL_ENV: "stale-credential",
-        }
-    )
-    assert environment[INTERCEPTOR_URL_ENV] == INTERCEPTOR.url
-    assert environment[INTERCEPTOR_CREDENTIAL_ENV] == INTERCEPTOR.credential
-
-    run_tool(entry, tmp_path / "work", environment=environment)
-
-    seen = json.loads((bundle / "fake-run.json").read_text())["environment"]
-    assert seen[INTERCEPTOR_URL_ENV] == INTERCEPTOR.url
-    assert seen[INTERCEPTOR_CREDENTIAL_ENV] == INTERCEPTOR.credential
-    # The credential is in no file the item leaves but the run's own record of
-    # what the runner saw (``fake-run.json``), which the fake writes.
-    for path in (tmp_path / "work").rglob("*"):
-        if path.is_file() and path.name != "fake-run.json":
-            assert INTERCEPTOR.credential.encode() not in path.read_bytes(), path
-
-
-def test_an_in_process_item_drops_an_inherited_interceptor_pair(
-    tmp_path: Path,
-) -> None:
-    """An ambient pair in the launcher's shell never switches a default run."""
-
-    entry, _ = built(tmp_path)
-    inherited = {
-        name: "inherited" for name in (INTERCEPTOR_URL_ENV, INTERCEPTOR_CREDENTIAL_ENV)
-    }
-
-    environment = entry.environment(inherited)
-
-    assert not {INTERCEPTOR_URL_ENV, INTERCEPTOR_CREDENTIAL_ENV} & set(environment)
-
-
 def test_the_judge_service_endpoint_shows_no_token() -> None:
     assert SERVICE.token not in repr(SERVICE)
 
@@ -622,13 +550,11 @@ def test_the_entry_factory_passes_the_judge_service() -> None:
         work=Path("/work"),
         run_timeout_s=1.0,
         judge_service=SERVICE,
-        interceptor=INTERCEPTOR,
     )
 
     entry = entry_factory(context)
 
     assert entry.judge_service == SERVICE
-    assert entry.interceptor == INTERCEPTOR
 
 
 @pytest.mark.parametrize("runtime", [RUNTIME_UNMANAGED, RUNTIME_OPENSHELL])
