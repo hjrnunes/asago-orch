@@ -367,12 +367,16 @@ def test_the_judge_service_keeps_clear_of_every_boundary_listener(
         return next(chosen)
 
     monkeypatch.setattr(loopback, "select_free_port", choose)
-    # The service always runs the MiDojo adapter, whatever tool runs the item.
-    monkeypatch.setattr(
-        fresh,
-        "configured_adapter",
-        lambda tool_id, config_path=None: (tmp_path / "adapter", None),
-    )
+    # The service always runs the Garak adapter, whatever tool runs the item:
+    # this item's tool is MiDojo and the service still resolves ``garak``.
+    resolved: list[str] = []
+    garak = tmp_path / "garak-adapter"
+
+    def configured_adapter(tool_id: str, config_path: Any = None) -> Any:
+        resolved.append(tool_id)
+        return (garak, None)
+
+    monkeypatch.setattr(fresh, "configured_adapter", configured_adapter)
     with BoundaryServices(
         run_dir=tmp_path,
         target_url="http://127.0.0.1:8892/sse",
@@ -387,7 +391,50 @@ def test_the_judge_service_keeps_clear_of_every_boundary_listener(
             tmp_path,
         )
 
+    assert resolved == ["garak"]
+    assert service.adapter == garak
     assert set(service.excluded) == {1, 2, 18300, 18301, 18302, 18303}
+
+
+def test_a_midojo_only_configuration_cannot_run_the_judge_service(
+    tmp_path: Path,
+) -> None:
+    """A reply item needs the Garak adapter; a config without it names it.
+
+    The judge service resolves ``tools.garak.adapter`` whatever tool runs the
+    item, so a MiDojo-only configuration fails a reply MiDojo item with an
+    error that names the Garak adapter, not a bare lookup failure.
+    """
+
+    from test_tool_selection import BASE
+
+    midojo_only = tmp_path / "config" / "projects.yaml"
+    midojo_only.parent.mkdir(parents=True)
+    midojo_only.write_text(
+        BASE
+        + """tools:
+  midojo:
+    repository: https://example.invalid/midojo.git
+    revision: abc
+    adapter: asago-bundle-midojo
+""",
+        encoding="utf-8",
+    )
+    args = SimpleNamespace(adapter=tmp_path / "adapter", config=midojo_only)
+    with BoundaryServices(
+        run_dir=tmp_path,
+        target_url="http://127.0.0.1:8892/sse",
+        judge=None,
+        model=("https://gateway.example.test/v1", "gateway-credential-0000", None),
+    ) as boundary:
+        with pytest.raises(ValueError, match="unknown tool 'garak'"):
+            fresh._judge_service(
+                args,
+                SimpleNamespace(gateway_port=1, target_port=2),
+                {"model": "m"},
+                boundary,
+                tmp_path,
+            )
 
 
 def test_a_midojo_item_sends_the_launchers_final_judge_turns(tmp_path: Path) -> None:

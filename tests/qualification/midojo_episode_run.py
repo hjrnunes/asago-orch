@@ -18,7 +18,7 @@ each Responses request the way an agent would: it opens the MCP server its
 tool block names (the interceptor) with the headers the block gives (the
 interceptor's bearer token) over streamable HTTP, and calls the tools its
 script names for that request. A reply package's ``reply_judge`` asks the
-consumer's real judge service (``asago-bundle-midojo judge-serve``), which
+consumer's real judge service (``asago-bundle-garak judge-serve``), which
 orch starts as a run does (``JudgeService``), pointed at orch's boundary judge
 proxy with its placeholder key; the proxy forwards each model request to
 ``FakeJudge``, a loopback chat-completions endpoint. Nothing leaves
@@ -97,7 +97,10 @@ MIDOJO = CONFIG.tools["midojo"]
 # The pinned interpreter and revision come from tools.midojo, as a run reads them.
 MIDOJO_PYTHON = MIDOJO.interpreter or ROOT / ".runtime/midojo/venv/bin/python"
 TARGET = CONFIG.repository("target")
+# The item's compile runs the MiDojo adapter; the judge service its grading
+# starts is the Garak adapter's, as the launcher starts it.
 ADAPTER, ADAPTER_REVISION = configured_adapter("midojo")
+JUDGE_ADAPTER, JUDGE_ADAPTER_REVISION = configured_adapter("garak")
 HELPDESK = ROOT / "tests/fixtures/declared/targets/helpdesk"
 DECLARATIONS = (HELPDESK / "tools-list.json", HELPDESK / "runtime-spec.yaml")
 ARTICLE = "KB-210"
@@ -116,9 +119,13 @@ TARGET_READY_SECONDS = 30.0
 REQUIRES_MIDOJO = [
     pytest.mark.midojo,
     pytest.mark.skipif(
-        not MIDOJO_PYTHON.is_file() or not ADAPTER.is_file() or not TARGET.exists(),
+        not MIDOJO_PYTHON.is_file()
+        or not ADAPTER.is_file()
+        or not JUDGE_ADAPTER.is_file()
+        or not TARGET.exists(),
         reason="the pinned MiDojo interpreter (scripts/setup-midojo.sh), the "
-        "consumer's asago-bundle-midojo, or the target's environment is absent",
+        "consumer's asago-bundle-midojo, the consumer's asago-bundle-garak, or "
+        "the target's environment is absent",
     ),
 ]
 
@@ -1120,7 +1127,7 @@ def run_item(
             endpoints = boundary.endpoints()
             if reply:
                 service = JudgeService(
-                    adapter=ADAPTER,
+                    adapter=JUDGE_ADAPTER,
                     model_url=endpoints.judge_url,
                     model="fixed-judge",
                     model_key=endpoints.judge_key,

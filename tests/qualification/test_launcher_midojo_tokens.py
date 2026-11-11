@@ -132,6 +132,9 @@ def _run_midojo_item(
     monkeypatch.setattr(fresh, "BoundaryServices", Boundary)
     monkeypatch.setattr(frozen_live_dispatch, "execute_frozen_live_package", dispatch)
     _patch_revision(monkeypatch)
+    # Every adapter the launcher resolves is the stand-in judge service: the
+    # item's own MiDojo adapter is never run (its dispatch is faked) and the
+    # judge service the launcher starts is the Garak adapter's.
     adapter = fake_judge_serve(tmp_path / "consumer")
     monkeypatch.setattr(
         fresh, "configured_adapter", lambda tool_id, config_path=None: (adapter, None)

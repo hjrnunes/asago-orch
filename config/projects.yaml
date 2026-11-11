@@ -479,10 +479,11 @@ tools:
     # orch starts the gateway and the target, plain: the target gets no MiDojo
     # session, token or control-plane URL. A reply injection spec's check is
     # MiDojo's built-in reply_judge, which asks a judge service as the runner
-    # grades: for each reply item orch starts this executable's `judge-serve`
-    # on loopback, pointed at orch's judge proxy with the proxy's placeholder
-    # key, and puts its URL and a per-item token in the runner's environment
-    # (JUDGE_URL, JUDGE_TOKEN) alone; it stops the service when the item ends.
+    # grades: for each reply item orch starts the Garak adapter's
+    # `judge-serve` (tools.garak.adapter) on loopback, pointed at orch's judge
+    # proxy with the proxy's placeholder key, and puts its URL and a per-item
+    # token in the runner's environment (JUDGE_URL, JUDGE_TOKEN) alone; it
+    # stops the service when the item ends.
     adapter: asago-bundle-midojo
     # The module that registers orch's entry for this tool when imported.
     entry: asago_orch.qualification.midojo_entry

@@ -1,11 +1,11 @@
-"""The consumer's judge service, run on loopback around one reply MiDojo item.
+"""The consumer's judge service, run on loopback around one reply item.
 
 A reply injection spec's security check is MiDojo's ``reply_judge``. When the
 injection spec runner grades the sealed run, MiDojo posts a ``midojo.judge.v1``
 request to the URL in ``JUDGE_URL``, with the bearer token in
 ``JUDGE_TOKEN``, both read from the grading process's environment, and the
-consumer's ``asago-bundle-midojo judge-serve`` answers it: one chat
-completion per judged turn, mapped to MiDojo's ``supported``,
+consumer's Garak adapter (``asago-bundle-garak judge-serve``) answers it: one
+chat completion per judged turn, mapped to MiDojo's ``supported``,
 ``contradicted`` or ``unresolved``. A failed or refused answer grades
 unknown, so the receipt is inconclusive, never failed.
 
@@ -21,6 +21,15 @@ settings file, capture or report names it, and it is scrubbed from the
 service's log once the service has stopped. The service never inherits a
 credential variable from the launcher (``child_environment``), nor a judge
 URL or token.
+
+With ``--record`` the service writes its own redacted record of each model
+request it makes, one ``midojo.judge-exchange.v1`` JSONL row per request, to
+``judge_service/judge-record.jsonl`` beside its log, under the item's run
+directory. The service creates the file when it writes its first row and
+keeps it after it stops: the stop and the scrub of the log never touch it.
+The record is written in addition to the judge proxy's
+``boundary/judge-exchanges.jsonl`` while the proxy still exists; it does not
+replace it.
 
 The judge allowance: the service sends one model request per judged turn
 (the final turn, or every turn with ``judge_turns`` ``all``), and an item is
@@ -90,6 +99,11 @@ READY = "judge service on"
 # Where the service's identity, stop result and log go, under the run directory.
 STATE_DIR = "judge_service"
 LOG_NAME = "service.log"
+# Where the service writes its own redacted record of each model request it
+# makes, beside the log: one ``midojo.judge-exchange.v1`` JSONL row per
+# request. The name equals ``midojo_spec.judge_exchange.FILENAME``; orch
+# imports no ``midojo_spec``, so it holds the value as a constant.
+RECORD_NAME = "judge-record.jsonl"
 READY_TIMEOUT_SECONDS = 30.0
 STOP_TIMEOUT_SECONDS = 10.0
 READY_POLL_SECONDS = 0.05
@@ -141,13 +155,15 @@ class JudgeServiceError(RuntimeError):
 
 
 class JudgeService:
-    """Run ``<adapter> judge-serve`` on a free loopback port, as a ``SafeService``.
+    """Run ``<adapter> judge-serve --record <path>`` on a free loopback port.
 
     ``model_url``, ``model`` and ``model_key`` are what the service asks: the
     judge proxy's URL, the judge model and the proxy's placeholder key.
     ``excluded`` names ports the service must not take. Use it as a context
     manager: entering starts the service and waits until it prints its ready
-    line; leaving stops it and scrubs its token from the log.
+    line; leaving stops it and scrubs its token from the log. The service
+    creates :attr:`record_path` when it writes its first recorded model
+    request; neither the stop nor the log scrub touches that file.
     """
 
     def __init__(
@@ -177,6 +193,16 @@ class JudgeService:
         self.endpoint: JudgeEndpoint | None = None
         self.stop_result: dict[str, Any] | None = None
 
+    @property
+    def record_path(self) -> Path:
+        """Return where the service writes its recorded model requests.
+
+        The service creates the file itself, on its first row; orch neither
+        pre-creates it nor scrubs it.
+        """
+
+        return self.state_dir / RECORD_NAME
+
     def __enter__(self) -> JudgeService:
         self.start()
         return self
@@ -205,7 +231,14 @@ class JudgeService:
         self._service = SafeService(
             name=SERVICE_NAME,
             port=port,
-            start=(str(self.adapter), COMMAND, "--port", str(port)),
+            start=(
+                str(self.adapter),
+                COMMAND,
+                "--port",
+                str(port),
+                "--record",
+                str(self.record_path),
+            ),
             stop=("pid", str(port)),
             unset_env=tuple(sorted(withheld | {URL_ENV, TOKEN_ENV})),
         )
@@ -270,7 +303,9 @@ class JudgeService:
         stop that way, because it refused or raised, is the launcher's own
         child, so it is killed. The process is reaped whatever the stop did,
         and only then is the log scrubbed, so nothing writes to it after the
-        scrub. An error of the stop is raised once that is done.
+        scrub. An error of the stop is raised once that is done. The scrub
+        rewrites only the log; the record the service wrote beside it
+        (:attr:`record_path`) is its own redacted output and stays as it is.
         """
 
         service, process = self._service, self._process
@@ -297,6 +332,7 @@ __all__ = [
     "JudgeEndpoint",
     "JudgeService",
     "JudgeServiceError",
+    "RECORD_NAME",
     "TOKEN_ENV",
     "URL_ENV",
     "judge_request_bound",

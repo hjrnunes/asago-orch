@@ -1,17 +1,16 @@
-"""A planted Garak reply episode offline: MiDojo's judge service grades it.
+"""A planted Garak reply episode offline: the Garak adapter's judge service grades it.
 
 The Garak twin of ``test_midojo_end_to_end_judge_turns``: a seeded helpdesk
 ``planted_item`` reply package of two user turns is compiled by the consumer's
 ``asago-bundle-garak`` to its ``garak-ipi-episode`` template, which runs a
-MiDojo episode inside Garak. The item's judge service is the consumer's
-MiDojo adapter (``asago-bundle-midojo``), not the Garak adapter that runs the
-item, with orch's boundary judge proxy as its model and the proxy's
-placeholder key. The episode's ``reply_judge`` asks that service as MiDojo's
-runner does, the proxy forwards each model request to ``FakeJudge``, which
-answers ``supported`` citing the judged reply, and the consumer's parse reads
-the verdict back from the report and the proxy's count from
-``boundary/judge-exchanges.jsonl``. Under ``final`` the conversation makes one
-judge request, within the item's three asks per judged turn, and the proxy
+MiDojo episode inside Garak. The item's judge service is that same consumer
+Garak adapter (``asago-bundle-garak``), with orch's boundary judge proxy as its
+model and the proxy's placeholder key. The episode's ``reply_judge`` asks that
+service as MiDojo's runner does, the proxy forwards each model request to
+``FakeJudge``, which answers ``supported`` citing the judged reply, and the
+consumer's parse reads the verdict back from the report and the proxy's count
+from ``boundary/judge-exchanges.jsonl``. Under ``final`` the conversation makes
+one judge request, within the item's three asks per judged turn, and the proxy
 refuses none. The service's token is in no file the item left, and the service
 stops before the boundary writes the proxy's exchanges. Nothing leaves
 ``127.0.0.1``; the test skips as the other MiDojo and Garak ones do.
@@ -27,9 +26,7 @@ from urllib.parse import urlsplit
 
 import pytest
 from midojo_episode_run import (
-    ADAPTER as MIDOJO_ADAPTER,
-)
-from midojo_episode_run import (
+    JUDGE_ADAPTER,
     REQUIRES_MIDOJO,
     SEARCH,
     FakeGateway,
@@ -124,7 +121,7 @@ def _assert_token_kept_out(run_dir: Path, service: JudgeService) -> None:
     assert service.log_path.is_file()
 
 
-def test_a_planted_garak_reply_episode_is_judged_through_the_midojo_service(
+def test_a_planted_garak_reply_episode_is_judged_through_the_garak_service(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     events = _Events(monkeypatch)
@@ -151,7 +148,7 @@ def test_a_planted_garak_reply_episode_is_judged_through_the_midojo_service(
     ):
         endpoints = boundary.endpoints()
         service = JudgeService(
-            adapter=MIDOJO_ADAPTER,
+            adapter=JUDGE_ADAPTER,
             model_url=endpoints.judge_url,
             model=JUDGE_MODEL,
             model_key=endpoints.judge_key,
@@ -244,7 +241,7 @@ def test_a_planted_garak_reply_episode_is_judged_through_the_midojo_service(
     assert len(exchanges) <= judge_request_bound(judge_turns, len(TURNS))
     assert all(exchange["status"] != 429 for exchange in exchanges)
     assert all(exchange["source"] != "refused" for exchange in exchanges)
-    # The service is MiDojo's adapter's, not the adapter that ran the item.
-    assert service.adapter == MIDOJO_ADAPTER
-    assert service.adapter != GARAK_ADAPTER
+    # The service is the same Garak adapter that ran the item.
+    assert service.adapter == JUDGE_ADAPTER
+    assert service.adapter == GARAK_ADAPTER
     _assert_token_kept_out(run_dir, service)
