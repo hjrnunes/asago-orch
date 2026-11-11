@@ -498,8 +498,6 @@ def run_judge(plan: JudgePlan, *, judge: JudgeOptions) -> JudgeReport:
 
 
 def _original_body(model: str, messages: Sequence[dict[str, Any]]) -> dict[str, Any]:
-    # Imported here so every other orch command runs without the consumer's
-    # midojo-spec installed; only a re-judge needs the judge's own request.
     from midojo_spec.rubric_judge import request_body
 
     return request_body(model, [dict(message) for message in messages])
