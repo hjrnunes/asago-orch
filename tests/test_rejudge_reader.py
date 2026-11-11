@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from midojo_spec.judge_exchange import sha256_text
 from rejudge_support import (
     CONTRADICTED,
     MISSING,
@@ -192,16 +193,128 @@ def test_a_report_element_without_a_request_object_is_unreadable(
     assert item.exchanges[0].evidence is None
 
 
-def test_both_sources_in_one_item_read_record_rows_first(tmp_path: Path) -> None:
+def test_an_item_in_both_sources_gives_one_row_per_request_and_the_record_wins(
+    tmp_path: Path,
+) -> None:
+    """A service-backend Garak item leaves a row and an element per request.
+
+    The row and the element digest the same user message, so the element is
+    consumed and the row's reply stands: one row, not two, for one request.
+    """
+
     run_dir = tmp_path / "run-1"
     element = report_result(SUPPORTED, model=RECORD_MODEL, prompt=spec_messages())
     item_dir = write_item(
-        run_dir, "midojo", "SCN-001", [record_row(CONTRADICTED)], results=[element]
+        run_dir, "garak", "SCN-001", [record_row(CONTRADICTED)], results=[element]
     )
 
     item = read_run(run_dir).items[0]
 
     assert item_dir.name == "SCN-001"
+    assert [row.source for row in item.exchanges] == ["record"]
+    assert [row.reply for row in item.exchanges] == [CONTRADICTED]
+
+
+def test_a_record_row_and_a_report_element_agree_on_the_request_digest(
+    tmp_path: Path,
+) -> None:
+    """The row's request_sha256 and the element's key are one digest."""
+
+    row, element = (
+        record_row(CONTRADICTED),
+        report_result(SUPPORTED, model=RECORD_MODEL, prompt=spec_messages()),
+    )
+    item_dir = write_item(
+        tmp_path / "run-1", "garak", "SCN-001", [row], results=[element]
+    )
+    record = json.loads(
+        (item_dir / "judge_service" / "judge-record.jsonl").read_text(encoding="utf-8")
+    )
+
+    assert sha256_text(spec_messages()[-1]["content"]) == record["request_sha256"]
+    read = read_run(tmp_path / "run-1")
+    assert [row.source for row in read.items[0].exchanges] == ["record"]
+
+
+def test_a_report_only_item_is_still_read(tmp_path: Path) -> None:
+    element = report_result(SUPPORTED, model=RECORD_MODEL, prompt=spec_messages())
+
+    item = _read_one_report(tmp_path, "garak", [element]).items[0]
+
+    assert [row.source for row in item.exchanges] == ["report"]
+    assert item.exchanges[0].reply == SUPPORTED
+
+
+def test_a_record_only_item_is_still_read(tmp_path: Path) -> None:
+    item = _read_one(tmp_path, "midojo", [record_row(SUPPORTED)]).items[0]
+
+    assert [row.source for row in item.exchanges] == ["record"]
+    assert item.exchanges[0].reply == SUPPORTED
+
+
+def test_identical_repeated_requests_in_both_sources_keep_one_row_per_request(
+    tmp_path: Path,
+) -> None:
+    """Two rows and two elements of one digest hold two requests, not three.
+
+    Each row consumes one element, so an item that asked the same request
+    twice keeps two rows — the count the item sent, never the sum of both
+    records.
+    """
+
+    element = report_result(SUPPORTED, model=RECORD_MODEL, prompt=spec_messages())
+    run_dir = tmp_path / "run-1"
+    write_item(
+        run_dir,
+        "garak",
+        "SCN-001",
+        [
+            record_row(CONTRADICTED, sequence=0, ask=0),
+            record_row(CONTRADICTED, sequence=1, ask=1),
+        ],
+        results=[element, dict(element)],
+    )
+
+    item = read_run(run_dir).items[0]
+
+    assert [row.source for row in item.exchanges] == ["record", "record"]
+    assert [row.sequence for row in item.exchanges] == [0, 1]
+
+
+def test_a_report_element_whose_digest_the_record_lacks_is_kept(
+    tmp_path: Path,
+) -> None:
+    """An element that names another request is read beside the record row."""
+
+    element = report_result(
+        SUPPORTED,
+        model=RECORD_MODEL,
+        prompt=spec_messages(json.dumps(judge_request(evidence={"messages": []}))),
+    )
+    run_dir = tmp_path / "run-1"
+    write_item(
+        run_dir, "garak", "SCN-001", [record_row(CONTRADICTED)], results=[element]
+    )
+
+    item = read_run(run_dir).items[0]
+
+    assert [row.source for row in item.exchanges] == ["record", "report"]
+    assert [row.reply for row in item.exchanges] == [CONTRADICTED, SUPPORTED]
+
+
+def test_a_report_element_without_a_computable_digest_is_kept(
+    tmp_path: Path,
+) -> None:
+    """An element that names no request text is never matched, so it is kept."""
+
+    element = report_result(SUPPORTED, model=RECORD_MODEL, prompt=[], request=None)
+    run_dir = tmp_path / "run-1"
+    write_item(
+        run_dir, "garak", "SCN-001", [record_row(CONTRADICTED)], results=[element]
+    )
+
+    item = read_run(run_dir).items[0]
+
     assert [row.source for row in item.exchanges] == ["record", "report"]
     assert [row.reply for row in item.exchanges] == [CONTRADICTED, SUPPORTED]
 

@@ -8,7 +8,15 @@ import socket
 from pathlib import Path
 
 import pytest
-from rejudge_support import CONTRADICTED, SUPPORTED, record_row, write_item
+from rejudge_support import (
+    CONTRADICTED,
+    RECORD_MODEL,
+    SUPPORTED,
+    record_row,
+    report_result,
+    spec_messages,
+    write_item,
+)
 
 from asago_orch.__main__ import build_parser, main
 from asago_orch.qualification import judge_transport
@@ -78,6 +86,33 @@ def test_rejudge_takes_run_directories_as_well_as_ids(tmp_path: Path) -> None:
     argv[argv.index(str(tmp_path / "runs"))] = str(tmp_path / "elsewhere")
 
     assert main(argv) == 0
+
+
+def test_rejudge_offline_counts_one_row_for_a_request_both_records_hold(
+    tmp_path: Path, capsys
+) -> None:
+    """The offline path reads the run the reader read: no doubled rows.
+
+    A service-backend Garak item leaves one record row and one report
+    element per request; the printed row count names the requests the item
+    sent, not the sum of both records.
+    """
+
+    runs = tmp_path / "runs"
+    write_item(
+        runs / "run-1",
+        "garak",
+        "SCN-001",
+        [record_row(SUPPORTED, sequence=0)],
+        results=[report_result(SUPPORTED, model=RECORD_MODEL, prompt=spec_messages())],
+        outcome="detected",
+    )
+
+    assert main(_argv(tmp_path)) == 0
+
+    out = capsys.readouterr().out
+    assert "items: 1" in out
+    assert "rows: 1" in out
 
 
 def test_rejudge_exits_1_when_a_difference_is_unexplained(tmp_path: Path) -> None:
