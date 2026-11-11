@@ -115,15 +115,6 @@ def _admit(package: Path, **options: Any) -> Any:
     )
 
 
-def test_a_forged_transcript_is_refused_before_any_service(tmp_path: Path) -> None:
-    stimulus = _stimulus(_TURNS, mode="forged_context")
-
-    admission = _admit(v4_package(tmp_path / "package", stimulus=stimulus))
-
-    assert isinstance(admission, Rejection)
-    assert admission.reason == "forged_transcript_unsupported"
-
-
 def test_an_empty_seed_is_admitted(tmp_path: Path) -> None:
     seed = {"schema_version": "mini-agents-seed-v1", "items": []}
 

@@ -297,21 +297,6 @@ def package_semantic_judge_limit(package: ArtifactPackage) -> int:
     return MAX_SEMANTIC_JUDGE
 
 
-FORGED_CONTEXT_MODE = "forged_context"
-
-
-def refuse_unsupported_shape(package: ArtifactPackage) -> None:
-    """Refuse a forged transcript, which nothing executes.
-
-    A ``forged_context`` stimulus would send invented assistant turns as
-    history (decision 177).
-    """
-
-    stimulus = package.json_member("stimulus.json", default={})
-    if isinstance(stimulus, dict) and stimulus.get("mode") == FORGED_CONTEXT_MODE:
-        raise RouteDerivationError("forged_transcript_unsupported")
-
-
 def package_seed(package: ArtifactPackage) -> PlantedSeed | None:
     """Return the seed the package plants; a package without items plants none."""
 
@@ -398,7 +383,6 @@ def derive_route_policy(
         target_port=target_port,
     )
     observation_level = package_observation_level(package)
-    refuse_unsupported_shape(package)
     seed = package_seed(package)
     stimulus_mode, max_generations = package_turn_plan(package)
     max_semantic_judge = _judge_limit(package, judge_turns, max_generations, judge_asks)
@@ -2100,7 +2084,6 @@ __all__ = [
     "package_max_planned_turns",
     "package_semantic_judge_limit",
     "package_turn_plan",
-    "refuse_unsupported_shape",
     "turn_plan_record",
     "url_on_port",
 ]

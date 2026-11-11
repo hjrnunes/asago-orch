@@ -31,7 +31,6 @@ def test_it_lists_the_deliveries_orch_executes_and_no_planted_item() -> None:
 
     assert delivery == ["direct_user_message", "sequential_user_turns"]
     assert "planted_item" not in delivery
-    assert "forged_context" not in delivery
 
 
 def test_it_bounds_the_planned_turns_below_the_run_turn_limit() -> None:

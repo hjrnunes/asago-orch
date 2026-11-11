@@ -2313,7 +2313,6 @@ is `single`.
 | --- | --- |
 | `single` | Sends `history` and `user_text` as one Responses request, as before; the receipt has no turn fields. |
 | `sequential` | Sends one request per user turn, in order, with the target's real replies in between (Garak and MiDojo). |
-| `forged_context` | Refuses the package before any service starts: capability gap `forged_transcript_unsupported`. |
 
 A `sequential` stimulus lists its earlier user turns in `history` (each with
 `role: user`) and its last turn in `user_text`; `turn_count` must equal
@@ -2330,9 +2329,8 @@ A capability gap has two sources, and they differ in outcome:
 | The adapter (`adapt`) | `compile` exits 3: the tool cannot express the package. | A `capability_gap` item in `adapt` and `execute`. No stage fails; `execute` runs nothing for the package. |
 | The launcher preflight | The package is refused before services start. | An `execute` item failure with the rejection reason from `preflight.json`; the `execute` stage then fails and the run stops. |
 
-The launcher keeps its own refusals (for example `forged_transcript_unsupported`
-and `turn_count_unsupported`) because they depend on the target runtime, which
-`adapt` does not see.
+The launcher keeps its own refusals (for example `turn_count_unsupported`)
+because they depend on the target runtime, which `adapt` does not see.
 
 Garak's `SequentialInjection` probe runs every turn in one Garak process:
 
