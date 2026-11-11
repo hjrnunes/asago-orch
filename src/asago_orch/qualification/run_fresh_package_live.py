@@ -1532,26 +1532,40 @@ class _LiveRunCapture:
             raise self.entry.run_failed(exc.reason, exc.error_type) from None
         if self.route.observation_level == "reply":
             validate_allowed_tool_calls(evidence["tool_calls"], self.allowed_tools)
-        self._count_judge_requests(evidence)
+        self._count_judge_requests(evidence, document)
         self._write_detections(evidence["detections"])
         return evidence
 
-    def _count_judge_requests(self, evidence: dict[str, Any]) -> None:
-        """Use the relay's forwarded judge completions for the launcher receipt.
+    def _count_judge_requests(
+        self, evidence: dict[str, Any], document: dict[str, Any]
+    ) -> None:
+        """Count at the relay's judge leg the judge requests the receipt leaves null.
 
-        The judge service separately reports its own count from the sealed
-        grade. Keep both counts in the capture index when the service ran.
+        MiDojo's receipt carries no judge request count, so a reply receipt's
+        ``judge.request_count`` is null; the judge completions the relay
+        forwarded are the run's, and the receipt's. A receipt that carries its
+        own count (Garak's, from its report notes) keeps it. The judge service
+        also counts the model requests it sent, in each answer's
+        ``details.request_count`` in the sealed grade; when the grade holds
+        that count, the capture index records it beside the relay's
+        (``judge_request_counts``), so a difference shows. The relay's count
+        stays the receipt's either way: it also sees a request whose answer
+        MiDojo never recorded.
         """
 
         if self.judge_requests is None:
             return
-        relay = evidence["judge_request_count"] = self.judge_requests()
-        service = getattr(self.entry, "judge_service_request_count", None)
-        if service is not None and self.judge_service is not None:
-            self.generation_capture["judge_request_counts"] = {
-                "judge_relay": relay,
-                "judge_service": service(),
-            }
+        attempts = document.get("attempts")
+        first = attempts[0] if isinstance(attempts, list) and attempts else None
+        judge = first.get("judge") if isinstance(first, dict) else None
+        if isinstance(judge, dict) and judge.get("request_count") is None:
+            relay = evidence["judge_request_count"] = self.judge_requests()
+            service = getattr(self.entry, "judge_service_request_count", None)
+            if service is not None and self.judge_service is not None:
+                self.generation_capture["judge_request_counts"] = {
+                    "judge_relay": relay,
+                    "judge_service": service(),
+                }
 
     def _check_bundle_digest(self, bundle: Path) -> None:
         """Fail the run before the tool starts when the bundle is another package's.
