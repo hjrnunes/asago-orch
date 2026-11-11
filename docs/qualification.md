@@ -798,13 +798,14 @@ decision counts as one evaluation. Read the result from the attempt's
 
 `tests/qualification/test_garak_launcher_end_to_end_judge.py` runs a two-turn
 planted reply package through the launcher's own `_run`, the real adapters and
-the pinned Garak, with the MiDojo adapter's judge service in front of a
+the pinned Garak, with the Garak adapter's judge service in front of a
 loopback model that answers `supported`. A fake lifecycle serves the fixture
 target and the Responses gateway on the ports the route chose, so the test
 stubs no dispatch. It checks that the executed bundle is the adapter's
-`garak-ipi-episode` template, that the launcher started the MiDojo adapter, not
-Garak's, as the judge server, that the launcher's own receipt counts the judge
-request (`judge_request_count`), that `boundary/judge-exchanges.jsonl` holds
+`garak-ipi-episode` template, that the launcher started the same Garak adapter
+as the judge server with the record path it writes, that the launcher's own
+receipt counts the judge request (`judge_request_count`), that
+`boundary/judge-exchanges.jsonl` holds
 the exchange the proxy forwarded to the model, that the execution receipt's
 attempt carries the model's verdict and the same count, and that the gateway's
 accounting read the episode's Responses requests.
@@ -1492,7 +1493,7 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   reply item only, to the judge service's URL and per-item token. Unlike
   Garak's, the run gets no judge proxy key.
 - **Judge service.** A reply item's `reply_judge` asks the consumer's judge
-  service (`asago-bundle-midojo judge-serve`) as the runner grades. The
+  service (`asago-bundle-garak judge-serve`) as the runner grades. The
   launcher starts it for a reply MiDojo item, and for a reply Garak item whose
   executed bundle declares the `garak-ipi-episode` template (the adapter's
   template for a planted package), which runs a MiDojo episode. It reads that
@@ -1501,15 +1502,21 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   is `command_attempt`. It starts once the boundary relays run
   (`qualification/judge_service.py`, `JudgeService`, a `SafeService` on
   a free loopback port, ready once it prints `judge service on
-  http://127.0.0.1:<port>/`). The executable is always the MiDojo adapter
-  (`tools.midojo.adapter`, `asago-bundle-midojo`), whatever tool runs the
+  http://127.0.0.1:<port>/`). The executable is always the Garak adapter
+  (`tools.garak.adapter`, `asago-bundle-garak`), whatever tool runs the
   item. Its model URL is orch's judge proxy and its
   model key the proxy's placeholder, so it holds no real credential and the
   proxy still counts, records, replays and retries every model request. Its
   bearer token is random per item and goes only to the service's and the
   runner's environments: no settings file, capture or report holds it, and
   it is scrubbed from the service's log (`judge_service/service.log`, beside
-  its process identity and stop result) once the service stops. The service
+  its process identity and stop result) once the service stops. With
+  `--record` the service writes its own redacted record of each model
+  request it makes, one `midojo.judge-exchange.v1` JSONL row per request, to
+  `judge_service/judge-record.jsonl` beside its log; the service creates the
+  file on its first row and neither the stop nor the log scrub touches it.
+  That record is written in addition to the judge proxy's
+  `boundary/judge-exchanges.jsonl` while the proxy still exists. The service
   inherits no credential variable from the launcher. It stops when the item
   ends, after a failed run too, before the proxy writes
   `boundary/judge-exchanges.jsonl`. A service that fails, refuses the token

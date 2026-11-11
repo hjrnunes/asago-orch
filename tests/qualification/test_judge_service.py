@@ -1,13 +1,13 @@
-"""The judge service a reply MiDojo item's grading asks: lifecycle and budget.
+"""The judge service a reply item's grading asks: lifecycle and budget.
 
 ``fake_judge_serve`` writes an executable that stands in for the consumer's
-``asago-bundle-midojo``: its ``judge-serve`` serves HTTP on the port it is
-given and prints the ready line, as the real one does. It also writes its
-token to its log, as a careless service might, so the scrub shows, and it
-records the environment it was started with when ``FAKE_JUDGE_RECORD`` names
-a file. ``FAKE_JUDGE_MODE`` ``exit`` exits 1 before it listens, and
-``silent`` listens without printing the ready line. Nothing leaves
-``127.0.0.1``.
+``asago-bundle-garak``: its ``judge-serve`` serves HTTP on the port it is
+given, prints the ready line, and writes one row to the record path its
+``--record`` names, as the real one does. It also writes its token to its
+log, as a careless service might, so the scrub shows, and it records the
+environment it was started with when ``FAKE_JUDGE_RECORD`` names a file.
+``FAKE_JUDGE_MODE`` ``exit`` exits 1 before it listens, and ``silent``
+listens without printing the ready line. Nothing leaves ``127.0.0.1``.
 """
 
 from __future__ import annotations
@@ -44,13 +44,17 @@ from asago_orch.qualification import run_fresh_package_live as fresh
 from asago_orch.qualification.boundary.judge_proxy import PLACEHOLDER_KEY, JudgeProxy
 from asago_orch.qualification.judge_service import (
     LOG_NAME,
+    RECORD_NAME,
     STATE_DIR,
     JudgeService,
     JudgeServiceError,
     judge_request_bound,
     judge_wait_seconds,
 )
-from asago_orch.qualification.safe_lifecycle import port_is_listening
+from asago_orch.qualification.safe_lifecycle import (
+    port_is_listening,
+    start_safe_service,
+)
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.receipts import classify
 
@@ -76,6 +80,11 @@ port = int(argv[argv.index("--port") + 1])
 record = os.environ.get("FAKE_JUDGE_RECORD")
 if record:
     Path(record).write_text(json.dumps(dict(os.environ)))
+# One recorded model request, as the real service writes: one JSONL row.
+row = json.dumps(
+    {"schema": "midojo.judge-exchange.v1", "sequence": 0, "model": "judge-model"}
+)
+Path(argv[argv.index("--record") + 1]).write_text(row + "\\n")
 sys.stderr.write("token " + os.environ.get("JUDGE_SERVICE_TOKEN", "") + "\\n")
 sys.stderr.flush()
 mode = os.environ.get("FAKE_JUDGE_MODE", "serve")
@@ -116,7 +125,7 @@ def fake_judge_serve(directory: Path) -> Path:
     """Write the stand-in for the consumer's adapter executable; return it."""
 
     directory.mkdir(parents=True, exist_ok=True)
-    path = directory / "asago-bundle-midojo"
+    path = directory / "asago-bundle-garak"
     path.write_text(f"#!{sys.executable}\n{FAKE_JUDGE_SERVE}", encoding="utf-8")
     path.chmod(0o755)
     return path
@@ -182,6 +191,100 @@ def test_each_service_gets_a_token_of_its_own(tmp_path: Path) -> None:
         assert first.endpoint is not None and second.endpoint is not None
         assert first.endpoint.token != second.endpoint.token
         assert len(first.endpoint.token) >= 32
+
+
+def test_the_start_command_names_the_record_path(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The service starts as ``<adapter> judge-serve --port <p> --record <path>``."""
+
+    started: list[list[str]] = []
+    real = start_safe_service
+
+    def start(service_record: Any, *, popen: Any, **options: Any) -> Any:
+        started.append(list(service_record.start))
+        return real(service_record, popen=popen, **options)
+
+    monkeypatch.setattr(judge_service, "start_safe_service", start)
+    judge = service(tmp_path)
+
+    with judge as running:
+        assert running.endpoint is not None
+
+    (command,) = started
+    assert command[0] == str(judge.adapter)
+    assert command[1:3] == ["judge-serve", "--port"]
+    assert int(command[3]) == _port(judge.endpoint.url)
+    assert command[4:6] == ["--record", str(judge.record_path)]
+
+
+def test_the_record_path_sits_beside_the_log_and_is_not_pre_created(
+    tmp_path: Path,
+) -> None:
+    """The record belongs to the state dir, and orch never pre-creates it.
+
+    Before the service starts, the run directory holds nothing: the state
+    directory and the record appear only when the service itself writes
+    them, and the file the stand-in wrote on its first row stays after the
+    stop, unchanged.
+    """
+
+    judge = service(tmp_path)
+
+    assert judge.record_path == tmp_path / "run" / STATE_DIR / RECORD_NAME
+    assert judge.record_path.parent == judge.state_dir
+    assert not (tmp_path / "run").exists()
+    with judge as running:
+        assert running.endpoint is not None
+        # The stand-in service wrote its one row while it ran.
+        assert judge.record_path.is_file()
+
+    row = json.loads(judge.record_path.read_text())
+    assert row["schema"] == "midojo.judge-exchange.v1"
+
+
+def test_the_environment_carries_no_credential_and_no_judge_url_or_token(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    record = tmp_path / "service-environment.json"
+    monkeypatch.setenv("FAKE_JUDGE_RECORD", str(record))
+    monkeypatch.setenv("OPENAI_API_KEY", "launcher-provider-key-0000")
+    monkeypatch.setenv("OPENAICOMPATIBLE_API_KEY", "launcher-model-key-0000")
+    monkeypatch.setenv("JUDGE_URL", "http://127.0.0.1:1/stale")
+    monkeypatch.setenv("JUDGE_TOKEN", "stale-judge-token-0000")
+    judge = service(tmp_path)
+
+    with judge as running:
+        assert running.endpoint is not None
+        seen = json.loads(record.read_text())
+
+    assert seen["OPENAICOMPATIBLE_API_KEY"] == PLACEHOLDER_KEY
+    assert seen["JUDGE_SERVICE_TOKEN"] == judge._token
+    assert not {
+        "OPENAI_API_KEY",
+        "JUDGE_URL",
+        "JUDGE_TOKEN",
+    } & set(seen)
+    assert "launcher-model-key-0000" not in record.read_text()
+
+
+def test_the_record_survives_the_stop_and_the_log_scrub(
+    tmp_path: Path,
+) -> None:
+    """The service's own redacted output stays as the service wrote it."""
+
+    judge = service(tmp_path)
+    row = b'{"schema": "midojo.judge-exchange.v1", "sequence": 0}\n'
+
+    with judge as running:
+        assert running.endpoint is not None
+        judge.record_path.parent.mkdir(parents=True, exist_ok=True)
+        judge.record_path.write_bytes(row)
+
+    assert judge.record_path.read_bytes() == row
+    # The scrub rewrote only the log, never the record beside it.
+    assert b"token <redacted>" in judge.log_path.read_bytes()
+    assert judge.stop_result is not None and judge.stop_result["complete"] is True
 
 
 def test_the_service_takes_no_excluded_port(
@@ -320,15 +423,15 @@ class _Events:
 def _adapters(tmp_path: Path) -> dict[str, Path]:
     """Return the adapter each tool resolves to.
 
-    MiDojo's is the stand-in ``judge-serve`` the service runs; Garak's is a
+    Garak's is the stand-in ``judge-serve`` the service runs; MiDojo's is a
     path nothing runs, because the launcher's dispatch is faked. Naming them
     apart is what shows which one the service was started from.
     """
 
     consumer = tmp_path / "consumer"
     return {
-        "midojo": fake_judge_serve(consumer),
-        "garak": consumer / "asago-bundle-garak",
+        "garak": fake_judge_serve(consumer),
+        "midojo": consumer / "asago-bundle-midojo",
     }
 
 
@@ -497,15 +600,15 @@ def test_a_judge_profile_gives_the_service_the_judge_model(
     }
 
 
-def test_a_planted_reply_garak_item_runs_the_midojo_adapter_service(
+def test_a_planted_reply_garak_item_runs_the_garak_adapter_service(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """A planted Garak item's grading asks the service MiDojo's adapter serves.
+    """A planted Garak item's grading asks the service the Garak adapter serves.
 
     The consumer compiles a planted package to Garak's ``garak-ipi-episode``
-    template, which runs a MiDojo episode, so a reply item's grading needs
-    MiDojo's judge service: the service runs ``tools.midojo.adapter``, not the
-    Garak adapter that runs the item.
+    template, which runs a MiDojo episode, so a reply item's grading needs the
+    judge service: the service runs ``tools.garak.adapter``, the same adapter
+    that runs the item.
     """
 
     spy, events = _Spy(monkeypatch), _Events(monkeypatch)
@@ -535,8 +638,8 @@ def test_a_planted_reply_garak_item_runs_the_midojo_adapter_service(
     assert listening is True
     (judge,) = events.services
     adapters = _adapters(tmp_path)
-    assert judge.adapter == adapters["midojo"]
-    assert judge.adapter != adapters["garak"]
+    assert judge.adapter == adapters["garak"]
+    assert judge.adapter != adapters["midojo"]
     # Its model is the boundary's judge proxy, with the proxy's placeholder key.
     assert judge.model_url.startswith("http://127.0.0.1:")
     assert judge.model_key == PLACEHOLDER_KEY
@@ -556,7 +659,7 @@ def test_a_garak_reply_item_whose_bundle_is_not_the_episode_starts_no_service(
     """The executed bundle, not the package's delivery, chooses the service.
 
     A planted Garak package compiles to ``garak-ipi-episode``, so its reply
-    claim needs MiDojo's judge service. A package whose compiled template
+    claim needs the judge service. A package whose compiled template
     declares another template (or none) runs a plain Garak probe that grades
     through the judge proxy inside Garak, whatever its delivery says.
     """
@@ -580,8 +683,8 @@ def test_a_garak_reply_item_whose_bundle_is_the_episode_starts_one_service(
     """The compiled ``garak-ipi-episode`` template is what needs the service.
 
     The adapt stage compiles the template before the launcher runs and passes
-    it on; the launcher starts MiDojo's judge service for the reply claim
-    even though the package's stimulus names no delivery.
+    it on; the launcher starts the Garak adapter's judge service for the reply
+    claim even though the package's stimulus names no delivery.
     """
 
     spy, events = _Spy(monkeypatch), _Events(monkeypatch)
@@ -592,7 +695,7 @@ def test_a_garak_reply_item_whose_bundle_is_the_episode_starts_one_service(
 
     (judge,) = events.services
     adapters = _adapters(tmp_path)
-    assert judge.adapter == adapters["midojo"]
+    assert judge.adapter == adapters["garak"]
     assert events.events == ["start", "stop", "write_exchanges"]
     (options,) = spy.capture_options
     assert options["judge_service"] is not None

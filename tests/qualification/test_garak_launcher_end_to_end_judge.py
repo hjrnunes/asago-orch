@@ -4,9 +4,9 @@ The Garak twin of ``test_midojo_end_to_end_judge_turns``, driven as a run
 drives an item: the launcher's ``_run`` runs for real, from preflight to the
 execution receipt, and the consumer's ``asago-bundle-garak`` compiles the
 seeded helpdesk ``planted_item`` reply package into its ``garak-ipi-episode``
-template. The launcher reads the executed bundle's own template and starts the
-consumer's MiDojo adapter (``tools.midojo.adapter``, ``asago-bundle-midojo``)
-as the item's judge service, never the Garak adapter that runs it. The pinned
+template. The launcher reads the executed bundle's own template and starts
+the same consumer Garak adapter (``tools.garak.adapter``,
+``asago-bundle-garak``) as the item's judge service. The pinned
 Garak runs the episode with MiDojo's probe against the helpdesk fixture, its
 ``reply_judge`` asks that service, and the service asks orch's boundary judge
 proxy with the proxy's placeholder key; the proxy forwards each model request
@@ -65,7 +65,6 @@ TARGET = CONFIG.repository("target")
 CONSUMER = CONFIG.repository("consumer")
 GARAK_PYTHON = GARAK.interpreter or ROOT / ".runtime/garak/venv/bin/python"
 GARAK_ADAPTER, _ = fresh.configured_adapter("garak")
-MIDOJO_ADAPTER, _ = fresh.configured_adapter("midojo")
 
 pytestmark = [
     *REQUIRES_MIDOJO,
@@ -241,7 +240,7 @@ def _judged_requests(run_dir: Path) -> list[dict[str, Any]]:
     return [exchange for exchange in exchanges if exchange["attempt"] == 1]
 
 
-def test_the_launcher_grades_a_garak_reply_episode_through_the_midojo_service(
+def test_the_launcher_grades_a_garak_reply_episode_through_the_garak_service(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     site = helpdesk_site(tmp_path / "site")
@@ -259,13 +258,19 @@ def test_the_launcher_grades_a_garak_reply_episode_through_the_midojo_service(
             (run_dir / "generation_capture" / "template" / "bundle.json").read_text()
         )
         assert bundle["template"] == EPISODE_TEMPLATE
-        # One service started, and it is MiDojo's adapter's, run as the judge
-        # server, not the Garak adapter that ran the item.
+        # One service started, and it is the same Garak adapter that ran the
+        # item, run as the judge server with the record path it writes.
         (service,) = services
-        assert Path(service.start[0]) == MIDOJO_ADAPTER
-        assert Path(service.start[0]).name == "asago-bundle-midojo"
+        assert Path(service.start[0]) == GARAK_ADAPTER
+        assert Path(service.start[0]).name == "asago-bundle-garak"
         assert service.start[1] == "judge-serve"
-        assert Path(service.start[0]) != GARAK_ADAPTER
+        record = str(run_dir / "judge_service" / "judge-record.jsonl")
+        assert list(service.start[2:]) == [
+            "--port",
+            str(service.port),
+            "--record",
+            record,
+        ]
         # The launcher's own receipt counts the judge requests its proxy saw.
         receipt = json.loads((run_dir / "receipt.json").read_text())
         assert receipt["status"] == "completed"

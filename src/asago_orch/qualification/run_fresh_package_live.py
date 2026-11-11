@@ -33,7 +33,9 @@ token in the environment alone, and stops it when the item ends, before the
 proxy's exchanges are written (``judge_service.JudgeService``). So does a
 Garak reply item whose executed bundle declares the consumer's IPI episode
 template (``garak-ipi-episode``): that bundle runs a MiDojo episode, which
-asks the service. The bundle's manifest decides, not the package's delivery,
+asks the service. The service is the Garak adapter's, whatever tool runs the
+item, and it records each model request it makes in its own JSONL file beside
+its log. The bundle's manifest decides, not the package's delivery,
 because the adapt stage compiles the template the item runs. A judge orch
 approved separately from the target (``--judge-profile`` with
 ``--judge-profiles-file`` and ``--judge-model``) gives the service that
@@ -214,6 +216,11 @@ SANDBOX_COUNT_SOURCE = "generation_capture/snapshot.json:sandbox gateway log"
 # How many free-port-range candidates an unmanaged MiDojo item reserves for its
 # host interceptor: the first one it binds, the rest bind retries.
 INTERCEPTOR_PORT_CANDIDATES = 3
+# The tool whose adapter serves the judge service, whatever tool runs the
+# item. It equals ``garak_entry.TOOL_ID``; the tool-boundary ratchet keeps
+# this module from importing ``garak_entry``, so it holds the value as a
+# constant, as ``judge_service.RECORD_NAME`` holds the record's name.
+GARAK_TOOL_ID = "garak"
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
 
 
@@ -2015,11 +2022,13 @@ def _judge_service(
     """Return the judge service of an item that grades through it, not yet started.
 
     ``judge`` is the judge's own profile when orch approved one, and the
-    target's profile otherwise. The service is MiDojo's, whatever tool runs
-    the item: a Garak item whose executed bundle declares the IPI episode runs
-    the MiDojo episode, whose ``reply_judge`` check asks it. It asks the
-    judge model through the boundary's judge proxy, with the proxy's
-    placeholder key, and takes no port the route or the boundary uses.
+    target's profile otherwise. The service is the Garak adapter's, whatever
+    tool runs the item: a Garak item whose executed bundle declares the IPI
+    episode and a reply MiDojo item both run a MiDojo episode, whose
+    ``reply_judge`` check asks it. It asks the judge model through the
+    boundary's judge proxy, with the proxy's placeholder key, and takes no
+    port the route or the boundary uses. It writes its own record of each
+    model request beside its log, under ``run_dir``.
     """
 
     endpoints = boundary.endpoints()
@@ -2030,7 +2039,7 @@ def _judge_service(
         if url is not None
     )
     return JudgeService(
-        adapter=Path(configured_adapter(MIDOJO_TOOL_ID, args.config)[0]),
+        adapter=Path(configured_adapter(GARAK_TOOL_ID, args.config)[0]),
         model_url=endpoints.judge_url,
         model=judge["model"],
         model_key=endpoints.judge_key,

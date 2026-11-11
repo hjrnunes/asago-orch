@@ -827,6 +827,11 @@ without one of them. `--out` is required unless you pass `--dry-run`.
 
 - **Input.** An item's rows are in
   `runs/<run-id>/stages/execute/output/<tool>/<scenario>/boundary/judge-exchanges.jsonl`.
+  The judge service the launcher starts from the Garak adapter also writes its
+  own redacted record of each model request it makes, one
+  `midojo.judge-exchange.v1` JSONL row per request, to
+  `runs/<run-id>/stages/execute/output/<tool>/<scenario>/judge_service/judge-record.jsonl`
+  beside its log, in addition to the proxy's file.
   The recorded verdict is `attempts[0].result.outcome` in the item's
   `execution-receipt.json`, mapped through
   `asago_injection_spec.sealed.JUDGE_VERDICTS`: detected becomes supported,
