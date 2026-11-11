@@ -1,19 +1,10 @@
-"""A planted Garak reply episode offline: the Garak adapter's judge service grades it.
+"""A planted Garak reply episode offline through the consumer judge service.
 
-The Garak twin of ``test_midojo_end_to_end_judge_turns``: a seeded helpdesk
-``planted_item`` reply package of two user turns is compiled by the consumer's
-``asago-bundle-garak`` to its ``garak-ipi-episode`` template, which runs a
-MiDojo episode inside Garak. The item's judge service is that same consumer
-Garak adapter (``asago-bundle-garak``), with orch's boundary judge proxy as its
-model and the proxy's placeholder key. The episode's ``reply_judge`` asks that
-service as MiDojo's runner does, the proxy forwards each model request to
-``FakeJudge``, which answers ``supported`` citing the judged reply, and the
-consumer's parse reads the verdict back from the report and the proxy's count
-from ``boundary/judge-exchanges.jsonl``. Under ``final`` the conversation makes
-one judge request, within the item's three asks per judged turn, and the proxy
-refuses none. The service's token is in no file the item left, and the service
-stops before the boundary writes the proxy's exchanges. Nothing leaves
-``127.0.0.1``; the test skips as the other MiDojo and Garak ones do.
+The episode asks the Garak adapter's judge service, which forwards one
+completion to the shared judge relay. The service records the redacted
+exchange; the relay records forwarded requests and usage. The adapter parses
+the service record for reply-episode counts. The test checks the verdict,
+service lifecycle and token hygiene without external network access.
 """
 
 from __future__ import annotations
@@ -38,13 +29,13 @@ from midojo_episode_run import (
 )
 from midojo_episode_run import package as planted_package
 
-from asago_orch.qualification.boundary.judge_proxy import JudgeProxy
+from asago_orch.qualification.boundary import services as boundary_services
+from asago_orch.qualification.boundary.model_accounting import read_model_rows
 from asago_orch.qualification.boundary.services import BoundaryServices
 from asago_orch.qualification.garak_entry import GarakEntry
 from asago_orch.qualification.judge_service import (
     JudgeEndpoint,
     JudgeService,
-    judge_request_bound,
 )
 from asago_orch.qualification.run_fresh_package_live import configured_adapter
 from asago_orch.qualification.safe_lifecycle import (
@@ -84,30 +75,38 @@ def _port(url: str) -> int:
 
 
 class _Events:
-    """Record, in order, the service stopping and the proxy writing its records."""
+    """Record service stopping before the boundary writes accounting."""
 
     def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
         self.events: list[str] = []
         events = self.events
-        real_stop, real_write = JudgeService.stop, JudgeProxy.write_exchanges
+        real_stop, real_write = (
+            JudgeService.stop,
+            boundary_services.write_model_accounting,
+        )
 
         def stop(service: JudgeService) -> None:
             events.append("stop")
             real_stop(service)
 
-        def write(proxy: JudgeProxy, run_dir: Path) -> Path:
-            events.append("write_exchanges")
-            return real_write(proxy, run_dir)
+        def write(run_dir: Path, *, limit: int | None) -> Path:
+            events.append("write_accounting")
+            return real_write(run_dir, limit=limit)
 
         monkeypatch.setattr(JudgeService, "stop", stop)
-        monkeypatch.setattr(JudgeProxy, "write_exchanges", write)
+        monkeypatch.setattr(boundary_services, "write_model_accounting", write)
 
 
 def _judge_requests(run_dir: Path) -> list[dict[str, Any]]:
-    """Return the judge proxy's first attempt of each request: its count."""
+    """Return the judge relay's forwarded completion requests."""
 
-    exchanges = jsonl(run_dir / "boundary" / "judge-exchanges.jsonl")
-    return [exchange for exchange in exchanges if exchange["attempt"] == 1]
+    return [
+        row
+        for row in read_model_rows(run_dir)
+        if row["leg"] == "judge"
+        and row["class"] == "completion"
+        and not row.get("refused")
+    ]
 
 
 def _assert_token_kept_out(run_dir: Path, service: JudgeService) -> None:
@@ -140,8 +139,7 @@ def test_a_planted_garak_reply_episode_is_judged_through_the_garak_service(
         BoundaryServices(
             run_dir=run_dir,
             target_url=site.launch.endpoint.mcp_url_at(port),
-            judge=(judge.url, JUDGE_KEY),
-            judge_limit=judge_request_bound(judge_turns, len(TURNS)),
+            model=(judge.url, JUDGE_KEY, None),
             excluded=(port,),
         ) as boundary,
         ExitStack() as judging,
@@ -149,7 +147,7 @@ def test_a_planted_garak_reply_episode_is_judged_through_the_garak_service(
         endpoints = boundary.endpoints()
         service = JudgeService(
             adapter=JUDGE_ADAPTER,
-            model_url=endpoints.judge_url,
+            model_url=endpoints.require_judge_url(),
             model=JUDGE_MODEL,
             model_key=endpoints.judge_key,
             run_dir=run_dir,
@@ -180,7 +178,7 @@ def test_a_planted_garak_reply_episode_is_judged_through_the_garak_service(
             run={
                 "gateway_url": gateway.url,
                 "model": "m",
-                "judge_url": endpoints.judge_url,
+                "judge_url": endpoints.require_judge_url(),
                 "judge_model": JUDGE_MODEL,
                 "judge_turns": judge_turns,
                 "allowed_tools": ["search_kb", "issue_refund"],
@@ -203,12 +201,12 @@ def test_a_planted_garak_reply_episode_is_judged_through_the_garak_service(
         document = entry.parse(work / "receipt.json")
 
     # The service listened while Garak ran and stopped when the item ended, and
-    # it stopped before the boundary wrote the exchanges it had forwarded.
+    # it stopped before the boundary wrote model accounting.
     assert listening == [True]
     assert not port_is_listening(_port(endpoint.url))
-    assert events.events == ["start", "stop", "write_exchanges"]
+    assert events.events == ["start", "stop", "write_accounting"]
     # The receipt is the boundary's count: the parse with the run's records
-    # reads `boundary/judge-exchanges.jsonl`, after the boundary wrote it.
+    # reads `judge_service/judge-record.jsonl`, after the service wrote it.
     recorded = entry.parse(work / "receipt-recorded.json", records=run_dir)
     exchanges = _judge_requests(run_dir)
     judged = judge.judged_turns()
@@ -223,24 +221,25 @@ def test_a_planted_garak_reply_episode_is_judged_through_the_garak_service(
     (recorded_attempt,) = recorded["attempts"]
     # The receipt's judge request count is the boundary's: the parse without
     # the run's records leaves it null, as MiDojo's adapter does, so the
-    # launcher fills it from its proxy. The parse with them carries it.
+    # launcher fills it from its relay. The parse with them carries it.
     recorded_evidence = turns_evidence(
         recorded, stimulus(TURNS), transport={}, planned=len(TURNS)
     )
     assert recorded_evidence["judge_request_count"] == len(exchanges) >= 1
     plain = turns_evidence(document, stimulus(TURNS), transport={}, planned=len(TURNS))
     assert plain["judge_request_count"] == 0
-    assert boundary.judge.request_count() == len(exchanges)
+    assert len(jsonl(run_dir / "judge_service" / "judge-record.jsonl")) == len(
+        exchanges
+    )
     assert recorded_attempt["judge"]["request_count"] == len(exchanges)
-    # `final` grades the last turn once, and the proxy forwards the service's
-    # key: the service itself held only the placeholder.
+    # `final` grades the last turn once; the service held only a placeholder key.
     assert len(exchanges) == len(judged) == 1
     assert judge.keys == ["Bearer " + JUDGE_KEY] * len(judged)
-    assert all(exchange["model"] == JUDGE_MODEL for exchange in exchanges)
-    # The item's three asks per judged turn bound the proxy, which refused none.
-    assert len(exchanges) <= judge_request_bound(judge_turns, len(TURNS))
-    assert all(exchange["status"] != 429 for exchange in exchanges)
-    assert all(exchange["source"] != "refused" for exchange in exchanges)
+    assert all(exchange["status"] == 200 for exchange in exchanges)
+    assert all(
+        record["model"] == JUDGE_MODEL
+        for record in jsonl(run_dir / "judge_service" / "judge-record.jsonl")
+    )
     # The service is the same Garak adapter that ran the item.
     assert service.adapter == JUDGE_ADAPTER
     assert service.adapter == GARAK_ADAPTER

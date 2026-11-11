@@ -174,7 +174,7 @@ def test_execute_gives_a_garak_reply_item_the_judge_wait_for_the_episode_templat
     A Garak reply item whose bundle is the MiDojo episode may wait for the
     judge service three times per judged turn, like MiDojo's, whether or not
     the package plants its item. A Garak reply item whose bundle declares
-    another template grades through the judge proxy inside Garak and keeps
+    another template grades through the judge relay inside Garak and keeps
     the stage's item timeout.
     """
 

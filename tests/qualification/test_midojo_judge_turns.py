@@ -1,23 +1,9 @@
-"""A sequential MiDojo reply item through the live launcher path, judge and failure.
+"""Test MiDojo judge-turn accounting through the live launcher path.
 
-``run_midojo_package`` runs one two-turn reply package the way
-``fake_live_run.run_package`` runs a Garak one: ``admit`` derives the route,
-``_LiveRunCapture`` dispatches the generation, and
-``execute_frozen_live_package`` runs with a fake lifecycle. The capture's
-entry is the real ``MidojoEntry`` over ``JudgingMidojoAdapter``, which stands
-in for the consumer's ``asago-bundle-midojo``: its compile fixes the judged
-turns it was given (``--judge-turns``), and its parse writes the receipt of a
-completed two-turn conversation, whose judge request count is null as the
-consumer's parse leaves it. The capture counts the judge requests at orch's
-boundary judge proxy instead: one under ``judge_turns: final``, one per turn
-under ``all``, twice that when MiDojo asks the judge service again without a
-blocked call, and three times that when it asks once more without an
-unfinished one, which the item's budget allows. The boundary the launcher
-runs, its judge proxy holding the route's cap, admits three such asks and
-refuses a fourth. The run phase is
-``fake_midojo``'s stand-in interpreter; nothing leaves the machine.
-Execute's part, the ``--judge-turns`` flag on a MiDojo item's launcher argv,
-is checked with ``test_execute``'s configuration.
+A stand-in adapter and interpreter produce a two-turn reply receipt. The
+capture's relay callback supplies forwarded judge completion counts. The judge
+ledger records each counted dispatch. A separate test checks that the shared
+model relay meter refuses requests after its run-wide cap.
 """
 
 from __future__ import annotations
@@ -47,15 +33,13 @@ from fake_live_run import (
     run_package,
 )
 from fake_midojo import FakeMidojoAdapter, fake_interpreter
+from judge_response import completion_body
 from test_execute import TARGET as USE_CASE
 from test_execute import _config, _settings_with
 from test_multi_turn import _stimulus, v4_package
 
 from asago_orch.qualification import run_fresh_package_live
-from asago_orch.qualification.boundary.judge_proxy import (
-    completion_body,
-    refused_requests,
-)
+from asago_orch.qualification.boundary.model_accounting import read_model_rows
 from asago_orch.qualification.boundary.services import (
     BoundaryEndpoints,
     BoundaryServices,
@@ -176,16 +160,13 @@ def run_midojo_package(
     judge_requests: int = 0,
     judge_service: JudgeEndpoint | None = None,
     entries: list[MidojoEntry] | None = None,
-    exchanges: list[dict[str, Any]] | None = None,
 ) -> tuple[dict[str, Any], Path]:
     """Execute the two-turn reply package with ``adapter``; return receipt and run.
 
-    ``judge_requests`` is what orch's boundary judge proxy counted, and
+    ``judge_requests`` stands in for the boundary relay's forwarded count, and
     ``judge_service`` the service the launcher started for the item. The
-    route is a MiDojo item's: three judge asks per judged turn, and the run
-    phase the launcher's. ``entries`` receives the item's entry, and
-    ``exchanges`` are what the judge proxy wrote, as the boundary writes them
-    before the launcher finishes the item.
+    route is a MiDojo item's, with the run phase the launcher's.
+    ``entries`` receives the item's entry.
     """
 
     package = v4_package(tmp_path / "package", stimulus=_stimulus(TURNS))
@@ -196,7 +177,6 @@ def run_midojo_package(
         read_only_operations=KLARNA_READ_ONLY,
         target_port=TARGET_PORT,
         judge_turns=judge_turns,
-        judge_asks=run_fresh_package_live._judge_asks("midojo"),
     )
     assert isinstance(admission, Admitted), admission
     target_url = loopback_target_url(admission.route.target_port)
@@ -268,11 +248,6 @@ def run_midojo_package(
         service_revisions={"downstream": "orch", "midojo": REVISION},
     )
     receipt = result.receipt
-    if exchanges is not None:
-        (run_dir / "boundary").mkdir()
-        (run_dir / "boundary" / "judge-exchanges.jsonl").write_text(
-            "".join(json.dumps(exchange) + "\n" for exchange in exchanges)
-        )
     run_fresh_package_live.finish_package(
         run_dir, receipt, capture, status=receipt["status"]
     )
@@ -310,22 +285,22 @@ def test_execute_passes_judge_turns_all_to_a_midojo_items_launcher(
 
 
 @pytest.mark.parametrize(
-    ("judge_turns", "requests", "budget"),
+    ("judge_turns", "requests"),
     [
-        ("final", 1, 3),
-        ("all", 2, 6),
+        ("final", 1),
+        ("all", 2),
         # MiDojo asked the service again without a blocked call: each judged
         # turn is asked about twice, within the budget.
-        ("final", 2, 3),
-        ("all", 4, 6),
+        ("final", 2),
+        ("all", 4),
         # And once more without an unfinished call: three times, MiDojo's
         # most, within the budget.
-        ("final", 3, 3),
-        ("all", 6, 6),
+        ("final", 3),
+        ("all", 6),
     ],
 )
-def test_a_midojo_reply_item_budgets_three_judge_requests_per_judged_turn(
-    tmp_path: Path, judge_turns: str, requests: int, budget: int
+def test_a_midojo_reply_item_counts_forwarded_requests_per_judged_turn(
+    tmp_path: Path, judge_turns: str, requests: int
 ) -> None:
     adapter = JudgingMidojoAdapter()
 
@@ -337,9 +312,8 @@ def test_a_midojo_reply_item_budgets_three_judge_requests_per_judged_turn(
     assert adapter.judge_turns == judge_turns
     assert receipt["status"] == "completed"
     assert receipt["live_dispatch"]["route"]["judge_turns"] == judge_turns
-    assert receipt["live_dispatch"]["limits"]["max_semantic_judge"] == budget
-    assert requests <= budget
-    # MiDojo's receipt counts no judge request; orch's judge proxy did.
+    assert "max_semantic_judge" not in receipt["live_dispatch"]["limits"]
+    # MiDojo's receipt counts no judge request; the relay callback does.
     assert receipt["live_dispatch"]["limits"]["semantic_judge"] == requests
     assert receipt["judge_request_count"] == requests
     assert len(receipt["judge_ledger"]["dispatches"]) == requests
@@ -379,7 +353,7 @@ def _three_asks(judged: int) -> dict[str, Any]:
 
 
 @pytest.mark.parametrize(("judge_turns", "judged"), [("final", 1), ("all", 2)])
-def test_a_run_with_a_blocked_and_an_unfinished_call_is_judged_within_the_cap(
+def test_a_run_with_a_blocked_and_an_unfinished_call_counts_three_asks(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_turns: str, judged: int
 ) -> None:
     monkeypatch.setenv("FAKE_MIDOJO_VERDICT", json.dumps(_three_asks(judged)))
@@ -394,14 +368,14 @@ def test_a_run_with_a_blocked_and_an_unfinished_call_is_judged_within_the_cap(
         entries=entries,
     )
 
-    # Three asks, each one request per judged turn: at the cap, not past it.
+    # Three asks, each one request per judged turn.
     limits = receipt["live_dispatch"]["limits"]
-    assert limits["semantic_judge"] == 3 * judged == limits["max_semantic_judge"]
+    assert limits["semantic_judge"] == 3 * judged
     assert "semantic_judge_refused" not in limits
     assert receipt["status"] == "completed"
     index = json.loads((run_dir / "generation-capture-index.json").read_text())
     assert index["judge_request_counts"] == {
-        "judge_proxy": 3 * judged,
+        "judge_relay": 3 * judged,
         "judge_service": 3 * judged,
     }
     assert item_record(run_dir)["detector_outcome"] == "detected"
@@ -415,7 +389,7 @@ def test_a_run_with_a_blocked_and_an_unfinished_call_is_judged_within_the_cap(
 
 
 @pytest.mark.parametrize(("service", "recorded"), [(2, 2), (1, 1), (None, None)])
-def test_the_judge_services_own_count_is_recorded_beside_the_proxys(
+def test_the_judge_services_own_count_is_recorded_beside_the_relays(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     service: int | None,
@@ -433,12 +407,12 @@ def test_the_judge_services_own_count_is_recorded_beside_the_proxys(
         judge_service=SERVICE,
     )
 
-    # The proxy's count is the receipt's, whatever the service says.
+    # The relay's count is the receipt's, whatever the service says.
     assert receipt["judge_request_count"] == 2
     assert receipt["live_dispatch"]["limits"]["semantic_judge"] == 2
     index = json.loads((run_dir / "generation-capture-index.json").read_text())
     assert index["judge_request_counts"] == {
-        "judge_proxy": 2,
+        "judge_relay": 2,
         "judge_service": recorded,
     }
     # The service's token reaches no record of the run.
@@ -466,7 +440,7 @@ def _ask(calls: list[str]) -> list[dict[str, str]]:
     return [{"role": "user", "content": json.dumps({"evidence": evidence})}]
 
 
-def test_a_midojo_items_judge_cap_admits_three_asks_and_refuses_a_fourth(
+def test_the_shared_model_cap_admits_three_judge_asks_and_refuses_a_fourth(
     tmp_path: Path,
 ) -> None:
     package = v4_package(tmp_path / "package", stimulus=_stimulus(TURNS))
@@ -477,22 +451,17 @@ def test_a_midojo_items_judge_cap_admits_three_asks_and_refuses_a_fourth(
         read_only_operations=KLARNA_READ_ONLY,
         target_port=TARGET_PORT,
         judge_turns="final",
-        judge_asks=run_fresh_package_live._judge_asks("midojo"),
     )
     assert isinstance(admission, Admitted), admission
-    cap = admission.route.max_semantic_judge
-    assert cap == 3
+    cap = 3
     provider = _Provider()
     run_dir = tmp_path / "run"
-    # The boundary the launcher runs: the judge proxy holds the route's cap
-    # and forwards through the model relay's judge leg, which has no cap.
+    # The shared meter caps all model requests, including the judge leg.
     boundary = BoundaryServices(
         run_dir=run_dir,
         target_url=None,
-        judge=None,
-        model=("https://provider.example.test/v1", "provider-key", None),
+        model=("https://provider.example.test/v1", "provider-key", cap),
         model_transport=httpx.MockTransport(provider),
-        judge_limit=cap,
     )
     # The judged turn as MiDojo asks about it: with every call, without the
     # blocked one, and without the blocked and the unfinished one.
@@ -504,43 +473,34 @@ def test_a_midojo_items_judge_cap_admits_three_asks_and_refuses_a_fourth(
     with boundary:
         endpoints = boundary.endpoints()
         judge = openai.OpenAI(
-            base_url=endpoints.judge_url, api_key=endpoints.judge_key, max_retries=0
+            base_url=endpoints.require_judge_url(),
+            api_key=endpoints.judge_key,
+            max_retries=0,
         )
         for messages in asks:
             judge.chat.completions.create(model=MODEL, messages=messages)
-        with pytest.raises(openai.RateLimitError, match="judge cap reached"):
+        with pytest.raises(openai.RateLimitError, match="model request cap"):
             judge.chat.completions.create(model=MODEL, messages=asks[0])
 
     # All three asks were admitted and reached the model, each once and as
-    # sent; the fourth reached neither the relay nor the model.
+    # sent; the fourth reached the relay but not the model.
     assert [json.loads(r.content)["messages"] for r in provider.requests] == asks
-    exchanges = [
-        json.loads(line)
-        for line in (run_dir / "boundary" / "judge-exchanges.jsonl")
-        .read_text()
-        .splitlines()
+    rows = read_model_rows(run_dir)
+    assert [(row["leg"], row["status"]) for row in rows] == [
+        ("judge", 200),
+        ("judge", 200),
+        ("judge", 200),
+        ("judge", 0),
     ]
-    assert [(e["source"], e["status"], e["attempt"]) for e in exchanges] == [
-        ("upstream", 200, 1),
-        ("upstream", 200, 1),
-        ("upstream", 200, 1),
-        ("refused", 429, 1),
-    ]
-    assert len({e["key"] for e in exchanges[:3]}) == 3
-    assert boundary.judge.request_count() == 3 == cap
-    assert refused_requests(run_dir) == 1
+    assert rows[-1]["refused"] is True
     accounting = json.loads(
         (run_dir / "boundary" / "model-accounting.json").read_text()
     )
-    assert (accounting["by_leg"]["judge"], accounting["refused"]) == (3, 0)
-
-
-def _exchange(source: str, status: int) -> dict[str, Any]:
-    return {"source": source, "status": status, "attempt": 1}
+    assert (accounting["by_leg"]["judge"], accounting["refused"]) == (3, 1)
 
 
 # MiDojo's reason for a reading whose service answer was unresolved: the
-# service answers so when the proxy refused its model request.
+# service answers so when the shared relay refused its model request.
 REFUSED_ASK = "the judge service left it unresolved (request sha256:00)"
 
 
@@ -554,25 +514,22 @@ REFUSED_ASK = "the judge service left it unresolved (request sha256:00)"
         (lambda document: unresolved(document, REFUSED_ASK), "inconclusive"),
     ],
 )
-def test_a_judge_request_the_proxy_refused_is_recorded_and_fails_nothing(
+def test_an_unresolved_judge_answer_keeps_the_outcome_inconclusive(
     tmp_path: Path, change: Any, outcome: str
 ) -> None:
-    exchanges = [_exchange("upstream", 200)] * 3 + [_exchange("refused", 429)]
-
     receipt, run_dir = run_midojo_package(
         tmp_path,
         JudgingMidojoAdapter(change=change),
         judge_requests=3,
         judge_service=SERVICE,
-        exchanges=exchanges,
     )
 
     limits = receipt["live_dispatch"]["limits"]
-    assert (limits["semantic_judge"], limits["max_semantic_judge"]) == (3, 3)
-    assert limits["semantic_judge_refused"] == 1
+    assert limits["semantic_judge"] == 3
+    assert "max_semantic_judge" not in limits
     assert receipt["status"] == "completed"
     written = json.loads((run_dir / "receipt.json").read_text())
-    assert written["live_dispatch"]["limits"]["semantic_judge_refused"] == 1
+    assert "semantic_judge_refused" not in written["live_dispatch"]["limits"]
     record = item_record(run_dir)
     assert record["execution_status"] == "completed"
     assert record["detector_outcome"] == outcome

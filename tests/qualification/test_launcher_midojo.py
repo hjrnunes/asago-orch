@@ -380,7 +380,6 @@ def test_the_judge_service_keeps_clear_of_every_boundary_listener(
     with BoundaryServices(
         run_dir=tmp_path,
         target_url="http://127.0.0.1:8892/sse",
-        judge=None,
         model=("https://gateway.example.test/v1", "gateway-credential-0000", None),
     ) as boundary:
         service = fresh._judge_service(
@@ -393,7 +392,7 @@ def test_the_judge_service_keeps_clear_of_every_boundary_listener(
 
     assert resolved == ["garak"]
     assert service.adapter == garak
-    assert set(service.excluded) == {1, 2, 18300, 18301, 18302, 18303}
+    assert set(service.excluded) == {1, 2, 18300, 18301, 18302}
 
 
 def test_a_midojo_only_configuration_cannot_run_the_judge_service(
@@ -424,7 +423,6 @@ def test_a_midojo_only_configuration_cannot_run_the_judge_service(
     with BoundaryServices(
         run_dir=tmp_path,
         target_url="http://127.0.0.1:8892/sse",
-        judge=None,
         model=("https://gateway.example.test/v1", "gateway-credential-0000", None),
     ) as boundary:
         with pytest.raises(ValueError, match="unknown tool 'garak'"):

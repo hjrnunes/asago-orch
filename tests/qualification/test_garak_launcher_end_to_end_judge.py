@@ -1,23 +1,9 @@
-"""A planted Garak reply episode through the launcher: the launcher's judge grades it.
+"""Run a planted Garak reply episode through the launcher and judge service.
 
-The Garak twin of ``test_midojo_end_to_end_judge_turns``, driven as a run
-drives an item: the launcher's ``_run`` runs for real, from preflight to the
-execution receipt, and the consumer's ``asago-bundle-garak`` compiles the
-seeded helpdesk ``planted_item`` reply package into its ``garak-ipi-episode``
-template. The launcher reads the executed bundle's own template and starts
-the same consumer Garak adapter (``tools.garak.adapter``,
-``asago-bundle-garak``) as the item's judge service. The pinned
-Garak runs the episode with MiDojo's probe against the helpdesk fixture, its
-``reply_judge`` asks that service, and the service asks orch's boundary judge
-proxy with the proxy's placeholder key; the proxy forwards each model request
-to ``FakeJudge``, a loopback chat-completions model that answers ``supported``
-citing the judged reply. A fake lifecycle serves the fixture target and the
-Responses gateway where the real one starts them, on the ports the route
-chose, so the launcher's gateway accounting reads the responses the episode
-made. The launcher's receipt carries the judge request count, the boundary
-keeps its ``judge-exchanges.jsonl``, and the execution receipt's attempt
-carries the scripted verdict. Nothing leaves ``127.0.0.1``; the test skips as
-the other MiDojo and Garak ones do.
+A fake lifecycle starts the fixture target and gateway on the route's ports.
+The consumer Garak adapter runs the episode and serves its judge; the relay
+forwards to a loopback model. The launcher counts forwarded judge completions,
+the service records exchanges, and the execution receipt carries the verdict.
 """
 
 from __future__ import annotations
@@ -48,6 +34,7 @@ from asago_orch.config import load_config
 from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import judge_service as judging
 from asago_orch.qualification import run_fresh_package_live as fresh
+from asago_orch.qualification.boundary.model_accounting import read_model_rows
 from asago_orch.qualification.safe_lifecycle import (
     SafeService,
     start_safe_service,
@@ -234,10 +221,15 @@ def _launch(
 
 
 def _judged_requests(run_dir: Path) -> list[dict[str, Any]]:
-    """Return the judge proxy's first attempt of each request: its count."""
+    """Return forwarded judge completions recorded by the relay."""
 
-    exchanges = jsonl(run_dir / "boundary" / "judge-exchanges.jsonl")
-    return [exchange for exchange in exchanges if exchange["attempt"] == 1]
+    return [
+        row
+        for row in read_model_rows(run_dir)
+        if row["leg"] == "judge"
+        and row["class"] == "completion"
+        and not row.get("refused")
+    ]
 
 
 def test_the_launcher_grades_a_garak_reply_episode_through_the_garak_service(
@@ -278,11 +270,10 @@ def test_the_launcher_grades_a_garak_reply_episode_through_the_garak_service(
         assert receipt["judge_request_count"] == len(exchanges) >= 1
         # The boundary kept the exchange, and the model was the profile's:
         # the proxy holds the key and forwards it.
-        recorded = jsonl(run_dir / "boundary" / "judge-exchanges.jsonl")
+        recorded = jsonl(run_dir / "judge_service" / "judge-record.jsonl")
         assert recorded
-        assert all(exchange["source"] == "upstream" for exchange in exchanges)
         assert all(exchange["status"] == 200 for exchange in exchanges)
-        assert all(exchange["model"] == MODEL for exchange in exchanges)
+        assert all(exchange["model"] == MODEL for exchange in recorded)
         judged = judge.judged_turns()
         assert judged == list(TURNS[-1:])
         assert judge.keys == [f"Bearer {JUDGE_KEY}"] * len(judged)

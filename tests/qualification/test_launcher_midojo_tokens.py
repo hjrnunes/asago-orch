@@ -2,8 +2,8 @@
 
 The launcher runs a MiDojo item as it runs any: the model relay starts in front
 of a local stub provider, the gateway receives the relay's gateway leg, and
-MiDojo's judge client receives the judge proxy, which forwards through the
-relay's judge leg. The dispatch is faked; it sends the requests MiDojo's run
+MiDojo's judge client receives the relay's judge leg. The dispatch is faked;
+it sends the requests MiDojo's run
 would send (the target agent's model through the gateway's endpoint, the judge
 through the judge URL with the judge profile's model), so the rows, the
 accounting and execute's item figures come from the real relay.
@@ -20,13 +20,13 @@ from typing import Any
 
 import openai
 import pytest
+from judge_response import completion_body
 from test_judge_service import fake_judge_serve
 from test_launcher_midojo import midojo_registered  # noqa: F401
 from test_run_fresh_package_live import _JUDGE, _arguments, _package, _patch_revision
 
 from asago_orch.qualification import frozen_live_dispatch
 from asago_orch.qualification import run_fresh_package_live as fresh
-from asago_orch.qualification.boundary.judge_proxy import completion_body
 from asago_orch.qualification.boundary.model_accounting import read_model_rows
 from asago_orch.qualification.frozen_live_dispatch import (
     FrozenLiveDispatch,

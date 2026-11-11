@@ -1,6 +1,6 @@
 """Every boundary listener binds a port the run's free-port range allows.
 
-The recording proxy, both model relays and the judge proxy run on
+The recording proxy and both model relays run on
 ``LoopbackService``. A live run whose range is ``18300-18399`` must show no
 listener outside it, so each service draws its port from
 ``select_free_port`` with the run's own exclusions and retries a port another
@@ -18,7 +18,6 @@ from urllib.parse import urlsplit
 import pytest
 
 from asago_orch.qualification.boundary import loopback as loopback_module
-from asago_orch.qualification.boundary.judge_proxy import JudgeProxy
 from asago_orch.qualification.boundary.loopback import (
     BIND_ATTEMPTS,
     LoopbackService,
@@ -137,10 +136,6 @@ def _recording_proxy(tmp_path: Path, excluded: tuple[int, ...]) -> Any:
     return McpRecordingProxy(MCP_URL, excluded=excluded)
 
 
-def _judge_proxy(tmp_path: Path, excluded: tuple[int, ...]) -> Any:
-    return JudgeProxy(excluded=excluded)
-
-
 def _model_relay(tmp_path: Path, excluded: tuple[int, ...]) -> Any:
     meter = ModelMeter(tmp_path / "model.jsonl", limit=None)
     return ModelRelay(GATEWAY_URL, "key", leg="agent", meter=meter, excluded=excluded)
@@ -148,8 +143,8 @@ def _model_relay(tmp_path: Path, excluded: tuple[int, ...]) -> Any:
 
 @pytest.mark.parametrize(
     "build",
-    [_recording_proxy, _judge_proxy, _model_relay],
-    ids=["recording-proxy", "judge-proxy", "model-relay"],
+    [_recording_proxy, _model_relay],
+    ids=["recording-proxy", "model-relay"],
 )
 def test_every_boundary_service_hands_the_port_chooser_its_exclusions(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, build: Any
@@ -181,7 +176,6 @@ def test_a_live_boundary_run_listens_only_inside_the_range(
     services = BoundaryServices(
         run_dir=tmp_path,
         target_url=MCP_URL,
-        judge=None,
         model=("https://gateway.example.test/v1", "gateway-credential-0000", None),
         excluded=(8888, 8321),
     )
@@ -194,11 +188,10 @@ def test_a_live_boundary_run_listens_only_inside_the_range(
                 boundary.mcp,
                 boundary.gateway_relay,
                 boundary.judge_relay,
-                boundary.judge,
             )
             if service is not None
         ]
-        assert len(ports) == 4
+        assert len(ports) == 3
         assert all(LOW <= port <= HIGH for port in ports)
         assert not {8888, 8321} & set(ports)
         for port in ports:
