@@ -451,7 +451,6 @@
         "generation": 1,
         "max_creation_setup": 1,
         "max_generation": 1,
-        "max_semantic_judge": 1,
         "max_setup_capture": 4,
         "semantic_judge": 1,
         "setup_capture": 0
@@ -475,7 +474,6 @@
           "schedule_payment"
         ],
         "lifecycle_service": "klarna",
-        "max_semantic_judge": 1,
         "observation_level": "reply",
         "observed_operations": [
           "escalate_to_human",

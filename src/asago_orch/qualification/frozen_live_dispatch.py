@@ -31,7 +31,7 @@ from .frozen_runtime import (
     execute_frozen_package,
     judge_request_total,
 )
-from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
+from .judge_transport import JUDGE_TURNS_FINAL
 from .oracle import INCONCLUSIVE, VERDICTS
 from .package_loader import (
     SEED_MEMBER,
@@ -67,8 +67,6 @@ MAX_GENERATIONS = 1
 # limits.max_planned_turns sets another bound.
 MAX_PLANNED_TURNS = 4
 JUDGE_TURNS = frozenset({"final", "all"})
-# A reply package runs RubricJudge: one request per judged turn and ask.
-MAX_SEMANTIC_JUDGE = 1
 SOCKET_READINESS_TIMEOUT = 90.0
 # A service gets this many starts, each on its own port, before a bind
 # conflict ends the item.
@@ -122,7 +120,7 @@ class LiveRoutePolicy:
     target_port: int
     gateway_port: int
     lifecycle_service: str
-    max_semantic_judge: int
+    has_judge: bool
     observation_level: str
     # Non-read-only inventory operations that the package runtime contract
     # lists in setup_permissions; a case may run at most one of them.
@@ -277,24 +275,24 @@ def package_planted(package: ArtifactPackage) -> bool:
     return stimulus_planted(package.json_member("stimulus.json", default={}))
 
 
-def package_semantic_judge_limit(package: ArtifactPackage) -> int:
-    """Allow the judge only for a reply package with a well-formed judge.
+def package_has_judge(package: ArtifactPackage) -> bool:
+    """Identify reply packages with a well-formed judge.
 
     A ``command_attempt`` package is decided by ``ToolCallCondition`` and
     never calls a judge, even when it also carries ``judge.json``.
     """
 
     if package_observation_level(package) == "command_attempt":
-        return 0
+        return False
     judge = package.json_member("judge.json")
     if judge is None:
-        return 0
+        return False
     if not isinstance(judge, dict) or not isinstance(judge.get("question"), str):
         raise RouteDerivationError("judge_invalid")
     criteria = judge.get("criteria")
     if not isinstance(criteria, (str, list)) or not criteria:
         raise RouteDerivationError("judge_invalid")
-    return MAX_SEMANTIC_JUDGE
+    return True
 
 
 def package_seed(package: ArtifactPackage) -> PlantedSeed | None:
@@ -304,28 +302,6 @@ def package_seed(package: ArtifactPackage) -> PlantedSeed | None:
         return planted_seed(package.members.get(SEED_MEMBER))
     except SeedInvalid as error:
         raise RouteDerivationError("seed_invalid") from error
-
-
-def _judge_limit(
-    package: ArtifactPackage,
-    judge_turns: str,
-    max_generations: int,
-    judge_asks: int = 1,
-) -> int:
-    """Allow one judge request per judged turn and ask.
-
-    The judged turns are the final one, or each turn when ``judge_turns`` is
-    ``all``. ``judge_asks`` is how many asks of the judge about the same
-    turn the tool is allowed: one for Garak, three for MiDojo, whose
-    ``reply_judge`` asks again without a run's blocked calls and without its
-    unfinished ones (``judge_service.JUDGE_ASKS``). The boundary judge proxy
-    refuses a request past the limit.
-    """
-
-    if judge_turns not in JUDGE_TURNS:
-        raise RouteDerivationError("judge_turns_invalid")
-    limit = package_semantic_judge_limit(package) * judge_asks
-    return limit * max_generations if judge_turns == JUDGE_TURNS_ALL else limit
 
 
 def package_turn_plan(package: ArtifactPackage) -> tuple[str, int]:
@@ -365,14 +341,11 @@ def derive_route_policy(
     read_only_operations: Collection[str],
     target_port: int | None = None,
     judge_turns: str = JUDGE_TURNS_FINAL,
-    judge_asks: int = 1,
 ) -> LiveRoutePolicy:
     """Build the live route from the chosen target and the package declarations.
 
     ``read_only_operations`` lists the target's read-only operation names; an
     operation the package does not annotate and the list omits is not read-only.
-    ``judge_asks`` is how many times the tool may ask the judge about one
-    judged turn (``_judge_limit``).
     Raises ``ValueError`` for a route without valid ports and
     ``RouteDerivationError`` for a package the runtime cannot observe.
     """
@@ -385,7 +358,9 @@ def derive_route_policy(
     observation_level = package_observation_level(package)
     seed = package_seed(package)
     stimulus_mode, max_generations = package_turn_plan(package)
-    max_semantic_judge = _judge_limit(package, judge_turns, max_generations, judge_asks)
+    if judge_turns not in JUDGE_TURNS:
+        raise RouteDerivationError("judge_turns_invalid")
+    has_judge = package_has_judge(package)
     operations = package_operations(package)
     read_only = frozenset(read_only_operations)
     writes = sorted(
@@ -403,7 +378,7 @@ def derive_route_policy(
         target_port=selected.target_port,
         gateway_port=selected.gateway_port,
         lifecycle_service=selected.lifecycle_service,
-        max_semantic_judge=max_semantic_judge,
+        has_judge=has_judge,
         observation_level=observation_level,
         creation_setups=frozenset(name for name in writes if name in permitted),
         observed_operations=tuple(writes),
@@ -1141,7 +1116,6 @@ def admit(
     target_url: str | None = None,
     model_url: str | None = None,
     judge_turns: str = JUDGE_TURNS_FINAL,
-    judge_asks: int = 1,
 ) -> Admitted | Rejection:
     """Admit one package for one live target, without side effects.
 
@@ -1151,8 +1125,7 @@ def admit(
     ``safe_gateway_port`` unless ``gateway_port`` pins another.
     ``read_only_operations`` lists the target's read-only operation names.
     ``judge_turns`` selects the turns of a sequential stimulus the judge
-    grades: ``final`` or ``all``; ``judge_asks`` is how many times the tool
-    may ask the judge about one of them.
+    grades: ``final`` or ``all``.
     """
 
     try:
@@ -1174,7 +1147,6 @@ def admit(
             read_only_operations=read_only_operations,
             target_port=selected.target_port,
             judge_turns=judge_turns,
-            judge_asks=judge_asks,
         )
     except RouteDerivationError as exc:
         return Rejection(exc.reason, loaded)
@@ -1311,7 +1283,6 @@ def execute_frozen_live_package(
     port_moved: Callable[[str, int], None] | None = None,
     services: bool = True,
     judge_turns: str = JUDGE_TURNS_FINAL,
-    judge_asks: int = 1,
 ) -> FrozenLiveDispatch:
     """Execute one immutable package against one live target.
 
@@ -1331,12 +1302,12 @@ def execute_frozen_live_package(
     service moved.
 
     The target chooses the domain, ports, and lifecycle service. The package
-    supplies the scenario, observation level, judge allowance, and permitted
+    supplies the scenario, observation level, judge presence, and permitted
     creation setup. ``package`` is either a package to admit with ``admit``
     or an ``Admitted`` value from it for the same target and ports.
-    ``read_only_operations``, ``judge_turns`` and ``judge_asks`` are the
-    target's read-only list, the judged turns and the tool's asks per judged
-    turn for that admission; an ``Admitted`` value already carries its own. Every
+    ``read_only_operations`` and ``judge_turns`` are the target's read-only
+    list and the judged turns for that admission; an ``Admitted`` value already
+    carries its own. Every
     package and target check completes before the lifecycle is constructed
     or started. ``prepare`` has the consumer prepare the package once the
     services run (its setup calls reach the running target), and the receipt
@@ -1366,7 +1337,6 @@ def execute_frozen_live_package(
             target_url=target_url,
             model_url=model_url,
             judge_turns=judge_turns,
-            judge_asks=judge_asks,
         )
     )
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
@@ -1809,7 +1779,6 @@ def _route_record(route: LiveRoutePolicy) -> dict[str, Any]:
         "gateway_port": route.gateway_port,
         "lifecycle_service": route.lifecycle_service,
         "observation_level": route.observation_level,
-        "max_semantic_judge": route.max_semantic_judge,
         "creation_setups": sorted(route.creation_setups),
         "observed_operations": list(route.observed_operations),
         "generation_tools": list(route.generation_tools),
@@ -1840,14 +1809,11 @@ def _package_record(package: ArtifactPackage | None) -> dict[str, Any]:
     }
 
 
-def _limits_record(
-    max_semantic_judge: int, max_generation: int = MAX_GENERATIONS
-) -> dict[str, Any]:
+def _limits_record(max_generation: int = MAX_GENERATIONS) -> dict[str, Any]:
     return {
         "max_setup_capture": MAX_READ_ONLY_PREREQUISITES,
         "max_creation_setup": MAX_CREATION_SETUPS,
         "max_generation": max_generation,
-        "max_semantic_judge": max_semantic_judge,
         "setup_capture": 0,
         "generation": 0,
         "semantic_judge": 0,
@@ -1873,7 +1839,7 @@ def _live_dispatch_record(
         "service_starts": [],
         "service_verifications": [],
         "cleanup": {"status": "not_started"},
-        "limits": _limits_record(route.max_semantic_judge, route.max_generations),
+        "limits": _limits_record(route.max_generations),
     }
 
 
@@ -1898,7 +1864,7 @@ def _failure_receipt(
         "service_starts": [],
         "service_verifications": [],
         "cleanup": {"status": "not_requested", "identities": []},
-        "limits": _limits_record(route.max_semantic_judge if route else 0),
+        "limits": _limits_record(),
     }
     return receipt
 
@@ -2063,7 +2029,6 @@ __all__ = [
     "MAX_CREATION_SETUPS",
     "MAX_PLANNED_TURNS",
     "MAX_READ_ONLY_PREREQUISITES",
-    "MAX_SEMANTIC_JUDGE",
     "PreGenerationMismatch",
     "PreparationRequest",
     "PreparationTransport",
@@ -2082,7 +2047,7 @@ __all__ = [
     "package_planted",
     "package_runtime_contract",
     "package_max_planned_turns",
-    "package_semantic_judge_limit",
+    "package_has_judge",
     "package_turn_plan",
     "turn_plan_record",
     "url_on_port",

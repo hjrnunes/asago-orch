@@ -368,7 +368,7 @@ def test_judge_turns_selects_the_turns_the_judge_grades(
         record["evaluation"] for record in receipt["judge_ledger"]["dispatches"]
     ] == [None] * requests
     assert receipt["live_dispatch"]["limits"]["semantic_judge"] == requests
-    assert receipt["live_dispatch"]["limits"]["max_semantic_judge"] == requests
+    assert "max_semantic_judge" not in receipt["live_dispatch"]["limits"]
     assert receipt["live_dispatch"]["route"]["judge_turns"] == judge_turns
     assert receipt["rich_result"]["outcome"] == "detected"
 
@@ -446,8 +446,8 @@ def test_the_launchers_judge_turns_reach_the_dispatchs_admission(
     assert receipt["incomplete_reason"].startswith("port_in_use:")
     dispatch = receipt["live_dispatch"]
     assert dispatch["route"]["judge_turns"] == "all"
-    assert dispatch["route"]["max_semantic_judge"] == len(_TURNS)
-    assert dispatch["limits"]["max_semantic_judge"] == len(_TURNS)
+    assert "max_semantic_judge" not in dispatch["route"]
+    assert "max_semantic_judge" not in dispatch["limits"]
 
 
 def test_judge_turns_must_be_final_or_all(tmp_path: Path) -> None:

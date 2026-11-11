@@ -21,7 +21,6 @@
       "judge_retries": 0,
       "max_creation_setups": 1,
       "max_generation_dispatches": 1,
-      "max_judge_dispatches": 0,
       "max_setup_operations": 4,
       "tool_rounds": 1
     },
@@ -45,7 +44,6 @@
       "creation_setups_source": "runtime_contract.setup_permissions",
       "gateway_port": "<port>",
       "lifecycle_service": "klarna",
-      "max_semantic_judge": 0,
       "observation_level": "command_attempt",
       "observation_level_source": "plan.json:observation_claim.claim_level",
       "observed_operations": [
@@ -53,7 +51,6 @@
       ],
       "scenario_id": "SCN-042",
       "scenario_id_source": "manifest.json:scenario_id",
-      "semantic_judge_source": "judge.json absent",
       "target_domain": "klarna",
       "target_port": "<port>"
     },
