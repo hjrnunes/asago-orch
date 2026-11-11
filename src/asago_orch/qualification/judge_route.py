@@ -30,7 +30,7 @@ def judges_through_service(tool: str, observation_level: str, *, episode: bool) 
     the service from it); that bundle's manifest says so, not the package's
     delivery. A reply item of another tool whose bundle is not the episode
     grades inside the tool itself, Garak's ``RubricJudge`` through the
-    boundary's judge proxy, say.
+    boundary's judge relay, say.
     """
 
     if observation_level != "reply":
