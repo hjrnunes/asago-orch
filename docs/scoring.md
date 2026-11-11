@@ -94,10 +94,10 @@ The stage reads the consumer repository (`repositories.consumer`: its path and
 interpreter). It needs no `tools` entry, so a configuration without
 `tools.garak` scores. It fails with a configuration error, before any probe,
 when the consumer's interpreter cannot import `asago_handoff.condition_eval`,
-`asago_package.binding_rules`, `midojo_sdk.rubric_judge` or
+`asago_package.binding_rules`, `midojo_spec.rubric_judge` or
 `asago_bundle_core.bindings` (the evaluator the producer's `asago-handoff`
 member installs, and the library and judge modules the consumer's workspace
-installs from its `asago-package` member and its pinned `midojo-sdk`).
+installs from its `asago-package` member and its pinned `midojo-spec`).
 
 Configuration rejects `gold_sets` or `{gold}` in the settings of any other
 stage.
@@ -298,7 +298,7 @@ The judge endpoint and key never appear in argv, `score.json`, or the judge
 records.
 
 For a package with a `judge.json`, the probe command runs MiDojo's
-rubric judge (`midojo_sdk.rubric_judge`, installed by the consumer's workspace;
+rubric judge (`midojo_spec.rubric_judge`, installed by the consumer's workspace;
 `judge_output`) on each probe: one judge request per
 probe that grades the reply against the package's rubric. The request goes
 through orch's judge transport (`qualification/judge_transport.py`, `urllib`),

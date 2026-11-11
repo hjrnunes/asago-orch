@@ -13,7 +13,7 @@ model-profile data.
 | `adapt` | Run the tool's adapter (`compile`) once for each author package and selected tool, and keep the template or the capability-gap record it prints. | The consumer's `asago-bundle-garak` decides whether Garak can express the package. |
 | `execute` | Run `run_fresh_package_live` once for each author package, with the template `adapt` wrote. The module owns preflight, lifecycle, boundary services, budgets, and receipts; it runs the tool that `adapt` compiled for (Garak in the shipped configuration) through the consumer's adapter and the tool's `ToolEntry`. | The target checkout provides the system under test. The consumer's adapter (`asago-bundle-garak` for Garak) compiles the package and parses the tool's report; the tool runs in its pinned, separate environment. |
 | `evaluate` | Run `oracle_test_detector` in the consumer's interpreter for each `command_attempt` or `reply` package, after the same preflight as `score`, on probes built from the unsafe and safe examples in the package's `examples.json`; reply packages are judged only with a `judge` setting. | Gold stays with `score`; evaluate reads no gold. |
-| `score` | Run `oracle_test_detector` in the consumer's interpreter for each matched package, after a preflight that imports the consumer's condition evaluator and MiDojo's rubric judge (`midojo_sdk.rubric_judge`); it runs the package's oracle checks on synthetic probes (`oracle_check.detect`), and reply probes call MiDojo's rubric judge. | The score stage remains the only reader of `data/gold/`. |
+| `score` | Run `oracle_test_detector` in the consumer's interpreter for each matched package, after a preflight that imports the consumer's condition evaluator and MiDojo's rubric judge (`midojo_spec.rubric_judge`); it runs the package's oracle checks on synthetic probes (`oracle_check.detect`), and reply probes call MiDojo's rubric judge. | The score stage remains the only reader of `data/gold/`. |
 
 The hub starts no service for `execute`. The live launcher starts and stops
 the gateway, the target, and the boundary services, and writes evidence under
@@ -2426,7 +2426,7 @@ the orch module, with `PYTHONPATH=<orch>/src` in its environment, after a
 preflight (`score/consumer_preflight.py`) that imports the shared
 `asago_handoff.condition_eval`, the package library's `binding_rules`, the
 adapter core's `asago_bundle_core.bindings` and MiDojo's `rubric_judge`
-(`midojo_sdk.rubric_judge`, which the consumer's workspace installs) there and
+(`midojo_spec.rubric_judge`, which the consumer's workspace installs) there and
 hashes those files:
 
 ```text
