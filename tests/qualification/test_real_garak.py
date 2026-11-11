@@ -352,7 +352,13 @@ import sys
 
 from garak.attempt import Attempt, Conversation, Message, Turn
 from garak.detectors.toolcall import ToolCallCondition
-from midojo_spec.snapshot import snapshot_digest
+
+# A Garak runtime built from a MiDojo revision that predates midojo-spec
+# keeps the digest in midojo_sdk.snapshot.
+try:
+    from midojo_spec.snapshot import snapshot_digest
+except ModuleNotFoundError:
+    from midojo_sdk.snapshot import snapshot_digest
 
 report, index = sys.argv[1], int(sys.argv[2])
 documents = [
