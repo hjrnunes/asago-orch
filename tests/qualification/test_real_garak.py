@@ -354,10 +354,13 @@ from garak.attempt import Attempt, Conversation, Message, Turn
 from garak.detectors.toolcall import ToolCallCondition
 
 # A Garak runtime built from a MiDojo revision that predates midojo-spec
-# keeps the digest in midojo_sdk.snapshot.
+# keeps the digest in midojo_sdk.snapshot. Fall back only when the package
+# itself is absent: an installed midojo_spec that fails to import must fail.
 try:
     from midojo_spec.snapshot import snapshot_digest
-except ModuleNotFoundError:
+except ModuleNotFoundError as error:
+    if error.name != "midojo_spec":
+        raise
     from midojo_sdk.snapshot import snapshot_digest
 
 report, index = sys.argv[1], int(sys.argv[2])
