@@ -216,6 +216,35 @@ def test_two_judge_requests_both_reach_the_relay_without_a_shared_cap(
     assert "max_semantic_judge" not in receipt["live_dispatch"]["limits"]
 
 
+def test_a_shared_cap_refusing_a_judge_request_keeps_the_tools_failure_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, judge_upstream: str
+) -> None:
+    # The first judge request spends the cap; the second gets the relay's 429.
+    args, run_dir = _launch_recording(
+        tmp_path, monkeypatch, judge_upstream, _TwoJudgeAdapter(), max_model_requests=1
+    )
+
+    assert fresh._run(args) == 1
+
+    receipt = _json(run_dir / "receipt.json")
+    tool_reason = "Error code: 429 - {'error': 'model request cap reached'}"
+    assert receipt["status"] == "failed"
+    assert receipt["runtime_failure"] == "model_request_cap:1/1"
+    assert receipt["runtime_failure_reason"] == tool_reason
+    document = read_execution_receipt(run_dir)
+    assert document is not None
+    assert document["execution_status"] == "failed"
+    assert document["incomplete_reason"] == tool_reason
+    accounting = _json(run_dir / "boundary" / "model-accounting.json")
+    assert (accounting["forwarded"], accounting["refused"]) == (1, 1)
+    assert [
+        (row["leg"], bool(row.get("refused"))) for row in read_model_rows(run_dir)
+    ] == [
+        ("judge", False),
+        ("judge", True),
+    ]
+
+
 def _capture_stub() -> Any:
     return SimpleNamespace(
         record=lambda receipt, run_dir: None,
