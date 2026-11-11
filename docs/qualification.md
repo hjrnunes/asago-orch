@@ -1514,7 +1514,9 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   `--record` the service writes its own redacted record of each model
   request it makes, one `midojo.judge-exchange.v1` JSONL row per request, to
   `judge_service/judge-record.jsonl` beside its log; the service creates the
-  file on its first row and neither the stop nor the log scrub touches it.
+  file (mode 0600) before it listens, so an empty file means it served no
+  model request, and orch never pre-creates it while neither the stop nor the
+  log scrub touches it.
   That record is written in addition to the judge proxy's
   `boundary/judge-exchanges.jsonl` while the proxy still exists. The service
   inherits no credential variable from the launcher. It stops when the item
