@@ -1,7 +1,7 @@
 """Parse a saved judge reply the way the route that made it parsed it.
 
 MiDojo's rubric judge reads the reply with ``json.loads`` and no fence
-stripping (``midojo_sdk.rubric_judge.judge_output``). Garak's rubric judge
+stripping (``midojo_spec.rubric_judge.judge_output``). Garak's rubric judge
 strips one markdown code fence first (``garak/detectors/rubric_judge.py``).
 Garak runs in its own environment and is not importable here, so this module
 copies the one regex it uses, verbatim, and names its source.
@@ -63,8 +63,8 @@ def parse_verdict(tool: str, reply: str, evidence: dict[str, Any]) -> tuple[str,
 
 def _assess(parsed: Any, evidence: dict[str, Any]) -> tuple[str, str]:
     # Imported here so every other orch command runs without the consumer's
-    # MiDojo SDK installed; the re-judge needs the judge's own reading rules.
-    from midojo_sdk.rubric_judge import assess_response
+    # midojo-spec installed; the re-judge needs the judge's own reading rules.
+    from midojo_spec.rubric_judge import assess_response
 
     verdict, _refs, reason = assess_response(parsed, evidence)
     return verdict, reason

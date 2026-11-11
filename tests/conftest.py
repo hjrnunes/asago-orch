@@ -85,16 +85,16 @@ def consumer_packages(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 @pytest.fixture
-def midojo_sdk(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Put MiDojo's SDK on ``sys.path``, for the tests that run its rubric judge.
+def midojo_spec(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Put MiDojo's spec on ``sys.path``, for the tests that run its rubric judge.
 
-    The judge is ``midojo_sdk.rubric_judge``, which the consumer's workspace
+    The judge is ``midojo_spec.rubric_judge``, which the consumer's workspace
     installs. Skips when the MiDojo runtime checkout is absent or predates it.
     """
 
-    from midojo_sdk_path import use_midojo_sdk
+    from midojo_spec_path import use_midojo_spec
 
-    use_midojo_sdk(monkeypatch)
+    use_midojo_spec(monkeypatch)
 
 
 @pytest.fixture(autouse=True)

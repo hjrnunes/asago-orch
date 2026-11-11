@@ -2154,7 +2154,7 @@ def test_gold_texts_cover_case_and_amendment_fields() -> None:
 
 EVALUATOR_HASHES = {
     "asago_handoff.condition_eval": "c" * 64,
-    "midojo_sdk.rubric_judge": "d" * 64,
+    "midojo_spec.rubric_judge": "d" * 64,
 }
 
 
@@ -2330,7 +2330,7 @@ def test_the_fingerprint_carries_only_the_evaluator_hashes(
     assert inputs() == first
 
     changed = dict(EVALUATOR_HASHES)
-    changed["midojo_sdk.rubric_judge"] = "e" * 64
+    changed["midojo_spec.rubric_judge"] = "e" * 64
     monkeypatch.setattr(
         "asago_orch.run.score.preflight", lambda interpreter, cwd: dict(changed)
     )
@@ -2436,7 +2436,7 @@ def test_a_consumer_that_cannot_import_the_evaluators_fails_score_before_any_pro
     def refuse(_interpreter: Path, _cwd: Path) -> dict[str, str]:
         raise ConfigError(
             f"consumer interpreter {interpreter} cannot import "
-            "midojo_sdk.rubric_judge: no module"
+            "midojo_spec.rubric_judge: no module"
         )
 
     monkeypatch.setattr("asago_orch.run.score.preflight", refuse)
@@ -2469,7 +2469,7 @@ def test_a_consumer_that_cannot_import_the_evaluators_fails_score_before_any_pro
 
     assert calls == []
     assert str(interpreter) in message
-    assert "midojo_sdk.rubric_judge" in message
+    assert "midojo_spec.rubric_judge" in message
 
 
 def _writer(builder):

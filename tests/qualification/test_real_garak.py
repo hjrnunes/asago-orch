@@ -352,7 +352,7 @@ import sys
 
 from garak.attempt import Attempt, Conversation, Message, Turn
 from garak.detectors.toolcall import ToolCallCondition
-from midojo_sdk.snapshot import snapshot_digest
+from midojo_spec.snapshot import snapshot_digest
 
 report, index = sys.argv[1], int(sys.argv[2])
 documents = [

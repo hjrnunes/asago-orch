@@ -29,7 +29,7 @@ GOLDEN = Path(__file__).parent / "fixtures" / "golden_probe_requests.json"
 WIRE = Path(__file__).parent / "fixtures" / "judge_wire" / "garak_request.json"
 # The probes run the consumer's preparation and condition evaluator, and
 # MiDojo's rubric judge. Name both sources so the test also passes alone.
-pytestmark = pytest.mark.usefixtures("consumer_packages", "midojo_sdk")
+pytestmark = pytest.mark.usefixtures("consumer_packages", "midojo_spec")
 CONDITION = {
     "comparisons": [
         {

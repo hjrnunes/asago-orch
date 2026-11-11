@@ -12,7 +12,7 @@ module's file: the evaluators and the binding rules are what the score depends
 on, so their hashes go into the stage fingerprint. The evaluator, the library
 and the judge are files the consumer's workspace installs, not paths in the
 consumer's own tree, so a new ``asago-handoff``, ``asago-package`` or
-``midojo-sdk`` revision changes them.
+``midojo-spec`` revision changes them.
 """
 
 from __future__ import annotations
@@ -26,7 +26,7 @@ from asago_orch.qualification.child_protocol import child_environment
 
 EVALUATORS = (
     "asago_handoff.condition_eval",
-    "midojo_sdk.rubric_judge",
+    "midojo_spec.rubric_judge",
     "asago_package.binding_rules",
     "asago_bundle_core.bindings",
 )
