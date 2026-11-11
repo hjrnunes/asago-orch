@@ -137,7 +137,7 @@ stage's `settings.gold_sets` names for the use case,
 probes each matched author package's oracle checks through
 `python -m asago_orch.qualification.oracle_test_detector` in the consumer's
 interpreter (after a preflight that imports the consumer's condition evaluator,
-MiDojo's rubric judge `midojo_sdk.rubric_judge` and the binding rules, so score
+MiDojo's rubric judge `midojo_spec.rubric_judge` and the binding rules, so score
 needs no `tools` entry), sends gold reply probes for response oracles to
 MiDojo's rubric judge on the configured Gemma profile, and writes
 `stages/score/output/score.json`, `score.md`, and `score.html`. It reports recovery per test
@@ -838,7 +838,7 @@ without one of them. `--out` is required unless you pass `--dry-run`.
   not_detected becomes contradicted, and inconclusive becomes unresolved.
 - **Original verdict.** `rejudge` parses each raw saved reply the way its own
   route parses it: Garak strips one code fence before `json.loads` and MiDojo
-  does not. Then `midojo_sdk.rubric_judge.assess_response` returns the verdict.
+  does not. Then `midojo_spec.rubric_judge.assess_response` returns the verdict.
   `reply_fenced` records whether the reply was one fenced block.
 - **Item verdict.** An item is supported when any of its rows is supported,
   unresolved when none is supported and any row is unresolved, and contradicted
