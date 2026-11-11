@@ -17,12 +17,10 @@ declared target is never started, so a tool whose run needs a live target
 cannot run for it: the default tools of a declared target's run leave such a
 tool out, with a note saying why (:func:`select_run_tools`), and a run that
 names one with ``--tool`` is refused when it is planned
-(:func:`check_declared_tools`), before any stage runs. A tool whose
-configured runtime is not the default (``tools.<id>.runtime``, which
-``--midojo-runtime`` overrides) compiles for it, and the fingerprint records
-the runtime. A tool that cannot run a runtime
-yet (MiDojo's ``openshell``) compiles nothing for it: every package becomes a
-``capability_gap`` item whose record orch writes from the package's manifest.
+(:func:`check_declared_tools`), before any stage runs. A tool that cannot run
+a runtime yet (MiDojo's ``openshell``) compiles nothing for it: every package
+becomes a ``capability_gap`` item whose record orch writes from the
+package's manifest.
 
 MiDojo's compile writes one resolved injection spec (``injection-spec.json``,
 alone: the consumer's package envelope, ``asago-midojo-package-v1``, whose
@@ -244,18 +242,13 @@ class AdaptRunner(StageDefaults):
 
         A tool's entry may add inputs of its own (MiDojo adds the digests of
         the target config and its declaration files, which its compile reads,
-        and the turns its reply judge grades). A tool that runs another runtime than the
-        default records it and its settings.
+        and the turns its reply judge grades).
         """
 
         selection = self._selection()
         inputs: dict[str, Any] = {
             "tools": {
-                key: {
-                    "adapter": self.config.tools[key].adapter,
-                    **self.config.tools[key].runtime_fingerprint(),
-                }
-                for key in selection
+                key: {"adapter": self.config.tools[key].adapter} for key in selection
             }
         }
         for key in selection:
@@ -338,14 +331,6 @@ class AdaptRunner(StageDefaults):
             self.config.adapter_tool(key)
             if self._hooks(key).needs_target and self.use_case is None:
                 raise ConfigError(f"{key} adapt needs a target")
-            runtime = self.config.tools[key].runtime
-            hooks = self._hooks(key)
-            if (
-                runtime != RUNTIME_UNMANAGED
-                and hooks.runtime_options is None
-                and hooks.runtime_gap is None
-            ):
-                raise ConfigError(f"{key} has no {runtime} runtime")
         check_declared_tools(self.config, self.use_case, tools)
         return tools
 

@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED
+from asago_orch.config import RUNTIME_UNMANAGED
 from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.tool_runner import run_tool
 
@@ -122,7 +122,7 @@ def interpreter(tmp_path: Path) -> Path:
     return path
 
 
-@pytest.mark.parametrize("runtime", [RUNTIME_UNMANAGED, RUNTIME_OPENSHELL])
+@pytest.mark.parametrize("runtime", [RUNTIME_UNMANAGED, "openshell"])
 def test_a_timed_out_midojo_run_phase_leaves_no_child_running(
     tmp_path: Path, interpreter: Path, strays: list[int], runtime: str
 ) -> None:

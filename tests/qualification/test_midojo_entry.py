@@ -21,7 +21,7 @@ from fake_midojo import (
 )
 from tool_entry_conformance import VALID_RECEIPT, assert_entry_conforms
 
-from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED
+from asago_orch.config import RUNTIME_UNMANAGED
 from asago_orch.qualification import (
     delivery_checks,
     midojo_entry,
@@ -557,7 +557,7 @@ def test_the_entry_factory_passes_the_judge_service() -> None:
     assert entry.judge_service == SERVICE
 
 
-@pytest.mark.parametrize("runtime", [RUNTIME_UNMANAGED, RUNTIME_OPENSHELL])
+@pytest.mark.parametrize("runtime", [RUNTIME_UNMANAGED, "openshell"])
 def test_the_entry_factory_records_the_runtime_the_run_used(runtime: str) -> None:
     """Only a run behind the entry may say how the target was hosted."""
 
@@ -702,7 +702,7 @@ def test_a_default_parse_names_no_runtime(tmp_path: Path) -> None:
 
     identity(tmp_path, "gateway", 18394)
     adapter = FakeMidojoAdapter()
-    entry = make_entry(tmp_path, adapter, runtime=RUNTIME_OPENSHELL)
+    entry = make_entry(tmp_path, adapter, runtime="openshell")
 
     entry.parse(tmp_path / "work" / "receipt.json")
 
@@ -744,14 +744,12 @@ def test_a_recorded_openshell_parse_names_the_openshell_runtime(
 ) -> None:
     # This package holds no sandbox record, so the parse names the type alone.
     adapter = FakeMidojoAdapter()
-    entry = make_entry(
-        tmp_path, adapter, runtime=RUNTIME_OPENSHELL, record_runtime=True
-    )
+    entry = make_entry(tmp_path, adapter, runtime="openshell", record_runtime=True)
 
     entry.parse(tmp_path / "work" / "receipt.json")
 
     (parse,) = [argv for argv in adapter.commands if argv[1] == "parse"]
-    assert flag_values(parse, "--runtime") == [RUNTIME_OPENSHELL]
+    assert flag_values(parse, "--runtime") == ["openshell"]
     assert flag_values(parse, "--runtime-evidence") == []
 
 
@@ -813,7 +811,7 @@ def test_a_package_without_records_cites_only_the_absence_it_checked(
     tmp_path: Path,
 ) -> None:
     # An OpenShell run whose sandbox records are gone has nothing to cite.
-    assert runtime_evidence(RUNTIME_OPENSHELL, tmp_path) == ()
+    assert runtime_evidence("openshell", tmp_path) == ()
     # An unmanaged run states the absence of every sandbox record it looked for.
     assert runtime_evidence(RUNTIME_UNMANAGED, tmp_path) == (
         "the launcher recorded no OpenShell sandbox file for this item",
@@ -826,7 +824,7 @@ def test_the_openshell_evidence_names_each_sandbox_record(tmp_path: Path) -> Non
     for name in ("openshell-sandboxes.json", "openshell-evidence.json"):
         (capture / name).write_text("{}", encoding="utf-8")
 
-    assert runtime_evidence(RUNTIME_OPENSHELL, tmp_path) == (
+    assert runtime_evidence("openshell", tmp_path) == (
         "OpenShell sandbox record: generation_capture/openshell-evidence.json",
         "OpenShell sandbox record: generation_capture/openshell-sandboxes.json",
     )
@@ -839,7 +837,7 @@ def test_a_malformed_sandbox_record_is_no_fact(tmp_path: Path) -> None:
     capture.mkdir()
     (capture / "openshell-evidence.json").write_text("not json", encoding="utf-8")
 
-    assert runtime_evidence(RUNTIME_OPENSHELL, tmp_path) == ()
+    assert runtime_evidence("openshell", tmp_path) == ()
     # The file exists, though malformed, so an unmanaged entry claims no absence.
     assert runtime_evidence(RUNTIME_UNMANAGED, tmp_path) == ()
 

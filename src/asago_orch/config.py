@@ -121,28 +121,10 @@ _COMMAND_PLACEHOLDERS = frozenset({"python", "port", "mcp_url"})
 _COMMAND_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 _ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
-# The Dockerfile, at the image's revision of the target repository, that a
-# tool's sandbox image is built from when its ``image`` block names none.
-DEFAULT_SANDBOX_DOCKERFILE = "Dockerfile.sandbox"
-# The record scripts/setup-<tool>-image.sh writes beside the tool's checkout.
-IMAGE_RECORD_NAME = "image.json"
-_FULL_SHA = re.compile(r"[0-9a-f]{40}")
-_IMAGE_KEYS = ("revision", "dockerfile", "tag")
-# An exact OpenShell release, as ``openshell --version`` prints it: X.Y.Z with
-# an optional -prerelease and +build. The preflight searches with the same one.
-OPENSHELL_VERSION_PATTERN = r"\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?"
-_OPENSHELL_VERSION = re.compile(OPENSHELL_VERSION_PATTERN)
-# Where a tool's items run the target: ``unmanaged`` (orch starts the target and
-# the gateway on the host) or ``openshell`` (the tool runs the target in the
-# sandbox image under OpenShell). The first is the default.
+# Where a tool's items run the target. Every tool now runs the unmanaged
+# runtime (orch starts the target and the gateway on the host); the name stays
+# because a tool's runtime record and a recorded run's reader still use it.
 RUNTIME_UNMANAGED = "unmanaged"
-RUNTIME_OPENSHELL = "openshell"
-TOOL_RUNTIMES = (RUNTIME_UNMANAGED, RUNTIME_OPENSHELL)
-# The OpenShell gateway (cluster) name the CLI registers by default, and how
-# long one evaluation's agent command may run in the sandbox.
-DEFAULT_OPENSHELL_GATEWAY = "openshell"
-DEFAULT_AGENT_TIMEOUT_S = 600.0
-_OPENSHELL_KEYS = ("gateway", "agent_timeout")
 # The producer's model profiles file, relative to its checkout: the profiles
 # the launcher resolves for the target and the judge.
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
@@ -233,28 +215,6 @@ class Repository:
 
 
 @dataclass(frozen=True)
-class ToolImage:
-    """The sandbox image a tool runs the target in, pinned to a target revision."""
-
-    # Full SHA of the target repository the image is built from.
-    revision: str
-    tag: str
-    # Relative to the target repository at ``revision``.
-    dockerfile: str = DEFAULT_SANDBOX_DOCKERFILE
-
-
-@dataclass(frozen=True)
-class OpenshellSettings:
-    """How a tool's ``openshell`` items reach OpenShell."""
-
-    # The OpenShell gateway (cluster) name, as ``openshell gateway`` registers it.
-    gateway: str = DEFAULT_OPENSHELL_GATEWAY
-    # The seconds each run of the agent command (one per turn) may take in the
-    # sandbox.
-    agent_timeout_s: float = DEFAULT_AGENT_TIMEOUT_S
-
-
-@dataclass(frozen=True)
 class Tool:
     """A dependency that is not one of the orchestrated repositories."""
 
@@ -277,39 +237,8 @@ class Tool:
     # The directory, relative to the checkout, holding this tool's copy of the
     # tool-call-condition vectors; doctor compares it with the producer lock.
     condition_vectors: str = ""
-    # The sandbox image this tool runs the target in; None for a tool with none.
-    image: ToolImage | None = None
-    # The OpenShell release that runs the image; empty for a tool with none.
-    openshell_version: str = ""
-    # Where the tool's items run the target: one of ``TOOL_RUNTIMES``.
+    # Where the tool's items run the target: the unmanaged runtime.
     runtime: str = RUNTIME_UNMANAGED
-    # The settings of the ``openshell`` runtime.
-    openshell: OpenshellSettings = OpenshellSettings()
-
-    def runtime_fingerprint(self) -> dict[str, Any]:
-        """Return what a stage's fingerprint records of the tool's runtime.
-
-        Empty for the default runtime, so a run that keeps it keeps its
-        fingerprint; an ``openshell`` run records the runtime and its settings.
-        """
-
-        if self.runtime == RUNTIME_UNMANAGED:
-            return {}
-        return {
-            "runtime": self.runtime,
-            "openshell": {
-                "gateway": self.openshell.gateway,
-                "agent_timeout_s": self.openshell.agent_timeout_s,
-            },
-        }
-
-    @property
-    def image_record(self) -> Path | None:
-        """Return where the image's build record sits, beside the checkout."""
-
-        if self.image is None or self.checkout is None:
-            return None
-        return self.checkout.parent / IMAGE_RECORD_NAME
 
     def require(self) -> Path:
         """Return the interpreter, or raise when it is absent."""
@@ -1329,36 +1258,6 @@ class ProjectsConfig:
             self.adapter_tool(key)
         return chosen
 
-    def with_tool_runtime(
-        self, key: str, runtime: str, *, needs_sandbox: bool = True
-    ) -> ProjectsConfig:
-        """Return this configuration with ``tools.<key>.runtime`` set to ``runtime``.
-
-        A run option overrides the configured runtime this way; the ``openshell``
-        runtime needs the tool's sandbox image and OpenShell release.
-        ``needs_sandbox`` is False for a tool that cannot run the runtime: it
-        takes the runtime so its adapter records a capability gap, and it
-        launches no sandbox.
-        """
-
-        tool = self.tools.get(key)
-        if tool is None:
-            raise ConfigError(
-                f"no tools.{key} in the configuration to set a runtime for"
-            )
-        require_tool_runtime(runtime, f"the {key} runtime")
-        if (
-            needs_sandbox
-            and runtime == RUNTIME_OPENSHELL
-            and (tool.image is None or not tool.openshell_version)
-        ):
-            raise ConfigError(
-                f"the openshell runtime needs tools.{key}.image and "
-                f"tools.{key}.openshell_version"
-            )
-        tools = {**self.tools, key: replace(tool, runtime=runtime)}
-        return replace(self, tools=tools)
-
     def with_execute_settings(
         self, *, profile: str | None = None, judge_profile: str | None = None
     ) -> ProjectsConfig:
@@ -1586,16 +1485,17 @@ def _input_path(base: Path, raw_path: Any, roots: Sequence[Path], where: str) ->
 def _target_runtime(raw: Any, label: str, manifest: Path) -> dict[str, Any]:
     """Return a live target's ``runtime`` block: a mapping of runtime to settings.
 
-    Each key is one of ``TOOL_RUNTIMES`` off the default; its settings are the
-    running tool's to read, so only their being a mapping is checked here.
+    Each key is a runtime off the default (``unmanaged``); its settings are
+    the running tool's to read, so only their being a mapping is checked
+    here.
     """
 
     block = _as_mapping(raw, f"{label} ({manifest}) runtime")
     for runtime, settings in block.items():
-        if runtime == RUNTIME_UNMANAGED or runtime not in TOOL_RUNTIMES:
+        if runtime == RUNTIME_UNMANAGED:
             raise ConfigError(
-                f"{label} ({manifest}) runtime names {runtime!r}, not a runtime "
-                f"off the default ({', '.join(TOOL_RUNTIMES[1:])})"
+                f"{label} ({manifest}) runtime names {runtime!r}, the default "
+                "runtime, not one off it"
             )
         _as_mapping(settings, f"{label} ({manifest}) runtime.{runtime}")
     return block
@@ -2306,111 +2206,8 @@ def _load_tools(
             adapter=_tool_adapter(entry, where),
             entry=_tool_entry(entry, where),
             condition_vectors=_tool_condition_vectors(entry, where),
-            image=_tool_image(entry, where, checkout),
-            openshell_version=_tool_openshell_version(entry, where),
-            runtime=_tool_runtime(entry, where),
-            openshell=_tool_openshell(entry, where),
         )
     return tools
-
-
-def _tool_runtime(entry: Mapping[str, Any], where: str) -> str:
-    runtime = entry.get("runtime", RUNTIME_UNMANAGED)
-    require_tool_runtime(runtime, f"{where}.runtime")
-    if runtime == RUNTIME_OPENSHELL and (
-        "image" not in entry or "openshell_version" not in entry
-    ):
-        raise ConfigError(
-            f"{where}.runtime openshell needs {where}.image and "
-            f"{where}.openshell_version: OpenShell runs the target in that image"
-        )
-    return runtime
-
-
-def require_tool_runtime(runtime: Any, where: str) -> str:
-    """Return ``runtime`` when it is one of ``TOOL_RUNTIMES``, or raise."""
-
-    if runtime not in TOOL_RUNTIMES:
-        raise ConfigError(
-            f"{where} must be one of {', '.join(TOOL_RUNTIMES)}, not {runtime!r}"
-        )
-    return runtime
-
-
-def _tool_openshell(entry: Mapping[str, Any], where: str) -> OpenshellSettings:
-    if "openshell" not in entry:
-        return OpenshellSettings()
-    where = f"{where}.openshell"
-    settings = _as_mapping(entry["openshell"], where)
-    unknown = sorted(set(settings) - set(_OPENSHELL_KEYS))
-    if unknown:
-        raise ConfigError(f"{where} has unknown keys: {', '.join(unknown)}")
-    gateway = settings.get("gateway", DEFAULT_OPENSHELL_GATEWAY)
-    if not isinstance(gateway, str) or not gateway.strip():
-        raise ConfigError(f"{where}.gateway must be a non-empty string")
-    try:
-        gateway.encode("utf-8")
-    except UnicodeEncodeError:
-        raise ConfigError(
-            f"{where}.gateway is not valid UTF-8 text: {ascii(gateway)}"
-        ) from None
-    timeout = settings.get("agent_timeout", DEFAULT_AGENT_TIMEOUT_S)
-    if (
-        isinstance(timeout, bool)
-        or not isinstance(timeout, (int, float))
-        or not 0 < timeout < float("inf")
-    ):
-        raise ConfigError(f"{where}.agent_timeout must be a positive number of seconds")
-    return OpenshellSettings(gateway=gateway, agent_timeout_s=float(timeout))
-
-
-def _tool_openshell_version(entry: Mapping[str, Any], where: str) -> str:
-    if "openshell_version" not in entry:
-        return ""
-    version = entry["openshell_version"]
-    if not isinstance(version, str) or not _OPENSHELL_VERSION.fullmatch(version):
-        raise ConfigError(
-            f"{where}.openshell_version must be an exact release string such as '0.1.2'"
-        )
-    if "image" not in entry:
-        raise ConfigError(
-            f"{where}.openshell_version needs {where}.image: OpenShell runs the "
-            "target in that image"
-        )
-    return version
-
-
-def _tool_image(
-    entry: Mapping[str, Any], where: str, checkout: Path | None
-) -> ToolImage | None:
-    if "image" not in entry:
-        return None
-    where = f"{where}.image"
-    image = _as_mapping(entry["image"], where)
-    unknown = sorted(set(image) - set(_IMAGE_KEYS))
-    if unknown:
-        raise ConfigError(f"{where} has unknown keys: {', '.join(unknown)}")
-    if checkout is None:
-        raise ConfigError(
-            f"{where} needs the tool's checkout: the image record sits beside it"
-        )
-    revision = image.get("revision")
-    if not isinstance(revision, str) or not _FULL_SHA.fullmatch(revision):
-        raise ConfigError(f"{where}.revision must be a full 40-character SHA")
-    tag = image.get("tag")
-    if not isinstance(tag, str) or not tag.strip():
-        raise ConfigError(f"{where}.tag must be a non-empty string")
-    dockerfile = image.get("dockerfile", DEFAULT_SANDBOX_DOCKERFILE)
-    if (
-        not isinstance(dockerfile, str)
-        or not dockerfile.strip()
-        or Path(dockerfile).is_absolute()
-    ):
-        raise ConfigError(
-            f"{where}.dockerfile must be a non-empty path relative to the "
-            "target repository"
-        )
-    return ToolImage(revision=revision, tag=tag, dockerfile=dockerfile)
 
 
 def _tool_condition_vectors(entry: Mapping[str, Any], where: str) -> str:
@@ -2808,8 +2605,6 @@ def _names_item(template: str) -> bool:
 
 __all__ = [
     "CONFIG_FILENAME",
-    "DEFAULT_SANDBOX_DOCKERFILE",
-    "IMAGE_RECORD_NAME",
     "LOCAL_CONFIG_FILENAME",
     "ConfigError",
     "ContractEndpoint",
@@ -2833,7 +2628,6 @@ __all__ = [
     "USE_CASE_INPUT_KEYS",
     "UseCase",
     "Tool",
-    "ToolImage",
     "SharedContract",
     "check_file_reference",
     "declared_twin_of",

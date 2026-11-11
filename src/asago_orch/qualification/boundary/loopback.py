@@ -13,9 +13,6 @@ from asago_orch.qualification.safe_lifecycle import select_free_port
 
 LOOPBACK_HOST = "127.0.0.1"
 _LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
-# How an OpenShell sandbox names the host: it reaches a host loopback service
-# at this name and the service's port.
-SANDBOX_HOST = "host.openshell.internal"
 # How many times a service retries a port another process took between the
 # free probe and the bind before it gives up.
 BIND_ATTEMPTS = 5
@@ -28,16 +25,6 @@ def loopback_address(url: str) -> tuple[str, int]:
     if parts.scheme != "http" or parts.hostname not in _LOOPBACK_HOSTS:
         raise ValueError("boundary upstream must be a loopback http URL")
     return parts.hostname, parts.port or 80
-
-
-def sandbox_url(url: str) -> str:
-    """Return a loopback ``http`` URL as an OpenShell sandbox reaches it.
-
-    The port, path and query stay; only the host becomes ``SANDBOX_HOST``.
-    """
-
-    _, port = loopback_address(url)
-    return urlsplit(url)._replace(netloc=f"{SANDBOX_HOST}:{port}").geturl()
 
 
 class _Server(ThreadingHTTPServer):

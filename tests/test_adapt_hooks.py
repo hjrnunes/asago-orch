@@ -14,7 +14,6 @@ import pytest
 from adapt_support import FakeCompile, adapt_config, ledger_with_packages
 
 from asago_orch.config import (
-    RUNTIME_OPENSHELL,
     RUNTIME_UNMANAGED,
     ConfigError,
     Tool,
@@ -218,7 +217,7 @@ def test_the_garak_hooks_pass_the_staged_config_when_a_target_is_set() -> None:
     # item is recorded without a compile and no sandbox starts.
     assert hooks.runtime_gap is not None
     assert hooks.runtime_gap(RUNTIME_UNMANAGED, _target("airbnb")) is None
-    gap = hooks.runtime_gap(RUNTIME_OPENSHELL, _target("airbnb"))
+    gap = hooks.runtime_gap("openshell", _target("airbnb"))
     assert gap is not None
     assert "garak openshell" in gap
     assert "unmanaged runtime" in gap

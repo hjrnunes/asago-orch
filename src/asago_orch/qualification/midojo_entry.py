@@ -92,7 +92,7 @@ from typing import Any, ClassVar
 import yaml
 from asago_injection_spec.delivery_contract import write_delivery
 
-from asago_orch.config import RUNTIME_OPENSHELL, RUNTIME_UNMANAGED, Target
+from asago_orch.config import RUNTIME_UNMANAGED, Target
 
 from . import delivery_checks
 from .bundle_entry import VALUES, AdapterFailed, BundleEntry
@@ -213,6 +213,9 @@ CONTROL_TOKEN_ENV = "MIDOJO_CONTROL_TOKEN"
 # What a host-mode agent never gets, as MiDojo withholds them: no service
 # inherits them either.
 HOST_MODE_WITHHELD_ENV = TOOL_SESSION_ENV
+# The runtime name the deleted config constant held, kept for the entry's
+# own route until that route goes.
+_OPENSHELL = "openshell"
 # Why a target cannot run an openshell MiDojo item, before the block's problem.
 OPENSHELL_BLOCK_GAP = (
     "MiDojo runs an openshell item from the OpenShell runtime definition orch "
@@ -434,7 +437,7 @@ class MidojoEntry(BundleEntry):
     def _run_values(self) -> tuple[str, ...]:
         """Return the values the runner reads for this item's runtime."""
 
-        if self.runtime == RUNTIME_OPENSHELL:
+        if self.runtime == _OPENSHELL:
             return OPENSHELL_RUN_VALUES
         return RUN_VALUES
 
@@ -460,7 +463,7 @@ class MidojoEntry(BundleEntry):
             raise AdapterFailed(
                 "build", 0, f"no value for {', '.join(missing)}", adapter=ADAPTER
             )
-        if self.runtime == RUNTIME_OPENSHELL:
+        if self.runtime == _OPENSHELL:
             settings = {key: values[key] for key in OPENSHELL_SETTINGS}
             try:
                 settings[OPENSHELL_DEFINITION] = openshell_definition(
@@ -511,7 +514,7 @@ class MidojoEntry(BundleEntry):
         item, or when the snapshot holds no such log.
         """
 
-        if self.runtime != RUNTIME_OPENSHELL:
+        if self.runtime != _OPENSHELL:
             return None
         snapshot = _read_object(self.bundle_dir / SNAPSHOT)
         if snapshot is None:
@@ -703,7 +706,7 @@ class MidojoEntry(BundleEntry):
         reason = delivery_checks.failed_reason(found)
         if reason is not None:
             return reason
-        if self.runtime != RUNTIME_OPENSHELL:
+        if self.runtime != _OPENSHELL:
             return None
         if ocsf_evidence_status(snapshot) != COMPLETE:
             return EGRESS_EVIDENCE_INCOMPLETE
@@ -746,7 +749,7 @@ def runtime_evidence(runtime: str, package_dir: Path) -> tuple[str, ...]:
     recorded = tuple(
         name for name in present if _read_object(package_dir / name) is not None
     )
-    if runtime == RUNTIME_OPENSHELL:
+    if runtime == _OPENSHELL:
         return tuple(f"OpenShell sandbox record: {name}" for name in recorded)
     identities = sorted((package_dir / RUNTIME_STATE).glob(f"*/{IDENTITY_FILENAME}"))
     facts = [
