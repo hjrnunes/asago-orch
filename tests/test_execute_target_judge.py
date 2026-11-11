@@ -27,7 +27,7 @@ from run_record_builder import create_run_record
 from test_execute import TARGET, _config, _launcher
 
 from asago_orch import __main__ as cli
-from asago_orch.config import RUNTIME_OPENSHELL, ConfigError, load_config
+from asago_orch.config import ConfigError, load_config
 from asago_orch.run import RunRunner
 from asago_orch.run.execute import (
     DEFAULT_PROFILES_FILE,
@@ -106,25 +106,15 @@ def _settings_with(**overrides: Any) -> dict[str, Any]:
     return settings
 
 
-def _pipeline_config(root: Path, *, garak_runtime: str | None = None, **kwargs: Any):
+def _pipeline_config(root: Path, **kwargs: Any):
     """Return a config whose range can start before execute and stop at adapt.
 
     Every earlier stage is a trivial subprocess command, so a dry run resolves
-    their commands and starts nothing. ``garak_runtime`` writes the runtime
-    into the document, with the image and release the ``openshell`` runtime
-    needs.
+    their commands and starts nothing.
     """
 
     config = _config_in(root, **kwargs)
     document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
-    if garak_runtime is not None:
-        document["tools"]["garak"].update(
-            {
-                "runtime": garak_runtime,
-                "image": {"revision": "1" * 40, "tag": "asago-sandbox:test"},
-                "openshell_version": "0.1.2",
-            }
-        )
     execute = next(stage for stage in document["stages"] if stage["id"] == "execute")
     document["stages"] = [
         {
@@ -871,58 +861,6 @@ def test_the_early_run_check_refuses_a_bad_gateway_before_the_record(
     assert GLM_PROFILE in str(raised.value.code)
     assert key in str(raised.value.code)
     assert not (tmp_path / "runs" / "refused").exists()
-
-
-# A non-default target runs in the unmanaged runtime only.
-
-
-def test_a_non_default_target_refuses_a_managed_runtime(tmp_path: Path) -> None:
-    config = _gateway_config(
-        tmp_path, {GLM_PROFILE: {"provider_model_id": GLM_MODEL}}
-    ).with_execute_settings(profile=GLM_PROFILE, judge_profile=GEMMA_PROFILE)
-    managed = config.with_tool_runtime("garak", RUNTIME_OPENSHELL, needs_sandbox=False)
-
-    with pytest.raises(ConfigError) as error:
-        _execute_runner(managed, approved_models=(GLM_MODEL,)).settings(
-            managed.stage("execute")
-        )
-
-    message = str(error.value)
-    assert f"non-default target {GLM_PROFILE!r}" in message
-    assert "unmanaged" in message
-    assert "tool 'garak'" in message
-    assert RUNTIME_OPENSHELL in message
-
-
-def test_plan_refuses_a_managed_runtime_with_a_non_default_target(
-    tmp_path: Path,
-) -> None:
-    config = _pipeline_config(
-        tmp_path,
-        garak_runtime=RUNTIME_OPENSHELL,
-        settings=_settings_with(
-            target_gateways={GLM_PROFILE: {"provider_model_id": GLM_MODEL}}
-        ),
-    )
-
-    code, output = _plan(config, tmp_path, *_target_flags(GLM_PROFILE, GLM_MODEL))
-
-    assert code != 0
-    assert "BLOCKED execute" in output
-    assert GLM_PROFILE in output
-    assert "tool 'garak'" in output
-    assert RUNTIME_OPENSHELL in output
-
-
-def test_a_default_target_still_plans_a_managed_runtime(tmp_path: Path) -> None:
-    config = _pipeline_config(tmp_path, garak_runtime=RUNTIME_OPENSHELL)
-
-    code, output = _plan(config, tmp_path)
-
-    assert code == 0
-    argv = _planned_argv(output, "execute")
-    assert _flag_values(argv, "--tool-runtime") == [RUNTIME_OPENSHELL]
-    assert _flag_values(argv, "--target-gateway") == []
 
 
 # The shipped configuration's two entries, planned with fake profiles.

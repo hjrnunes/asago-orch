@@ -1,7 +1,7 @@
 """Check that the consumer's interpreter can import the probe evaluators.
 
 Score's probe child runs in the consumer's interpreter and checks each probe
-with the condition evaluator and MiDojo's rubric judge, after it resolves the
+with the condition evaluator and the rubric judge, after it resolves the
 package's bindings with the binding rules. The evaluator is the shared
 ``asago_handoff`` one, the rules and the package values are the ``asago-package``
 library member's, and the binding declarations are ``bundle-core``'s;

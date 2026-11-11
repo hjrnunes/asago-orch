@@ -90,7 +90,7 @@ from asago_orch.openshell_preflight import SANDBOX_TELEMETRY_COMMAND
 
 from . import child_protocol
 from .boundary.gateway_accounting import parse_gateway_log
-from .boundary.loopback import LOOPBACK_HOST, SANDBOX_HOST, sandbox_url
+from .boundary.loopback import LOOPBACK_HOST, loopback_address
 from .openshell_policy import PolicyShapeError, check_policy, unencodable
 from .safe_lifecycle import TOOL_SESSION_ENV
 
@@ -153,6 +153,18 @@ print(json.dumps({"workspaces": workspaces, "sandboxes": sandboxes}))
 """
 
 Runner = Callable[..., subprocess.CompletedProcess]
+
+# How an OpenShell sandbox names the host: it reaches a host loopback service
+# at this name and the service's port. Inlined from the boundary's loopback
+# module, which no other reader keeps.
+SANDBOX_HOST = "host.openshell.internal"
+
+
+def sandbox_url(url: str) -> str:
+    """Return a loopback ``http`` URL as an OpenShell sandbox reaches it."""
+
+    _, port = loopback_address(url)
+    return urlsplit(url)._replace(netloc=f"{SANDBOX_HOST}:{port}").geturl()
 
 
 @dataclass(frozen=True)

@@ -10,21 +10,9 @@ detection, and the receipt; this module composes its command lines, writes
 each receipt's ``execution-receipt-v2`` projection beside it, records each
 attempt, and summarizes the receipts.
 
-A tool whose runtime is ``openshell`` (``tools.<id>.runtime``, which
-``--midojo-runtime`` overrides) runs the OpenShell preflight once, before the
-first item, when any of its items will launch. The preflight's record goes to
-``output/openshell-preflight.json``. A failed check fails the stage with its
-named reason before any item starts, so before any model request; a passing
-one gives the image ID every item of the tool hands its launcher. An
-openshell item's launcher gets at least ``midojo_openshell.item_timeout``
-(the agent timeout per planned turn plus the run's and the launcher's
-headroom) instead of ``item_timeout_s`` when that is longer, so execute never
-kills a launcher whose run phase is still within its own timeout; a reply
-MiDojo item's run phase, of either runtime, also allows the wait for the judge
-service MiDojo's grading asks, and its launcher gets that too. A tool that
-cannot run the runtime yet (MiDojo, whose episode runner runs the
-``unmanaged`` runtime only) runs no preflight: adapt recorded its items as
-capability gaps, and without adapt its launcher refuses each item as one.
+A reply item's run phase also allows the wait for the judge service its
+grading asks, and its launcher gets that too, so execute never kills a
+launcher whose run phase is still within its own timeout.
 """
 
 from __future__ import annotations
@@ -44,18 +32,12 @@ from jsonschema.exceptions import best_match
 
 from asago_orch.config import (
     DEFAULT_PROFILES_FILE,
-    RUNTIME_OPENSHELL,
-    RUNTIME_UNMANAGED,
     ConfigError,
-    OpenshellSettings,
     ProjectsConfig,
     Stage,
     Tool,
     UseCase,
 )
-from asago_orch.openshell_preflight import Runner as PreflightRunner
-from asago_orch.openshell_preflight import run_command as preflight_command
-from asago_orch.openshell_preflight import run_preflight
 from asago_orch.qualification.boundary.model_accounting import (
     add_token_blocks,
     read_model_accounting,
@@ -80,14 +62,12 @@ from asago_orch.qualification.judge_route import (
     template_is_episode,
 )
 from asago_orch.qualification.judge_service import judge_wait_seconds
-from asago_orch.qualification.midojo_openshell import item_timeout
 from asago_orch.qualification.midojo_package import compiled_document_path
 from asago_orch.qualification.model_profiles import ProfileNotFoundError, profile_entry
 from asago_orch.qualification.package_loader import load_artifact_package
 from asago_orch.qualification.tool_entry import (
     ToolIdentity,
     UnknownTool,
-    adapt_hooks,
     needs_interpreter,
 )
 from asago_orch.run.adapt import (
@@ -160,15 +140,12 @@ _INPUT_STAGE = "author"
 _ADAPT_STAGE = "adapt"
 _PLAN_ITEM = "<SCN-ID>"
 _PLAN_REMAINING = "<REMAINING>"
-_PLAN_IMAGE_ID = "<IMAGE-ID>"
 _PLAN_PACKAGE_DIGEST = "<PACKAGE-DIGEST>"
-OPENSHELL_PREFLIGHT_FILENAME = "openshell-preflight.json"
-OPENSHELL_PREFLIGHT_FAILED = "openshell_preflight_failed"
 
 
 @dataclass(frozen=True)
 class ToolSettings:
-    """A selected tool's runtime: interpreter, source checkout, pinned revision.
+    """A selected tool: interpreter, source checkout, pinned revision.
 
     ``python`` is None for a tool that names no interpreter (its command is not
     a Python program); the launcher is then given no ``--tool-python``.
@@ -178,12 +155,6 @@ class ToolSettings:
     python: Path | None
     checkout: Path
     revision: str
-    # Where the tool runs the target, and the openshell runtime's settings.
-    runtime: str = RUNTIME_UNMANAGED
-    openshell: OpenshellSettings = OpenshellSettings()
-    # Why the tool cannot run its runtime yet (its items are capability
-    # gaps); None when it can.
-    runtime_gap: str | None = None
 
 
 @dataclass(frozen=True)
@@ -277,8 +248,6 @@ class ExecuteRunner(StageDefaults):
     # The owner repository (orch) is already in the in-process fingerprint.
     fingerprint_repositories: tuple[str, ...] = ("target",)
     plan_note: str = "runs once per selected tool and author package (<tool>/<SCN-ID>)"
-    # Runs the OpenShell preflight's commands; tests replace it.
-    preflight_runner: PreflightRunner | None = None
 
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return the producer profile file passed to the orch launcher."""
@@ -302,15 +271,6 @@ class ExecuteRunner(StageDefaults):
         # fingerprint, and a changed cap is a changed input for the loop guard.
         if settings.max_model_requests is not None:
             inputs["max_model_requests"] = dict(settings.max_model_requests)
-        # Present only for a tool off the default runtime, so a run that keeps
-        # it keeps its fingerprint.
-        runtimes = {
-            tool: fingerprint
-            for tool in sorted(settings.tools)
-            if (fingerprint := self.config.tools[tool].runtime_fingerprint())
-        }
-        if runtimes:
-            inputs["runtimes"] = runtimes
         return inputs
 
     def fingerprint_profiles(self, stage: Stage) -> dict[str, tuple[str, Path]]:
@@ -539,27 +499,8 @@ class ExecuteRunner(StageDefaults):
         reads_adapt = _ADAPT_STAGE in stage.reads
         tools = self._adapted_tools(ledger) if reads_adapt else self._selected_tool()
         chosen = {tool: self.config.tool_for(tool, "execute") for tool in tools}
-        gaps: dict[str, str | None] = {}
-        for tool, entry in chosen.items():
-            if entry.runtime == RUNTIME_UNMANAGED:
-                continue
-            hooks = adapt_hooks(tool, entry.entry or None)
-            if hooks.runtime_gap is not None:
-                gaps[tool] = hooks.runtime_gap(entry.runtime, self.use_case.target)
-            if hooks.runtime_options is None and gaps.get(tool) is None:
-                raise ConfigError(f"{tool} has no {entry.runtime} runtime")
         options = stage.settings
         selection = self.resolve_models(stage)
-        # A non-default target runs in the unmanaged runtime only: refuse it
-        # when any chosen tool is managed.
-        if selection.target_gateway is not None:
-            for tool, entry in chosen.items():
-                if entry.runtime != RUNTIME_UNMANAGED:
-                    raise ConfigError(
-                        f"non-default target {selection.target_profile!r} runs "
-                        f"in the unmanaged runtime only; tool {tool!r} is set "
-                        f"to {entry.runtime!r}"
-                    )
         timeout = _item_timeout(options, "execute", DEFAULT_ITEM_TIMEOUT_S)
         launcher = _execute_launcher(options)
         judge_turns = _judge_turns(options)
@@ -579,9 +520,6 @@ class ExecuteRunner(StageDefaults):
                     python=entry.interpreter,
                     checkout=entry.checkout,
                     revision=entry.revision,
-                    runtime=entry.runtime,
-                    openshell=entry.openshell,
-                    runtime_gap=gaps.get(tool),
                 )
                 for tool, entry in chosen.items()
             },
@@ -648,18 +586,15 @@ class ExecuteRunner(StageDefaults):
         *,
         tool: str | None = None,
         model_request_limit: int | str | None = None,
-        image_id: str | None = None,
         package_digest: str | None = None,
     ) -> tuple[str, ...]:
         """Compose one launcher command line for ``tool``.
 
         ``tool`` may be left out when execute runs exactly one tool.
         ``model_request_limit`` is what the tool's budget has left for the
-        item; None adds no flag. An ``openshell`` tool adds its runtime, its
-        settings and ``image_id``, the image the run's preflight resolved.
-        ``package_digest`` is the digest the author stage recorded for the
-        package, which the launcher checks the package it loads against;
-        None adds no flag.
+        item; None adds no flag. ``package_digest`` is the digest the author
+        stage recorded for the package, which the launcher checks the package
+        it loads against; None adds no flag.
         """
 
         if tool is None:
@@ -732,7 +667,6 @@ class ExecuteRunner(StageDefaults):
                 if model_request_limit is not None
                 else ()
             ),
-            *_runtime_argv(tool_settings, image_id),
             # A named judge adds its three flags together; a default flow adds
             # none, so its argv stays as it was.
             *(
@@ -790,7 +724,6 @@ class ExecuteRunner(StageDefaults):
                         if settings.max_model_requests is not None
                         else None
                     ),
-                    image_id=_PLAN_IMAGE_ID,
                     package_digest=_PLAN_PACKAGE_DIGEST,
                 )
             )
@@ -835,7 +768,6 @@ class ExecuteRunner(StageDefaults):
             f"execute: {len(packages)} package(s) for target {settings.target}\n",
             encoding="utf-8",
         )
-        image_ids = self._openshell_preflight(settings, plans, output_dir, stage_log)
         items: list[dict[str, Any]] = []
         used = dict.fromkeys(settings.tools, 0)
         for package in packages:
@@ -850,7 +782,6 @@ class ExecuteRunner(StageDefaults):
                         output_dir,
                         plans[(tool, package.name)],
                         limit=_remaining(settings, tool, used[tool]),
-                        image_id=image_ids.get(tool),
                     )
                 except StageInterrupted as interrupted:
                     raise StageFailure(
@@ -883,76 +814,6 @@ class ExecuteRunner(StageDefaults):
                 log.write(failure.detail + "\n")
             raise StageFailure(StageResult(items=tuple(items), failure=failure))
         return StageResult(items=tuple(items))
-
-    def _openshell_preflight(
-        self,
-        settings: ExecuteSettings,
-        plans: Mapping[tuple[str, str], _ItemPlan],
-        output_dir: Path,
-        stage_log: Path,
-    ) -> dict[str, str]:
-        """Run the OpenShell preflight of each openshell tool with an item to launch.
-
-        A tool that cannot run the runtime yet (``runtime_gap``) runs none:
-        its items are capability gaps. Return each checked tool's image ID.
-        Write every check to
-        ``openshell-preflight.json``; a failed check fails the stage with
-        ``openshell_preflight_failed`` and the checks' named reasons, before
-        any item starts.
-        """
-
-        tools = [
-            tool
-            for tool in settings.tools
-            if settings.tool_settings[tool].runtime == RUNTIME_OPENSHELL
-            and settings.tool_settings[tool].runtime_gap is None
-            and any(
-                plan.manifest_plan == PLAN_RUN and plan.invalid_gap is None
-                for (planned, _), plan in plans.items()
-                if planned == tool
-            )
-        ]
-        if not tools:
-            return {}
-        runner = self.preflight_runner or preflight_command
-        results = {
-            tool: run_preflight(self.config.tools[tool], runner) for tool in tools
-        }
-        (output_dir / OPENSHELL_PREFLIGHT_FILENAME).write_text(
-            json.dumps(
-                {tool: _preflight_record(result) for tool, result in results.items()},
-                indent=2,
-                sort_keys=True,
-            )
-            + "\n",
-            encoding="utf-8",
-        )
-        failed = {
-            tool: [check.reason for check in result.failures]
-            for tool, result in results.items()
-            if not result.ok
-        }
-        if failed:
-            detail = "openshell preflight failed: " + "; ".join(
-                f"{tool}: {', '.join(str(reason) for reason in reasons)}"
-                for tool, reasons in failed.items()
-            )
-            with stage_log.open("a", encoding="utf-8") as log:
-                log.write(detail + "\n")
-            raise StageFailure(
-                StageResult(
-                    failure=Failure(
-                        OPENSHELL_PREFLIGHT_FAILED,
-                        detail,
-                        fields={"preflight": failed},
-                        signature={"kind": OPENSHELL_PREFLIGHT_FAILED, **failed},
-                    )
-                )
-            )
-        with stage_log.open("a", encoding="utf-8") as log:
-            for tool in tools:
-                log.write(f"openshell preflight passed for {tool}\n")
-        return {tool: str(result.image_id) for tool, result in results.items()}
 
     def _plans(
         self, ledger: RunRecord, settings: ExecuteSettings, packages: Sequence[Path]
@@ -988,12 +849,10 @@ class ExecuteRunner(StageDefaults):
         output_dir: Path,
         plan: _ItemPlan,
         limit: int | None = None,
-        image_id: str | None = None,
     ) -> dict[str, Any]:
         """Run the tool's item for the package, or record why there is nothing to run.
 
         ``limit`` is what the tool's model-request budget has left, or None.
-        ``image_id`` is the sandbox image of an openshell tool.
         """
 
         common: dict[str, Any] = {"id": f"{tool}/{package.name}", "tool": tool}
@@ -1006,7 +865,6 @@ class ExecuteRunner(StageDefaults):
                 package,
                 output_dir,
                 limit=limit,
-                image_id=image_id,
             )
         located = {"package_dir": str(package), "template_dir": str(plan.template)}
         if plan.invalid_gap is not None:
@@ -1045,7 +903,6 @@ class ExecuteRunner(StageDefaults):
             output_dir,
             plan.template,
             limit=limit,
-            image_id=image_id,
         )
         item["template_dir"] = str(plan.template)
         return item
@@ -1061,7 +918,6 @@ class ExecuteRunner(StageDefaults):
         template: Path | None = None,
         *,
         limit: int | None = None,
-        image_id: str | None = None,
     ) -> dict[str, Any]:
         item_id = f"{tool}/{package.name}"
         if limit is not None and limit <= 0:
@@ -1082,7 +938,6 @@ class ExecuteRunner(StageDefaults):
             template,
             tool=tool,
             model_request_limit=limit,
-            image_id=image_id,
             package_digest=_package_digest(package),
         )
         log_path = ledger.stage_item_log_path(stage.id, item_id)
@@ -1121,29 +976,19 @@ def _launcher_timeout(
     """Return how long one item's launcher may run.
 
     ``item_timeout_s``, or the longer of it and what the item's run phase may
-    take with the launcher's headroom: for an openshell tool, ``item_timeout``
-    of the agent timeout and the package's planned turns. A reply item's run
-    may also wait for the judge service
-    (``judge_service.judge_wait_seconds``), on top of either runtime's run
-    phase, when its executed bundle grades through the service.
+    take with the launcher's headroom: a reply item's run may also wait for
+    the judge service (``judge_service.judge_wait_seconds``), on top of the
+    run phase, when its executed bundle grades through the service.
 
     ``template`` is the adapt template the launcher runs, or None when the
     stage reads no adapt output and the launcher compiles the bundle.
     """
 
     chosen = settings.tool_settings[tool]
-    openshell = chosen.runtime == RUNTIME_OPENSHELL and chosen.runtime_gap is None
     judge_wait = _judge_wait(chosen.tool, settings.judge_turns, package, template)
-    if openshell:
-        floor = item_timeout(
-            chosen.openshell.agent_timeout_s, _planned_turns(package), judge_wait
-        )
-    elif judge_wait:
-        floor = (
-            GENERATION_PROCESS_TIMEOUT_SECONDS + judge_wait + LAUNCHER_HEADROOM_SECONDS
-        )
-    else:
+    if not judge_wait:
         return settings.item_timeout_s
+    floor = GENERATION_PROCESS_TIMEOUT_SECONDS + judge_wait + LAUNCHER_HEADROOM_SECONDS
     return max(settings.item_timeout_s, floor)
 
 
@@ -1198,6 +1043,24 @@ def _package_digest(package: Path) -> str | None:
     return digest if isinstance(digest, str) and digest else None
 
 
+def _package_digest(package: Path) -> str | None:
+    """Return the digest the author stage recorded for the package, or None.
+
+    It is ``manifest_digest`` in the package's ``manifest.json`` in the author
+    output, which the runner checked against the author record before execute
+    started; nothing the tool's bundle supplies. A manifest that names none
+    adds no flag: the launcher's loader then rejects the package, whose
+    manifest must carry its digest.
+    """
+
+    try:
+        manifest = json.loads((package / PACKAGE_MANIFEST).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return None
+    digest = manifest.get("manifest_digest") if isinstance(manifest, dict) else None
+    return digest if isinstance(digest, str) and digest else None
+
+
 def _planned_turns(package: Path) -> int:
     """Return the package's planned turns; 1 when it cannot be read.
 
@@ -1209,46 +1072,6 @@ def _planned_turns(package: Path) -> int:
         return package_turn_plan(load_artifact_package(package))[1]
     except Exception:  # noqa: BLE001 - any unreadable package
         return 1
-
-
-def _runtime_argv(tool: ToolSettings, image_id: str | None) -> tuple[str, ...]:
-    """Return the launcher flags of a tool's runtime: none for the default.
-
-    A tool that cannot run its runtime yet gets the runtime alone, which its
-    launcher refuses as a capability gap.
-    """
-
-    if tool.runtime == RUNTIME_UNMANAGED:
-        return ()
-    if tool.runtime_gap is not None:
-        # The launcher refuses the item as a capability gap before it reads
-        # any OpenShell setting.
-        return ("--tool-runtime", tool.runtime)
-    if image_id is None:
-        raise ConfigError(f"{tool.tool} runs openshell items without a preflight image")
-    return (
-        "--tool-runtime",
-        tool.runtime,
-        "--openshell-gateway",
-        tool.openshell.gateway,
-        "--openshell-agent-timeout",
-        f"{tool.openshell.agent_timeout_s:g}",
-        "--openshell-image-id",
-        image_id,
-    )
-
-
-def _preflight_record(preflight: Any) -> dict[str, Any]:
-    """Return the record of one tool's preflight: each check and the image ID."""
-
-    return {
-        "ok": preflight.ok,
-        "image_id": preflight.image_id,
-        "checks": [
-            {"name": check.name, "reason": check.reason, "detail": check.detail}
-            for check in preflight.checks
-        ],
-    }
 
 
 def _item_failures(stage: Stage, failed: Sequence[Mapping[str, Any]]) -> Failure:

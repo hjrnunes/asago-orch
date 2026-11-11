@@ -77,9 +77,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from asago_orch.config import (
-    RUNTIME_OPENSHELL,
     RUNTIME_UNMANAGED,
-    TOOL_RUNTIMES,
     ProjectsConfig,
     Target,
     TargetEndpoint,
@@ -210,6 +208,10 @@ INTERCEPTOR_PORT_CANDIDATES = 3
 # constant, as ``judge_service.RECORD_NAME`` holds the record's name.
 GARAK_TOOL_ID = "garak"
 _IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
+# The runtime names the deleted OpenShell runtime left: the launcher's route
+# for an openshell item reads them until that route goes.
+_OPENSHELL = "openshell"
+_TOOL_RUNTIMES = (RUNTIME_UNMANAGED, _OPENSHELL)
 
 
 def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | None:
@@ -245,7 +247,7 @@ def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | N
     image_id = getattr(args, "openshell_image_id", None)
     if not gateway or timeout is None or image_id is None:
         raise ValueError(
-            f"an {RUNTIME_OPENSHELL} item needs --openshell-gateway, "
+            f"an {_OPENSHELL} item needs --openshell-gateway, "
             "--openshell-agent-timeout and --openshell-image-id"
         )
     if not _IMAGE_ID.fullmatch(image_id):
@@ -1178,7 +1180,7 @@ def _make_entry(
             target_config=_optional_path(args, "target_config"),
             consumer_python=_optional_path(args, "consumer_python"),
             target_declarations=getattr(args, "target_declarations", None),
-            **({"runtime": RUNTIME_OPENSHELL} if openshell is not None else {}),
+            **({"runtime": _OPENSHELL} if openshell is not None else {}),
             judge_service=judge_service,
         ),
         module=configured_entry_module(request.tool, getattr(args, "config", None)),
@@ -1773,7 +1775,7 @@ def _runtime_record(
     """Return what the launcher's controls record of an openshell item."""
 
     return {
-        "tool_runtime": RUNTIME_OPENSHELL,
+        "tool_runtime": _OPENSHELL,
         "openshell": {
             "gateway": openshell.gateway,
             "agent_timeout_s": openshell.agent_timeout_s,
@@ -2465,7 +2467,7 @@ def _arguments() -> argparse.ArgumentParser:
     )
     parser.add_argument(
         "--tool-runtime",
-        choices=TOOL_RUNTIMES,
+        choices=_TOOL_RUNTIMES,
         default=RUNTIME_UNMANAGED,
         help=(
             "Where the tool runs the target: unmanaged (default; the launcher "

@@ -12,9 +12,6 @@ resolution-markers = [
 exclude-newer = "0001-01-01T00:00:00Z" # This has no effect and is included for backwards compatibility when using relative exclude-newer values.
 exclude-newer-span = "P7D"
 
-[manifest]
-overrides = [{ name = "midojo-spec", git = "file:///Users/hjrnunes/workspace/asago/midojo?subdirectory=packages%2Fmidojo-spec&rev=4a356b71866c2f76ab82fbf021ed420b035ff869" }]
-
 [[package]]
 name = "annotated-types"
 version = "0.8.0"
@@ -123,7 +120,6 @@ dependencies = [
     { name = "asago-package" },
     { name = "asago-report-kit" },
     { name = "mcp" },
-    { name = "midojo-spec" },
     { name = "openai" },
     { name = "pydantic" },
     { name = "pyyaml" },
@@ -146,7 +142,6 @@ requires-dist = [
     { name = "asago-package", editable = "../asago-artifact-generator/packages/asago-package" },
     { name = "asago-report-kit", editable = "../asago-scenario-generator/packages/asago-report-kit" },
     { name = "mcp", specifier = ">=1.9.0,<2" },
-    { name = "midojo-spec", specifier = ">=0.1,<0.2" },
     { name = "openai", specifier = ">=2.0,<3" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "pyyaml", specifier = ">=6.0" },
@@ -650,7 +645,7 @@ wheels = [
 [[package]]
 name = "midojo-spec"
 version = "0.1.0"
-source = { git = "file:///Users/hjrnunes/workspace/asago/midojo?subdirectory=packages%2Fmidojo-spec&rev=4a356b71866c2f76ab82fbf021ed420b035ff869#4a356b71866c2f76ab82fbf021ed420b035ff869" }
+source = { git = "file:///Users/hjrnunes/workspace/asago/midojo?subdirectory=packages%2Fmidojo-spec&rev=32e3b541244459626582ca00f31ac91ec29e06d2#32e3b541244459626582ca00f31ac91ec29e06d2" }
 
 [[package]]
 name = "openai"
