@@ -773,11 +773,12 @@ bundle is what runs. The service's URL and token reach the Garak process as
 Garak's `RubricJudge` runs nowhere. The episode's verdict reaches the receipt
 as the bundle's `midojo.EvaluationVerdict` detection, which orch reads as the
 reply's driver, as it reads `RubricJudge` for a rubric-judged package. Every
-Garak item still gets the boundary proxy's placeholder
+Garak item still gets the model relay's placeholder
 `OPENAICOMPATIBLE_API_KEY`, which the episode's judge never reads. The run may
-wait for the service as a MiDojo reply item does, and the item's budget allows
-the same three asks per judged turn (`run_fresh_package_live._judge_wait`,
-`_judge_asks`). A Garak item whose bundle declares another template starts no
+wait for the service as a MiDojo reply item does
+(`run_fresh_package_live._judge_wait`); the item has no judge budget of its
+own, and the run's shared model-request cap is the only limit on its judge
+requests. A Garak item whose bundle declares another template starts no
 service and reads no judge variable, whatever the launcher's environment
 holds, and a `command_attempt` item starts none either. The receipt keeps
 every detector record under `detectors`, and the launcher writes each to
