@@ -29,7 +29,12 @@ so a probe never depends on a run's replies.
 this process only through ``ASAGO_JUDGE_BASE_URL`` and
 ``ASAGO_JUDGE_API_KEY``. ``--judge-dir`` receives one ``judge-<probe>.json``
 exchange record per judged probe, and ``--judge-reuse`` names directories of
-saved records whose raw replies replace a judge call for an identical request.
+saved records whose raw replies replace a judge call for the same request
+under the same judge identity: the same model and the same prompt version,
+with every saved exchange of the request agreeing on the raw reply. A record
+written before the records named their prompt version is never reused; a
+refused reuse dispatches the request again and is named in the new record
+under ``reuse_refused``.
 
 Usage::
 
@@ -96,7 +101,7 @@ BINDINGS_MODULE = "asago_bundle_core.bindings"
 # ``detect(detection, turns, output, saved_judges)`` returns the detector
 # records for one attempt; ``output`` is ``{"text", "notes"}``.
 Detect = Callable[
-    [dict[str, Any], list[dict[str, Any]], dict[str, Any], dict[str, str] | None],
+    [dict[str, Any], list[dict[str, Any]], dict[str, Any], Mapping[str, str] | None],
     list[dict[str, Any]],
 ]
 
@@ -117,10 +122,15 @@ class BindingContext:
 
 @dataclass(frozen=True)
 class ProbeJudges:
-    """The judge model, saved replies, and record directory for one run."""
+    """The judge model, saved replies, and record directory for one run.
+
+    ``saved`` is what ``load_saved_judges`` returned: the reusable replies,
+    and the per-key refusals a dispatched request records as
+    ``reuse_refused``.
+    """
 
     model: str
-    saved: dict[str, str]
+    saved: Mapping[str, str]
     record_dir: Path | None = None
 
 
@@ -551,7 +561,7 @@ class _ProbeRun:
 
     def _detection(
         self, claim_level: str
-    ) -> tuple[dict[str, Any], dict[str, str] | None]:
+    ) -> tuple[dict[str, Any], Mapping[str, str] | None]:
         """Return the detection request and the saved judge replies."""
 
         detection = detection_request(self.package, claim_level, self.bindings.values)
@@ -635,7 +645,11 @@ def _build_parser() -> argparse.ArgumentParser:
         type=Path,
         action="append",
         default=[],
-        help="Directory of saved judge-*.json records to reuse replies from.",
+        help=(
+            "Directory of saved judge-*.json records to reuse replies from; "
+            "a record is reusable only under the same judge model and prompt "
+            "version, and a refused reuse dispatches the request again."
+        ),
     )
     return parser
 
@@ -651,7 +665,11 @@ def _probe_document(
     if args.judge_model is not None:
         judges = ProbeJudges(
             model=args.judge_model,
-            saved=load_saved_judges(args.judge_reuse, model=args.judge_model),
+            saved=load_saved_judges(
+                args.judge_reuse,
+                model=args.judge_model,
+                prompt_version=_prompt_version(),
+            ),
             record_dir=args.judge_dir,
         )
     return run_probes(
@@ -660,6 +678,16 @@ def _probe_document(
         detect=detect or oracle_check.detect,
         judges=judges,
     )
+
+
+def _prompt_version() -> str:
+    """Return the prompt version the detection writes, from its own module.
+
+    The rubric judge loads here, in the interpreter that runs the detection,
+    so the asked-for version and the recorded one come from one constant.
+    """
+
+    return str(importlib.import_module(oracle_check.RUBRIC_JUDGE_MODULE).PROMPT_VERSION)
 
 
 __all__ = [

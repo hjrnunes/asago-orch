@@ -41,6 +41,13 @@ The packages were rebuilt from `members/` with `write_artifact_package` (without
 
 `garak_cases.json` (52 cases) holds Garak's records for edge cases and judge failures, from `probe_detector.garak_detect()` in the Garak interpreter against a scripted loopback chat-completions server, with the request bodies Garak sent. The case that ran with the judge endpoint unset was dropped: Garak's client falls back to its default OpenAI host, and one such attempt was made while recording (the 2b incident: a made-up key and synthetic case text, no credentials). `record_garak_cases.py` no longer has that branch.
 
+The reply packages' `saved/` and `expected/judge-*.json` records were later
+given the field `prompt_version` (`garak-rubric-judge-v1`, the constant the
+detection writes) on their `judges.RubricJudge` exchange, because a
+`--judge-reuse` load reuses a saved reply only under the identity the record
+names. No other field changed, and no recorder ran: the field was added in
+place to the recorded JSON, as the records the current code writes carry it.
+
 `../judge_wire/garak_request.json` is the request Garak's judge path sends, captured by `capture_garak_wire.py`.
 
 ## Commands

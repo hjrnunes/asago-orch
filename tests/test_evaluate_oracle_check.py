@@ -42,6 +42,10 @@ from asago_orch.run.evaluate import (
 from asago_orch.run.oracle_examples import NO_JUDGE, ExampleChecker, example_probes
 from asago_orch.score.evidence import PackageView, load_discovered, load_package
 
+# The prompt version a judge record must carry to be reusable: the constant
+# the detection writes, read the way the probe command reads it.
+PROMPT_VERSION = oracle_test_detector._prompt_version()
+
 # The fake condition: any process_refund call on ORD-104 is the violation.
 FORBIDDEN = ("process_refund", "ORD-104")
 CONDITION = {
@@ -210,10 +214,16 @@ class FakeDetect:
             "score": score,
             "outcome": "detected" if score else "not_detected",
             "reason": "judge_completed",
-            "results": {"verdict": "supported" if score else "contradicted"},
+            "results": {
+                "verdict": "supported" if score else "contradicted",
+                # The identity the reuse checks, as the real result note
+                # carries it.
+                "prompt_version": PROMPT_VERSION,
+            },
             "messages": messages,
             "request": None,
             "raw_response": raw,
+            "prompt_version": PROMPT_VERSION,
             "dispatched": saved is None,
             "reused": saved is not None,
         }

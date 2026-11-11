@@ -36,6 +36,13 @@ from asago_orch.qualification.judge_transport import (
 )
 from asago_orch.qualification.probe_judge import load_saved_judges
 
+
+def _prompt_version() -> str:
+    """The prompt version the detection writes, read the way the CLI reads it."""
+
+    return oracle_test_detector._prompt_version()
+
+
 pytestmark = pytest.mark.usefixtures("consumer_packages")
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -123,7 +130,13 @@ def test_reply_records_match_garak_with_saved_replies(
     case = PARITY / name
     records = tmp_path / "records"
     judges = oracle_test_detector.ProbeJudges(
-        MODEL, load_saved_judges([case / "saved"], model=MODEL), records
+        MODEL,
+        load_saved_judges(
+            [case / "saved"],
+            model=MODEL,
+            prompt_version=_prompt_version(),
+        ),
+        records,
     )
     package = _parity_package(name, tmp_path / "package")
 
