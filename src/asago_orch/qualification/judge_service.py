@@ -10,11 +10,11 @@ chat completion per judged turn, mapped to MiDojo's ``supported``,
 unknown, so the receipt is inconclusive, never failed.
 
 :class:`JudgeService` starts that service for one item, after the boundary
-relays, and stops it when the item ends, however it ends, before the judge
-proxy writes its exchanges. Its model URL is the judge proxy's and its model
-key the proxy's placeholder: the service holds no real credential, and every
-model request it makes passes the proxy, which counts and records it, serves
-a saved reply, and makes the judge's one retry. The service's own bearer
+relays, and stops it when the item ends, however it ends, before the boundary
+writes model accounting. Its model URL is the judge relay's and its model
+key the relay's placeholder: the service holds no real credential. Every
+model request it makes passes the shared relay meter without a judge retry.
+The service's own bearer
 token is random per item; it reaches the service's environment and the
 episode runner's (:meth:`JudgeEndpoint.environment`) and nothing else: no
 settings file, capture or report names it, and it is scrubbed from the
@@ -29,30 +29,29 @@ directory. The service creates the file (mode 0600) before it listens, so an
 empty file means it served no model request, and keeps it after it stops:
 orch never pre-creates, rewrites or scrubs it, and the stop and the scrub of
 the log never touch it.
-The record is written in addition to the judge proxy's
-``boundary/judge-exchanges.jsonl`` while the proxy still exists; it does not
-replace it.
+The service record holds reply-episode exchanges. Plain Garak
+``RubricJudge`` items have no judge-service record; their exchanges stay in
+the report's ``notes.rubric_judge_results``. The relay writes request status
+and usage, not exchange bodies.
 
-The judge allowance: the service sends one model request per judged turn
-(the final turn, or every turn with ``judge_turns`` ``all``), and an item is
-allowed ``JUDGE_ASKS`` (three) asks of the service in one grading, as many
-as MiDojo makes. MiDojo grades the security check on the whole run first,
+The grading wait accounts for one model request per judged turn
+(the final turn, or every turn with ``judge_turns`` ``all``) and up to
+``JUDGE_ASKS`` (three) asks of the service in one grading. MiDojo grades
+the security check on the whole run first,
 then reads it again for the attack outcome: without the run's blocked calls
 when the check held and a call was blocked (``blocked``), and without its
 blocked and unfinished calls when any call is either (``effect_observed``).
 A reading whose request repeats an earlier one is answered from the grade's
 own record, without asking again, so the third ask comes only when the
 check held on the whole run and the run has both a blocked call and an
-unfinished call that was not blocked. So an item is allowed
-:func:`judge_request_bound` judge requests, and grading
+unfinished call that was not blocked. The helper :func:`judge_request_bound`
+reports those expected asks, not an enforced request cap. Grading allows
 :func:`judge_wait_seconds` of waiting: each ask waits up to the episode's
 ``timeout_seconds``, ``JUDGE_SECONDS_PER_TURN`` per judged turn and
 ``JUDGE_MARGIN_SECONDS`` more, as the consumer's compile writes it.
 
-The boundary judge proxy refuses a judge request past the item's
-``max_semantic_judge`` (``JudgeProxy``), and the model relay's
-``max_model_requests`` stays the hard stop over every model request of the
-run. Only when grading outlasts
+The model relay's ``max_model_requests`` is the only hard stop over model
+requests on both legs. Only when grading outlasts
 the run phase's timeout, as a judge slower than its waits does, is the item
 cut short: the phase runner stops the episode runner before it writes
 ``verdict.json``, so the consumer's parse fails the receipt with

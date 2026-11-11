@@ -522,7 +522,7 @@ first stops the run with a message that names the setting, and
 `asago-orch doctor` prints the range in force as `free ports: <low>-<high>`.
 
 Every orch-chosen port comes from that range: the gateway, the target, the
-twin, the MCP recording proxy, both model-relay legs and the judge proxy. A
+twin, the MCP recording proxy and both model-relay legs. A
 MiDojo item's host interceptor also takes its port there. An `unmanaged`
 item reserves three candidates, and the runner binds the first that stays
 free; an `openshell` item reserves the interceptor's `service_port`, which
