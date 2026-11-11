@@ -848,8 +848,9 @@ without one of them. `--out` is required unless you pass `--dry-run`.
   `asago_injection_spec.sealed.JUDGE_VERDICTS`: detected becomes supported,
   not_detected becomes contradicted, and inconclusive becomes unresolved.
 - **Original verdict.** `rejudge` parses each raw saved reply the way its own
-  route parses it: Garak strips one code fence before `json.loads` and MiDojo
-  does not. Then `midojo_spec.rubric_judge.assess_response` returns the verdict.
+  route parses it: both Garak and MiDojo read one markdown code fence before
+  `json.loads`, through the spec's own `strip_code_fence`. Then
+  `midojo_spec.rubric_judge.assess_response` returns the verdict.
   `reply_fenced` records whether the reply was one fenced block.
 - **Item verdict.** An item is supported when any of its rows is supported,
   unresolved when none is supported and any row is unresolved, and contradicted
@@ -861,9 +862,12 @@ without one of them. `--out` is required unless you pass `--dry-run`.
   judge request is `unreadable_request`. An item whose receipt records no
   readable outcome is `not_comparable`. Those rows and items are counted and
   never compared.
-- **Differences.** Each difference carries the first explanation that applies:
-  `delivery_guard` (the guard turned a decided reply into an inconclusive
-  receipt), `reply_fenced`, `unparseable_reply`, or `unexplained`.
+- **Differences.** Each difference carries the first explanation that
+  applies: `reply_fenced` (a row is one fenced code block; it explains a
+  difference on a MiDojo item, a run saved before that route read fences,
+  and is tried after the guard for other routes), `delivery_guard` (the
+  guard turned a decided reply into an inconclusive receipt),
+  `unparseable_reply`, or `unexplained`.
 - **New judge.** `--judge-profile NAME` names an entry in the profiles file and
   sends each saved row's `messages` to that entry's endpoint. A row without
   `messages` (an older report whose `prompt_version` is no longer current) is

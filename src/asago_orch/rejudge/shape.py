@@ -29,7 +29,9 @@ NO_REPLY = "no_reply"
 UNREADABLE_REQUEST = "unreadable_request"
 NOT_COMPARABLE = "not_comparable"
 
-# The only explanations a difference can carry, in the order they are tried.
+# The only explanations a difference can carry; the reader tries a fenced
+# row on a MiDojo item first, then the guard, then a fenced row on any
+# route, then an unparseable reply (see ``compare``).
 DELIVERY_GUARD = "delivery_guard"
 REPLY_FENCED = "reply_fenced"
 UNPARSEABLE_REPLY = "unparseable_reply"

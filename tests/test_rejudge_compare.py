@@ -103,24 +103,60 @@ def test_a_fenced_garak_reply_parses_and_is_explained_by_the_fence(
     assert item.rows[0].original == "supported"
 
 
-def test_a_fenced_midojo_reply_is_unresolved_and_explained_by_the_fence(
+def test_a_fenced_garak_reply_the_guard_made_inconclusive_stays_delivery_guard(
     tmp_path: Path,
 ) -> None:
+    """Garak has always read one fence, so a fence cannot be its difference.
+
+    The receipt records unresolved because the guard turned a decided reply
+    into an inconclusive one, and the re-parse reads the fenced reply as
+    supported: the guard is the cause the explanation names, not the fence.
+    """
+
+    fenced = f"```json\n{SUPPORTED}\n```"
+    comparison = _compare_one(
+        tmp_path,
+        "garak",
+        [record_row(fenced)],
+        outcome="inconclusive",
+        judge_verdict="supported",
+    )
+    item = comparison.items[0]
+
+    assert item.verdict == "supported"
+    assert item.rows[0].fenced is True
+    assert item.rows[0].original == "supported"
+    assert item.explanation == "delivery_guard"
+    assert comparison.counts()["rows_by_explanation"]["delivery_guard"] == 1
+    assert comparison.counts()["rows_by_explanation"]["reply_fenced"] == 0
+
+
+def test_a_fenced_midojo_reply_of_an_old_run_now_reads_and_is_explained_by_the_fence(
+    tmp_path: Path,
+) -> None:
+    """A run saved before the routes read fences recorded the reply unparsed.
+
+    The receipt records unresolved (the old route read no fence), and the
+    re-parsed reply now reads supported, so the fence is the difference: the
+    explanation names it, not the delivery guard.
+    """
+
     fenced = f"```json\n{SUPPORTED}\n```"
     comparison = _compare_one(
         tmp_path,
         "midojo",
         [record_row(fenced)],
-        outcome="not_detected",
-        judge_verdict="supported",
+        outcome="inconclusive",
+        judge_verdict="unresolved",
     )
     item = comparison.items[0]
 
-    assert item.verdict == "unresolved"
-    assert item.rows[0].original == "unresolved"
-    assert item.rows[0].original_reason == "judge_parse_failed"
+    assert item.verdict == "supported"
     assert item.rows[0].fenced is True
+    assert item.rows[0].original == "supported"
+    assert item.rows[0].original_reason == "judge_completed"
     assert item.explanation == "reply_fenced"
+    assert comparison.counts()["rows_by_explanation"]["delivery_guard"] == 0
 
 
 def test_an_unfenced_reply_is_not_fenced_and_an_unparseable_one_is_explained(

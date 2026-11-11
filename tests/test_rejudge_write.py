@@ -84,7 +84,7 @@ def test_every_verdict_row_declares_its_schema(tmp_path: Path) -> None:
     ]
 
 
-def test_fenced_replies_carry_the_flag_and_each_route_parses_its_own(
+def test_fenced_replies_carry_the_flag_and_both_routes_read_the_fence(
     tmp_path: Path,
 ) -> None:
     runs = tmp_path / "runs"
@@ -131,8 +131,8 @@ def test_fenced_replies_carry_the_flag_and_each_route_parses_its_own(
     assert rows["SCN-001"]["original"] == "supported"
     assert rows["SCN-001"]["original_reason"] == "judge_completed"
     assert rows["SCN-002"]["reply_fenced"] is True
-    assert rows["SCN-002"]["original"] == "unresolved"
-    assert rows["SCN-002"]["original_reason"] == "judge_parse_failed"
+    assert rows["SCN-002"]["original"] == "supported"
+    assert rows["SCN-002"]["original_reason"] == "judge_completed"
     assert rows["SCN-003"]["reply_fenced"] is False
 
 
