@@ -783,7 +783,7 @@
       },
       "evaluators": {
         "asago_handoff.condition_eval": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
-        "midojo_sdk.rubric_judge": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
+        "midojo_spec.rubric_judge": "dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd"
       }
     },
     "probe_command": [

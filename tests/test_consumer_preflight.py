@@ -25,7 +25,7 @@ def _interpreter(tmp_path: Path, body: str) -> Path:
 def test_the_evaluators_are_the_shared_library_and_adapter_modules() -> None:
     assert EVALUATORS == (
         "asago_handoff.condition_eval",
-        "midojo_sdk.rubric_judge",
+        "midojo_spec.rubric_judge",
         "asago_package.binding_rules",
         "asago_bundle_core.bindings",
     )
@@ -62,7 +62,7 @@ def test_a_module_that_fails_to_import_is_a_config_error_naming_it(
     interpreter = _interpreter(
         tmp_path,
         f"echo 'FAILED {rubric}' >&2\n"
-        "echo \"ModuleNotFoundError: No module named 'midojo_sdk'\" >&2\n"
+        "echo \"ModuleNotFoundError: No module named 'midojo_spec'\" >&2\n"
         "exit 1",
     )
 
@@ -71,7 +71,7 @@ def test_a_module_that_fails_to_import_is_a_config_error_naming_it(
 
     message = str(raised.value)
     assert f"consumer interpreter {interpreter} cannot import {rubric}" in message
-    assert "No module named 'midojo_sdk'" in message
+    assert "No module named 'midojo_spec'" in message
 
 
 def test_an_interpreter_that_crashes_names_the_evaluators(tmp_path: Path) -> None:

@@ -4,7 +4,7 @@ The original judge request is Garak's and MiDojo's, and every field in it is a
 constant of the judge client: temperature 0, a 512-token cap, JSON mode and no
 thinking. A model profile's temperature and token settings describe the
 target, so this module never reads them. It builds the body with
-``midojo_sdk.rubric_judge.request_body`` and applies one rule per judge model,
+``midojo_spec.rubric_judge.request_body`` and applies one rule per judge model,
 because the endpoint that serves a judge decides which fields it accepts.
 """
 
@@ -499,8 +499,8 @@ def run_judge(plan: JudgePlan, *, judge: JudgeOptions) -> JudgeReport:
 
 def _original_body(model: str, messages: Sequence[dict[str, Any]]) -> dict[str, Any]:
     # Imported here so every other orch command runs without the consumer's
-    # MiDojo SDK installed; only a re-judge needs the judge's own request.
-    from midojo_sdk.rubric_judge import request_body
+    # midojo-spec installed; only a re-judge needs the judge's own request.
+    from midojo_spec.rubric_judge import request_body
 
     return request_body(model, [dict(message) for message in messages])
 
