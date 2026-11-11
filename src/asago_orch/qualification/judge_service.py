@@ -71,6 +71,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from midojo_spec import judge_exchange
+
 from .child_protocol import child_environment
 from .judge_transport import JUDGE_TURNS_ALL
 from .safe_lifecycle import (
@@ -103,9 +105,9 @@ STATE_DIR = "judge_service"
 LOG_NAME = "service.log"
 # Where the service writes its own redacted record of each model request it
 # makes, beside the log: one ``midojo.judge-exchange.v1`` JSONL row per
-# request. The name equals ``midojo_spec.judge_exchange.FILENAME``; orch
-# imports no ``midojo_spec``, so it holds the value as a constant.
-RECORD_NAME = "judge-record.jsonl"
+# request. The name is the spec's own constant, so the record stays readable
+# by ``midojo_spec.judge_exchange.read_exchanges`` wherever orch writes it.
+RECORD_NAME = judge_exchange.FILENAME
 READY_TIMEOUT_SECONDS = 30.0
 STOP_TIMEOUT_SECONDS = 10.0
 READY_POLL_SECONDS = 0.05
