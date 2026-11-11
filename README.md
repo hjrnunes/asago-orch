@@ -825,15 +825,21 @@ A positional value is a run id under `--runs-dir` (default `runs/`) or a run
 directory. The command needs `--offline` or `--judge-profile` and refuses to run
 without one of them. `--out` is required unless you pass `--dry-run`.
 
-- **Input.** An item's rows come from two disjoint records under
+- **Input.** An item's rows come from two records under
   `runs/<run-id>/stages/execute/output/<tool>/<scenario>/`, read in this order:
   the judge service's record
   `judge_service/judge-record.jsonl` (one `midojo.judge-exchange.v1` JSONL row
   per model request, read with the spec's strict reader), and the Garak
   report's rubric judge notes, the `rubric_judge_results` elements of the
   attempt entries in `generation_capture/bundle/reports/*.report.jsonl`
-  (one element per output, in output order). An item with a service record has
-  no `rubric_judge_results` and vice versa; an item with neither contributes
+  (one element per output, in output order). The two can name the same
+  request — a Garak `RubricJudge` on the service backend leaves one record
+  row and one report element per judge request, and both digest the same
+  user message — so the reader counts by multiset: each record row consumes
+  at most one report element with the same request digest (the sha256 of
+  the user message), the record row wins, and an element whose digest no
+  row consumed is read as its own row. An element with no computable digest
+  is never matched, so it is kept. An item with neither record contributes
   no row. There is no fallback to the retired judge proxy's
   `boundary/judge-exchanges.jsonl`: a run saved before the record existed has
   nothing to re-judge and is refused with `no judge exchanges`.

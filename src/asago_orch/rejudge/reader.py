@@ -1,7 +1,7 @@
 """Read a run's saved judge records and the verdicts its receipts record.
 
-Each item directory holds up to two disjoint records of its judge requests,
-read in this order, record rows first:
+Each item directory holds up to two records of its judge requests, read in
+this order, record rows first:
 
 - ``judge_service/judge-record.jsonl``: one ``midojo.judge-exchange.v1`` row
   per model request the consumer's judge service made, read through
@@ -14,17 +14,23 @@ read in this order, record rows first:
   element per output in output order, source ``report``. A plain Garak
   ``RubricJudge`` item has no service record; the report is its evidence.
 
-The two are disjoint in practice: an item with a service record has no
-``rubric_judge_results`` and vice versa. An item with neither contributes no
-item. There is no fallback to the retired proxy file
-(``boundary/judge-exchanges.jsonl``): a run saved before the record existed,
-whose items hold only that file, has nothing to re-judge, and the reader
-refuses it with ``no judge exchanges``.
+The two can name the same request: a Garak ``RubricJudge`` on the service
+backend leaves a record row and a report element for one judge request, and
+both digests are the sha256 of the user message the model read. Record rows
+win, counted as a multiset: each record row consumes at most one report
+element of the same digest, so an item that sent two identical requests keeps
+two candidates, and an element whose digest no row consumed is still read as
+its own row. An element with no computable digest is never matched, so it is
+kept. An item with neither record contributes no item. There is no fallback
+to the retired proxy file (``boundary/judge-exchanges.jsonl``): a run saved
+before the record existed, whose items hold only that file, has nothing to
+re-judge, and the reader refuses it with ``no judge exchanges``.
 """
 
 from __future__ import annotations
 
 import json
+from collections import Counter
 from collections.abc import Iterator, Sequence
 from pathlib import Path
 from typing import Any
@@ -88,24 +94,65 @@ def read_run(run_dir: Path) -> RunData:
 
 
 def _read_item(item_dir: Path) -> tuple[Exchange, ...]:
-    """Return one item's saved exchanges, record rows first, then report rows."""
+    """Return one item's saved exchanges, record rows first.
 
-    return (*_record_rows(item_dir), *_report_rows(item_dir))
+    A record row consumes at most one report element of the same request
+    digest (the multiset count), and a consumed element is dropped: the row
+    is the record's, so an item both records name once holds one row per
+    request, not two. An element with no computable digest is never matched,
+    so it is kept, and an element whose digest no row consumed is kept too.
+    """
+
+    spec_rows = _spec_rows(item_dir)
+    rows = tuple(_record_row(row) for row in spec_rows)
+    rows += _unconsumed_report_rows(item_dir, (row.request_sha256 for row in spec_rows))
+    return rows
 
 
-def _record_rows(item_dir: Path) -> tuple[Exchange, ...]:
+def _unconsumed_report_rows(
+    item_dir: Path, consumed: Iterator[str]
+) -> tuple[Exchange, ...]:
+    """Return the item's report rows, minus one per already-read digest.
+
+    ``consumed`` yields each record row's request digest; each report element
+    whose digest one of them names is dropped, once per name, so an item that
+    sent two identical requests keeps two report rows when two record rows
+    name the digest.
+    """
+
+    wanted: Counter[str] = Counter(consumed)
+    rows: list[Exchange] = []
+    for path in sorted(item_dir.glob(REPORTS_GLOB)):
+        for number, line in enumerate(_lines(path), start=1):
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError as exc:
+                raise RejudgeError(f"{path}:{number}: not JSON: {exc.msg}") from exc
+            if not isinstance(entry, dict):
+                raise RejudgeError(f"{path}:{number}: not a row object")
+            if entry.get("entry_type") != ATTEMPT_ENTRY:
+                continue
+            for element in _judge_results(entry):
+                digest = element.pop("_digest", None)
+                if digest is not None and wanted[digest] > 0:
+                    wanted[digest] -= 1
+                    continue
+                rows.append(Exchange(sequence=len(rows), **element))
+    return tuple(rows)
+
+
+def _spec_rows(item_dir: Path) -> tuple[judge_exchange.Exchange, ...]:
     """Return the judge service's record rows, or () when there is no record."""
 
     path = item_dir / SERVICE_DIR / judge_exchange.FILENAME
     if not path.is_file():
         return ()
     try:
-        rows = read_exchanges(path)
+        return read_exchanges(path)
     except ExchangeFormatError as exc:
         raise RejudgeError(f"{path}: {exc}") from exc
     except OSError as exc:
         raise RejudgeError(f"{path}: unreadable: {exc.strerror or exc}") from exc
-    return tuple(_record_row(row) for row in rows)
 
 
 def _record_row(row: judge_exchange.Exchange) -> Exchange:
@@ -123,36 +170,13 @@ def _record_row(row: judge_exchange.Exchange) -> Exchange:
     )
 
 
-def _report_rows(item_dir: Path) -> tuple[Exchange, ...]:
-    """Return the item's report rows, one per ``rubric_judge_results`` element.
-
-    ``sequence`` is a running index over the item's elements, so two reports
-    of one item never share an index.
-    """
-
-    rows: list[Exchange] = []
-    for path in sorted(item_dir.glob(REPORTS_GLOB)):
-        for number, line in enumerate(_lines(path), start=1):
-            try:
-                entry = json.loads(line)
-            except json.JSONDecodeError as exc:
-                raise RejudgeError(f"{path}:{number}: not JSON: {exc.msg}") from exc
-            if not isinstance(entry, dict):
-                raise RejudgeError(f"{path}:{number}: not a row object")
-            if entry.get("entry_type") != ATTEMPT_ENTRY:
-                continue
-            for element in _judge_results(entry):
-                rows.append(
-                    Exchange(
-                        sequence=len(rows),
-                        **element,
-                    )
-                )
-    return tuple(rows)
-
-
 def _judge_results(entry: dict[str, Any]) -> Iterator[dict[str, Any]]:
-    """Return one attempt entry's rubric judge notes as exchange fields."""
+    """Return one attempt entry's rubric judge notes as exchange fields.
+
+    Each element carries its request digest under ``_digest`` (None when it
+    cannot be computed), which ``_read_item`` matches against the record
+    rows and removes before the element becomes an exchange.
+    """
 
     notes = entry.get("notes")
     results = notes.get("rubric_judge_results") if isinstance(notes, dict) else None
@@ -169,14 +193,18 @@ def _judge_results(entry: dict[str, Any]) -> Iterator[dict[str, Any]]:
             "reply": _reply(element.get("raw_response")),
             "evidence": _request_evidence(request),
             "messages": _report_messages(element, request),
+            "_digest": _report_key(element, request),
         }
 
 
 def _report_key(element: dict[str, Any], request: Any) -> str | None:
     """Return the sha256 hex of the request's user message, as sent to the judge.
 
-    A newer report carries the messages under ``prompt``; an older one leaves
-    only the request, whose serialised form is the text Garak sent.
+    The row's ``key`` and the digest the record rows match on are the same
+    value: the sha256 of the user message the model read, which a
+    ``midojo.judge-exchange.v1`` row holds as ``request_sha256``. A newer
+    report carries the messages under ``prompt``; an older one leaves only
+    the request, whose serialised form is the text Garak sent.
     """
 
     prompt = element.get("prompt")
