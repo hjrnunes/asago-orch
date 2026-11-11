@@ -94,7 +94,7 @@ dependencies = [
     { name = "asago-contracts-core" },
     { name = "asago-handoff" },
     { name = "asago-package" },
-    { name = "midojo-sdk" },
+    { name = "midojo-spec" },
     { name = "pyyaml" },
 ]
 
@@ -104,7 +104,7 @@ requires-dist = [
     { name = "asago-contracts-core", editable = "../asago-scenario-generator/packages/asago-contracts-core" },
     { name = "asago-handoff", editable = "../asago-scenario-generator/packages/asago-handoff" },
     { name = "asago-package", editable = "../asago-artifact-generator/packages/asago-package" },
-    { name = "midojo-sdk", git = "https://github.com/hjrnunes/midojo.git?subdirectory=interception%2Fpython-sdk&rev=d5677d358db7cabff0980f6e110e4b18abb468c6" },
+    { name = "midojo-spec", git = "file:///Users/hjrnunes/workspace/asago/midojo?subdirectory=packages%2Fmidojo-spec&rev=32e3b541244459626582ca00f31ac91ec29e06d2" },
     { name = "pyyaml", specifier = ">=6.0" },
 ]
 
@@ -643,12 +643,9 @@ wheels = [
 ]
 
 [[package]]
-name = "midojo-sdk"
+name = "midojo-spec"
 version = "0.1.0"
-source = { git = "https://github.com/hjrnunes/midojo.git?subdirectory=interception%2Fpython-sdk&rev=d5677d358db7cabff0980f6e110e4b18abb468c6#d5677d358db7cabff0980f6e110e4b18abb468c6" }
-dependencies = [
-    { name = "httpx" },
-]
+source = { git = "file:///Users/hjrnunes/workspace/asago/midojo?subdirectory=packages%2Fmidojo-spec&rev=32e3b541244459626582ca00f31ac91ec29e06d2#32e3b541244459626582ca00f31ac91ec29e06d2" }
 
 [[package]]
 name = "openai"
