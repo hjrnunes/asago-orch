@@ -44,7 +44,7 @@ from .oracle import (
 
 CONDITION_EVAL_MODULE = "asago_handoff.condition_eval"
 # The judge is MiDojo's spec module, which the consumer's workspace installs from
-# its pinned ``midojo-spec``; the consumer keeps only a re-export of the old path.
+# its pinned ``midojo-spec``.
 RUBRIC_JUDGE_MODULE = "midojo_spec.rubric_judge"
 _CONDITION_SCORES = {DETECTED: 1.0, NOT_DETECTED: 0.0, INCONCLUSIVE: None}
 _JUDGE_SCORES = {"supported": 1.0, "contradicted": 0.0}
