@@ -71,6 +71,11 @@ def test_a_garak_bundle_gets_the_values_it_always_got() -> None:
     assert sorted(values) == _ALL_TEN
 
 
+def test_tool_values_require_the_judge_relay_endpoint() -> None:
+    with pytest.raises(UnsupportedValues, match="judge model relay is not configured"):
+        values_for(["judge_url"], _context(judge_url=None))
+
+
 def test_the_values_hold_one_user_turn_per_message() -> None:
     values = values_for(["model"], _context())
 

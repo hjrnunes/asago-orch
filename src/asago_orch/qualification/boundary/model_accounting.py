@@ -60,6 +60,18 @@ def read_model_rows(run_dir: Path) -> list[dict[str, Any]]:
     return [merged[sequence] for sequence in sorted(merged)]
 
 
+def forwarded_judge_completions(run_dir: Path) -> int:
+    """Count judge-leg completions admitted by the relay, including failures."""
+
+    return sum(
+        row.get("leg") == JUDGE_LEG
+        and row.get("class") == COMPLETION
+        and not row.get("refused")
+        and not row.get("rejected")
+        for row in read_model_rows(run_dir)
+    )
+
+
 def model_accounting(
     rows: list[dict[str, Any]], *, limit: int | None
 ) -> dict[str, Any]:

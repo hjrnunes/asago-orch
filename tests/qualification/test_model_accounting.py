@@ -8,6 +8,7 @@ from typing import Any
 
 from asago_orch.qualification.boundary.model_accounting import (
     add_token_blocks,
+    forwarded_judge_completions,
     model_accounting,
     read_model_accounting,
     read_model_rows,
@@ -61,6 +62,32 @@ def _done(sequence: int, status: int = 200, error: str | None = None) -> dict:
         "ms": 5,
         "error": error,
     }
+
+
+def test_judge_count_includes_failed_forwards_but_not_refusals(
+    tmp_path: Path,
+) -> None:
+    _write(
+        tmp_path,
+        [
+            _admit(1, "gateway", "POST", "/responses", "completion"),
+            _done(1),
+            _admit(2, "judge", "POST", "/chat/completions", "completion"),
+            _done(2, status=500),
+            _admit(3, "judge", "GET", "/models", "models"),
+            _done(3),
+            {
+                **_admit(4, "judge", "POST", "/chat/completions", "completion"),
+                "refused": True,
+            },
+            {
+                **_admit(5, "judge", "POST", "/chat/completions", "completion"),
+                "rejected": True,
+            },
+        ],
+    )
+
+    assert forwarded_judge_completions(tmp_path) == 1
 
 
 # The d5-l-midojo attempt 4 figures: relay 8 = 2 models, 5 chat, 1 judge.

@@ -75,7 +75,7 @@ class ValuesContext:
     mcp_url: str | None
     allowed_tools: list[str]
     model: str
-    judge_url: str
+    judge_url: str | None
     judge_model: str
     judge_runtime_facts: Mapping[str, Any]
     judge_turns: str
@@ -91,7 +91,7 @@ def adapter_values(
     mcp_url: str | None,
     allowed_tools: list[str],
     model: str,
-    judge_url: str,
+    judge_url: str | None,
     judge_model: str,
     judge_runtime_facts: Mapping[str, Any],
     judge_turns: str,
@@ -103,6 +103,8 @@ def adapter_values(
     counted from 1. The adapter ignores the values its template does not use.
     """
 
+    if judge_url is None:
+        raise UnsupportedValues("judge_url: judge model relay is not configured")
     history = stimulus.get("history") or []
     messages = [
         {"role": item["role"], "content": item["content"]}
