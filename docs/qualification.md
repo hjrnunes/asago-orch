@@ -1786,8 +1786,11 @@ consumer adapter is `asago-bundle-midojo`, and orch starts the target.
   The consumer's episode receipt counts no judge requests. The launcher
   counts forwarded judge-leg completions from `boundary/model-requests.jsonl`,
   including failed and unfinished requests but excluding shared-cap refusals
-  and model rejections. The judge ledger records one dispatch per counted
-  request; `live_dispatch.limits.semantic_judge` holds that actual count.
+  and model rejections. A receipt that carries its own count (Garak's, from
+  its report notes) keeps it; the relay's figure for that run is in
+  `boundary/model-accounting.json`. The judge ledger records one dispatch per
+  counted request; `live_dispatch.limits.semantic_judge` holds that actual
+  count.
   The service's own count (`details.request_count` in each answer) appears
   beside the relay count in `generation-capture-index.json` when present.
   Execute passes `--judge-turns all` only when the stage sets `all`.
