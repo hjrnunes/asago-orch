@@ -32,7 +32,6 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 if TYPE_CHECKING:
     from asago_orch.config import Target
 
-    from .interceptor_service import InterceptorEndpoint
     from .judge_service import JudgeEndpoint
     from .preparation import Preparation
     from .tool_evidence import ToolRunFailed
@@ -201,9 +200,6 @@ class EntryContext:
     runtime: str = "unmanaged"
     # The judge service a reply item's grading asks, when the launcher runs one.
     judge_service: JudgeEndpoint | None = None
-    # The interceptor service a remote item's tool run dials, when the launcher
-    # runs one; None keeps the interceptor in the tool's own process.
-    interceptor: InterceptorEndpoint | None = None
 
 
 EntryFactory = Callable[[EntryContext], ToolEntry]

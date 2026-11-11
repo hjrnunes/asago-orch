@@ -9,7 +9,7 @@ first and falls back to the old one, accepts both versions and refuses any
 other by name.
 
 The module holds the file-name and envelope rules, so the adapt stage, the
-stimulus digest and the MiDojo entry can share them without importing one
+stimulus digest and a tool's entry can share them without importing one
 another's entry code.
 """
 
@@ -24,6 +24,9 @@ from typing import Any
 INJECTION_SPEC_FILE = "injection-spec.json"
 EPISODE_FILE = "episode.json"
 COMPILED_FILES = (INJECTION_SPEC_FILE, EPISODE_FILE)
+# Where the concrete bundle holds the compiled document, and the files the
+# runner leaves beside it.
+EPISODE_DIR = "episode"
 
 # The package envelope the consumer's compile writes, and the v0 wrapper it
 # wrote before it: both carry the episode, and the runner reads both.

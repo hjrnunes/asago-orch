@@ -18,6 +18,11 @@ from typing import Any
 from .judge_transport import JUDGE_API_KEY_ENV, JUDGE_BASE_URL_ENV
 
 GENERATION_PROCESS_TIMEOUT_SECONDS = 210.0
+# What a launcher spends around its run phase, on top of the phase's own
+# timeout: the consumer's preparation, the adapter's compile and its one
+# parse, and stopping the run's process group, with room for the launcher's
+# own checks. Execute's per-item timeout reserves it.
+LAUNCHER_HEADROOM_SECONDS = 900.0
 
 
 def _json_bytes(value: Any) -> bytes:

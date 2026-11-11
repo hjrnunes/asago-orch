@@ -49,13 +49,6 @@ DECLARED = "declared"
 # Why a run against a declared target plans no execute (and no score).
 DECLARED_TARGET = "declared_target"
 TARGET_KINDS = (LIVE, DECLARED)
-# Where MiDojo serves the interceptor of the items an execute runs: in the
-# process that drives each injection spec (the default, unchanged) or in
-# MiDojo's interceptor service, which the launcher starts for the item.
-MIDOJO_INTERCEPTION_KEY = "midojo_interception"
-MIDOJO_INTERCEPTION_IN_PROCESS = "in-process"
-MIDOJO_INTERCEPTION_REMOTE = "remote"
-MIDOJO_INTERCEPTIONS = (MIDOJO_INTERCEPTION_IN_PROCESS, MIDOJO_INTERCEPTION_REMOTE)
 # What a target is, as the consumer's adapters read it: a ``mock`` (a stand-in
 # built for testing) or a ``test_instance`` (a test deployment of a real
 # system). Runs make real writes, so a target config that states neither, a
@@ -1219,9 +1212,6 @@ class ProjectsConfig:
     safe_gateway_port: int
     gateway_config_name: str
     generation_model: str
-    # Where an execute's MiDojo items serve the interceptor: in each item's
-    # driver process (the default) or in MiDojo's interceptor service.
-    midojo_interception: str = MIDOJO_INTERCEPTION_IN_PROCESS
     # None when the document names no default; ``select_tools`` then decides.
     default_tools: tuple[str, ...] | None = None
     # True when the caller named the document (``--config``). Only then does a
@@ -2068,22 +2058,9 @@ def load_config(
         safe_gateway_port=_safe_gateway_port(document),
         gateway_config_name=_gateway_config_name(document),
         generation_model=_required_text(document, "generation_model"),
-        midojo_interception=_midojo_interception(document),
         default_tools=_load_default_tools(document.get("default_tools"), tools),
         explicit_source=path is not None,
     )
-
-
-def _midojo_interception(document: Mapping[str, Any]) -> str:
-    """Return where an execute serves MiDojo's interceptor; default in-process."""
-
-    value = document.get(MIDOJO_INTERCEPTION_KEY, MIDOJO_INTERCEPTION_IN_PROCESS)
-    if value not in MIDOJO_INTERCEPTIONS:
-        raise ConfigError(
-            f"{MIDOJO_INTERCEPTION_KEY} must be one of "
-            f"{', '.join(MIDOJO_INTERCEPTIONS)}, not {value!r}"
-        )
-    return value
 
 
 def _load_default_tools(raw: Any, tools: Mapping[str, Tool]) -> tuple[str, ...] | None:
@@ -2843,10 +2820,6 @@ __all__ = [
     "FILE_REFERENCE_KINDS",
     "Foreach",
     "LIVE",
-    "MIDOJO_INTERCEPTIONS",
-    "MIDOJO_INTERCEPTION_IN_PROCESS",
-    "MIDOJO_INTERCEPTION_KEY",
-    "MIDOJO_INTERCEPTION_REMOTE",
     "ProjectsConfig",
     "Repository",
     "STAGE_MODES",

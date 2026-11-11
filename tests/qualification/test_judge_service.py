@@ -25,7 +25,6 @@ import pytest
 from asago_bundle_core.receipt_contract import CONTRACTS_DIR as RECEIPT_CONTRACTS_DIR
 from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
-from test_launcher_midojo import _Spy
 from test_run_fresh_package_live import (
     _JUDGE,
     _JUDGE_KEY,
@@ -37,6 +36,7 @@ from test_run_fresh_package_live import (
     _package,
     _patch_execute,
     _patch_revision,
+    _Spy,
 )
 
 from asago_orch.qualification import frozen_live_dispatch, judge_service

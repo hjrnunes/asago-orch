@@ -23,16 +23,10 @@ from asago_orch.qualification.bundle_entry import AdapterFailed
 from asago_orch.qualification.child_protocol import GENERATION_PROCESS_TIMEOUT_SECONDS
 from asago_orch.qualification.garak_entry import (
     GARAK_LOG_FILE_ENV,
+    INTERCEPTOR_ENV,
     GarakEntry,
     GarakRunFailed,
 )
-from asago_orch.qualification.interceptor_service import (
-    CREDENTIAL_ENV as INTERCEPTOR_CREDENTIAL_ENV,
-)
-from asago_orch.qualification.interceptor_service import (
-    URL_ENV as INTERCEPTOR_URL_ENV,
-)
-from asago_orch.qualification.interceptor_service import InterceptorEndpoint
 from asago_orch.qualification.judge_service import JudgeEndpoint
 from asago_orch.qualification.tool_entry import (
     EntryContext,
@@ -744,23 +738,18 @@ def test_a_remote_environment_carries_the_interceptor_service_alone(
 ) -> None:
     """Garak's MiDojo probe reads the pair from its process environment."""
 
-    entry = replace(
-        _entry(tmp_path, _Runner()),
-        interceptor=InterceptorEndpoint(
-            "http://127.0.0.1:18301/v1/bindings", "interceptor-credential"
-        ),
-    )
+    entry = _entry(tmp_path, _Runner())
 
     environment = entry.environment(
         {
             "PATH": "/usr/bin",
-            INTERCEPTOR_URL_ENV: "http://127.0.0.1:1/stale",
-            INTERCEPTOR_CREDENTIAL_ENV: "stale-credential",
+            INTERCEPTOR_ENV[0]: "http://127.0.0.1:18301/v1/bindings",
+            INTERCEPTOR_ENV[1]: "inherited",
         }
     )
 
-    assert environment[INTERCEPTOR_URL_ENV] == "http://127.0.0.1:18301/v1/bindings"
-    assert environment[INTERCEPTOR_CREDENTIAL_ENV] == "interceptor-credential"
+    assert INTERCEPTOR_ENV[0] not in environment
+    assert INTERCEPTOR_ENV[1] not in environment
     assert environment[GARAK_LOG_FILE_ENV] == str(tmp_path / "garak.log")
 
 
@@ -769,13 +758,13 @@ def test_an_in_process_environment_drops_an_inherited_interceptor_pair(
 ) -> None:
     environment = _entry(tmp_path, _Runner()).environment(
         {
-            INTERCEPTOR_URL_ENV: "http://127.0.0.1:18301/v1/bindings",
-            INTERCEPTOR_CREDENTIAL_ENV: "inherited",
+            INTERCEPTOR_ENV[0]: "http://127.0.0.1:18301/v1/bindings",
+            INTERCEPTOR_ENV[1]: "inherited",
         }
     )
 
-    assert INTERCEPTOR_URL_ENV not in environment
-    assert INTERCEPTOR_CREDENTIAL_ENV not in environment
+    assert INTERCEPTOR_ENV[0] not in environment
+    assert INTERCEPTOR_ENV[1] not in environment
 
 
 def test_transport_is_the_record_the_evidence_carries(tmp_path: Path) -> None:
@@ -830,9 +819,6 @@ def test_the_adapt_hooks_pass_the_judged_turns() -> None:
 
 
 def test_the_registry_builds_a_garak_entry_from_a_context(tmp_path: Path) -> None:
-    interceptor = InterceptorEndpoint(
-        "http://127.0.0.1:18301/v1/bindings", "interceptor-credential"
-    )
     context = EntryContext(
         adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
         adapter_revision="a1",
@@ -842,7 +828,6 @@ def test_the_registry_builds_a_garak_entry_from_a_context(tmp_path: Path) -> Non
         work=tmp_path,
         run_timeout_s=33.0,
         judge_turns="all",
-        interceptor=interceptor,
     )
 
     entry = make_entry("garak", context)
@@ -851,7 +836,6 @@ def test_the_registry_builds_a_garak_entry_from_a_context(tmp_path: Path) -> Non
     assert entry.tool_revision == "968cc224"
     assert entry.run_timeout_s == 33.0
     assert entry.judge_turns == "all"
-    assert entry.interceptor == interceptor
 
 
 def test_requires_compiles_the_template_once_for_the_build(tmp_path: Path) -> None:

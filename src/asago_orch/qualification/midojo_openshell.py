@@ -88,6 +88,7 @@ from urllib.parse import urlsplit
 
 from asago_orch.openshell_preflight import SANDBOX_TELEMETRY_COMMAND
 
+from . import child_protocol
 from .boundary.gateway_accounting import parse_gateway_log
 from .boundary.loopback import LOOPBACK_HOST, SANDBOX_HOST, sandbox_url
 from .openshell_policy import PolicyShapeError, check_policy, unencodable
@@ -126,11 +127,6 @@ LIST_TIMEOUT_SECONDS = 60.0
 # 600 s covers those 375 s and the grading; a reply item's wait for the judge
 # service (``judge_service.judge_wait_seconds``) comes on top.
 RUN_HEADROOM_SECONDS = 600.0
-# What the launcher spends around the run phase, the episode runner's one
-# process: the consumer's preparation, the adapter's compile and its one parse
-# (up to 120 s each), the sandbox listing (up to 60 s) and stopping the run's
-# process group, with room for the launcher's own checks.
-LAUNCHER_HEADROOM_SECONDS = 900.0
 # Where the item's MiDojo run ID is found: the ``run <id>`` line the episode
 # runner prints before it starts the run. ``results.json`` under the bundle is
 # read first, but the episode runner writes none.
@@ -606,10 +602,14 @@ def item_timeout(
     """Return the seconds the launcher of an openshell item may take.
 
     Execute's per-item timeout must not fire before the run phase's own, so it
-    is at least ``run_timeout`` plus ``LAUNCHER_HEADROOM_SECONDS``.
+    is at least ``run_timeout`` plus the launcher's headroom
+    (``child_protocol.LAUNCHER_HEADROOM_SECONDS``).
     """
 
-    return run_timeout(agent_timeout_s, turns, judge_wait_s) + LAUNCHER_HEADROOM_SECONDS
+    return (
+        run_timeout(agent_timeout_s, turns, judge_wait_s)
+        + child_protocol.LAUNCHER_HEADROOM_SECONDS
+    )
 
 
 def sandbox_values(item: OpenshellItem, relay_url: str | None) -> dict[str, Any]:
@@ -785,7 +785,6 @@ __all__ = [
     "SANDBOX_LEFT",
     "SANDBOX_TELEMETRY",
     "SANDBOX_TELEMETRY_CHECK",
-    "LAUNCHER_HEADROOM_SECONDS",
     "RUN_HEADROOM_SECONDS",
     "check_sandboxes",
     "gateway_log_count",
