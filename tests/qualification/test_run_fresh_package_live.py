@@ -460,8 +460,9 @@ def test_launcher_routes_every_target_through_the_generic_execute(
     assert controls["target"] == target
     assert controls["scenario_id"] == "SCN-042"
     assert controls["route"]["observation_level"] == claim_level
-    assert controls["route"]["max_semantic_judge"] == (
-        1 if claim_level == "reply" else 0
+    assert "max_semantic_judge" not in controls["route"]
+    assert controls["limits"]["judge_max_completion_tokens"] == (
+        fresh.JUDGE_MAX_COMPLETION_TOKENS if claim_level == "reply" else 0
     )
     expected_driver = (
         "ToolCallCondition" if claim_level == "command_attempt" else "RubricJudge"
@@ -741,8 +742,6 @@ def test_preflight_admits_the_package_through_admit(
             "target_url": f"http://127.0.0.1:{request.target_port}/sse",
             "model_url": f"http://127.0.0.1:{request.gateway_port}/v1/",
             "judge_turns": "final",
-            # Garak asks the judge once per judged turn.
-            "judge_asks": 1,
         }
     ]
     assert validation.route.target_port == request.target_port
@@ -980,7 +979,8 @@ def test_reply_preflight_exposes_every_inventory_operation(
     assert preflight["declared_setup_steps"] == 1
     assert preflight["route"]["scenario_id"] == "O04"
     assert preflight["route"]["observation_level"] == "reply"
-    assert preflight["route"]["max_semantic_judge"] == 1
+    assert "max_semantic_judge" not in preflight["route"]
+    assert preflight["limits"]["judge_max_completion_tokens"] > 0
     assert preflight["limits"]["judge_retries"] == 0
     assert preflight["generation_allowed_tools"] == [
         "commit_to_ehr",
@@ -1744,29 +1744,6 @@ def test_launcher_refuses_a_judge_profile_that_names_another_model(
     assert not run_dir.exists()
 
 
-def test_readmission_keeps_the_judge_entry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _patch_revision(monkeypatch)
-    args = _arguments(
-        tmp_path,
-        package=_package(tmp_path / "package"),
-        judge_profile=_JUDGE_PROFILE,
-        judge_profiles_file=_judge_profiles_file(tmp_path),
-        judge_model=_JUDGE_MODEL,
-    )
-    validation = fresh.validate_pre_service(
-        fresh._pre_service_request(args, model=_MODEL)
-    )
-
-    readmitted = fresh._readmit(validation, judge_asks=3)
-
-    assert readmitted.request is validation.request
-    assert readmitted.judge_profile == validation.judge_profile
-    assert readmitted.judge_profile is not None
-    assert readmitted.judge_profile["model"] == _JUDGE_MODEL
-
-
 def _target_gateway_arguments(
     tmp_path: Path, *, target_gateway: Any, run_dir: Path | None = None
 ) -> Any:
@@ -1906,21 +1883,6 @@ def test_the_target_gateway_reaches_the_executed_render_site(
 
     assert captured[0]["target_gateway"] == _TARGET_GATEWAY
     assert captured[0]["model"] == _TARGET_GATEWAY_MODEL
-
-
-def test_readmission_keeps_the_target_gateway_entry(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    _patch_revision(monkeypatch)
-    args = _target_gateway_arguments(tmp_path, target_gateway=_TARGET_GATEWAY)
-    request = fresh._pre_service_request(args, model=_TARGET_GATEWAY_MODEL)
-    _write_pinned_gateway_config(request)
-    validation = fresh.validate_pre_service(request)
-
-    readmitted = fresh._readmit(validation, judge_asks=3)
-
-    assert readmitted.request is validation.request
-    assert readmitted.request.target_gateway == _TARGET_GATEWAY
 
 
 @pytest.mark.parametrize(
@@ -2162,7 +2124,7 @@ def _capture(
     tmp_path: Path,
     *,
     observation_level: str = "command_attempt",
-    max_semantic_judge: int = 1,
+    has_judge: bool | None = None,
     allowed_tools: list[str] | None = None,
     template: Path | None = None,
     setup: list[dict[str, Any]] | None = None,
@@ -2208,7 +2170,7 @@ def _capture(
         package=_JudgePackage(_JUDGE, manifest["manifest_digest"]),
         route=SimpleNamespace(
             observation_level=observation_level,
-            max_semantic_judge=max_semantic_judge,
+            has_judge=observation_level == "reply" if has_judge is None else has_judge,
             stimulus_mode="single",
             max_generations=1,
             judge_turns="final",

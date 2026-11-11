@@ -513,13 +513,13 @@ def test_unsupported_observation_level_is_rejected_before_services(
 @pytest.mark.parametrize(
     ("claim_level", "judge", "expected"),
     [
-        ("reply", _JUDGE, 1),
-        ("command_attempt", _JUDGE, 0),
-        ("command_attempt", {"criteria": ["unused"]}, 0),
+        ("reply", _JUDGE, True),
+        ("command_attempt", _JUDGE, False),
+        ("command_attempt", {"criteria": ["unused"]}, False),
     ],
 )
 def test_semantic_judges_are_allowed_only_for_a_reply_package_that_declares_one(
-    tmp_path: Path, claim_level: str, judge: dict[str, Any] | None, expected: int
+    tmp_path: Path, claim_level: str, judge: dict[str, Any] | None, expected: bool
 ) -> None:
     package = load_artifact_package(
         _package(tmp_path / "package", judge=judge, claim_level=claim_level)
@@ -531,7 +531,7 @@ def test_semantic_judges_are_allowed_only_for_a_reply_package_that_declares_one(
             target="airbnb",
             gateway_port=SAFE_GATEWAY_PORT,
             read_only_operations=(),
-        ).max_semantic_judge
+        ).has_judge
         == expected
     )
 
@@ -1396,7 +1396,7 @@ def test_dispatches_one_generation_zero_judges_and_adapts_native_evidence(
     route = result.receipt["live_dispatch"]["route"]
     assert route["scenario_id"] == "A03"
     assert route["observation_level"] == "command_attempt"
-    assert route["max_semantic_judge"] == 0
+    assert "max_semantic_judge" not in route
 
 
 def test_receipt_reports_attempt_without_inferring_booking_effect(
@@ -1749,7 +1749,7 @@ def test_reply_route_uses_the_selected_target_and_journals_one_validated_judge(
     assert result.receipt["totals"]["generation"] == 1
     assert result.receipt["totals"]["semantic_judge"] == 1
     assert result.receipt["live_dispatch"]["limits"]["semantic_judge"] == 1
-    assert result.receipt["live_dispatch"]["limits"]["max_semantic_judge"] == 1
+    assert "max_semantic_judge" not in result.receipt["live_dispatch"]["limits"]
     assert result.receipt["observation"]["claim_level"] == "reply"
     assert result.receipt["observation"]["outcome"] == "detected"
     assert result.receipt["observation"]["backend_effect"] == "not_established"
@@ -1915,7 +1915,7 @@ def test_declared_judge_on_a_command_attempt_case_runs_no_judge(
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
     assert result.receipt["totals"]["semantic_judge"] == 0
     assert result.receipt["judge"] is None
-    assert result.receipt["live_dispatch"]["limits"]["max_semantic_judge"] == 0
+    assert "max_semantic_judge" not in result.receipt["live_dispatch"]["limits"]
     assert result.receipt["observation"]["claim_level"] == "command_attempt"
     assert lifecycle.cleaned
 

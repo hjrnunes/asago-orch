@@ -5,7 +5,7 @@ The caller chooses the target by its id in the projects configuration; its
 config's endpoint block says how the target starts and serves, and the
 launcher runs it on a free loopback port beside the safe gateway. The
 package supplies everything scenario-specific: the scenario ID, the
-observation level, the judge allowance, and any permitted state-creating
+observation level, the judge and any permitted state-creating
 setup. See ``frozen_live_dispatch.derive_route_policy``.
 
 An item whose runtime is ``openshell`` (``--tool-runtime openshell``, with
@@ -17,7 +17,7 @@ A tool that sandboxes its agent alone (``AdaptHooks.openshell_hosts_target``,
 MiDojo's host interception) still has the target, the gateway and the MCP
 proxy started on the host, as for an unmanaged item; any other openshell
 item starts none of them: the tool runs the target in a sandbox. The model
-relay, the judge proxy and the tool's control plane run on loopback, and the
+relay and the tool's control plane run on loopback, and the
 sandbox reaches the relay as ``host.openshell.internal``. After the run the
 launcher lists the sandboxes left in the tool run's workspace
 (``openshell_sandbox_left`` fails a completed item) and keeps the record of
@@ -28,9 +28,9 @@ one (``sandbox_request_count``), else the receipt.
 
 A reply MiDojo item's grading asks the consumer's judge service: the
 launcher starts it on loopback once the boundary relays run, pointed at the
-judge proxy with its placeholder key, gives the episode runner its URL and
-token in the environment alone, and stops it when the item ends, before the
-proxy's exchanges are written (``judge_service.JudgeService``). So does a
+judge relay leg with its placeholder key, gives the episode runner its URL and
+token in the environment alone, and stops it when the item ends
+(``judge_service.JudgeService``). So does a
 Garak reply item whose executed bundle declares the consumer's IPI episode
 template (``garak-ipi-episode``): that bundle runs a MiDojo episode, which
 asks the service. The service is the Garak adapter's, whatever tool runs the
@@ -43,10 +43,9 @@ profile's model; without the three flags the target's profile judges, as it
 always has. A service that does not listen leaves the item incomplete
 without running it (``judge_service_unavailable``,
 :func:`_judge_service_unavailable`). The item's
-judge cap and run-phase timeout allow three asks of the service per
-grading, MiDojo's most (``judge_service.judge_request_bound`` and
-``judge_wait_seconds``), and the boundary judge proxy refuses any item's
-judge request past its cap.
+run-phase timeout allows three asks of the service per grading, MiDojo's
+most (``judge_service.judge_wait_seconds``). The shared model relay meter
+enforces the run's model request cap on both legs.
 
 Preflight-only mode and live execution share a pure pre-service validator for
 the package, optional digest pins, route, declarations, and local runtime
@@ -133,12 +132,10 @@ from .interceptor_service import (
     InterceptorServiceError,
 )
 from .judge_route import (
-    grades_through_service,
     judges_through_service,
     template_is_episode,
 )
 from .judge_service import (
-    JUDGE_ASKS,
     JudgeEndpoint,
     JudgeService,
     JudgeServiceError,
@@ -300,18 +297,6 @@ def _judge_wait(tool: str, route: Any, *, episode: bool = False) -> float:
     if not judges_through_service(tool, route.observation_level, episode=episode):
         return 0.0
     return judge_wait_seconds(route.judge_turns, route.max_generations)
-
-
-def _judge_asks(tool: str, *, episode: bool = False) -> int:
-    """Return how many times the tool may ask the judge about one judged turn.
-
-    MiDojo's ``reply_judge`` asks the judge service again without a run's
-    blocked calls and without its unfinished ones, so an item that grades
-    through the service is allowed three times the judge requests of one that
-    asks a Garak detector model (``judge_service.JUDGE_ASKS``).
-    """
-
-    return JUDGE_ASKS if grades_through_service(tool, episode=episode) else 1
 
 
 def _bundle_is_episode(entry: Any, package_dir: Path) -> bool:
@@ -825,34 +810,10 @@ def validate_pre_service(request: PreServiceRequest) -> PreServiceValidation:
         raise
 
 
-def _readmit(
-    validation: PreServiceValidation, *, judge_asks: int
-) -> PreServiceValidation:
-    """Return the package admitted with the executed bundle's judge ask count.
-
-    Preflight admits a package before any adapter runs, so it uses the
-    package's delivery as the surrogate for the bundle's template. Once the
-    template is read the admission's judge budget is taken again with the true
-    count. The run directory already exists, so the re-admission skips its
-    pin check, and the ports the first admission probed are carried over:
-    nothing has bound them yet.
-    """
-
-    request = validation.request
-    revalidated = _validate_loaded_package(
-        replace(request, run_dir=None),
-        validation.package,
-        judge_asks=judge_asks,
-        port_probes=validation.port_probes,
-    )
-    return replace(revalidated, request=request)
-
-
 def _validate_loaded_package(
     request: PreServiceRequest,
     package: Any,
     *,
-    judge_asks: int | None = None,
     port_probes: dict[int, bool] | None = None,
 ) -> PreServiceValidation:
     _check_request_pins(request, package)
@@ -867,14 +828,6 @@ def _validate_loaded_package(
         target_url=request.target_endpoint.mcp_url_at(request.target_port),
         model_url=loopback_model_url(request.gateway_port),
         judge_turns=request.judge_turns,
-        # Before any adapter runs the bundle's template is unknown: the
-        # package's delivery is the surrogate. ``_readmit`` takes the
-        # admission again with the executed bundle's true count.
-        judge_asks=(
-            _judge_asks(request.tool, episode=planted)
-            if judge_asks is None
-            else judge_asks
-        ),
     )
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
         raise _admission_gap(admission, request)
@@ -1010,10 +963,6 @@ def _route_record(route: LiveRoutePolicy) -> dict[str, Any]:
         "lifecycle_service": route.lifecycle_service,
         "observation_level": route.observation_level,
         "observation_level_source": "plan.json:observation_claim.claim_level",
-        "max_semantic_judge": route.max_semantic_judge,
-        "semantic_judge_source": (
-            "judge.json" if route.max_semantic_judge else "judge.json absent"
-        ),
         "creation_setups": sorted(route.creation_setups),
         "creation_setups_source": "runtime_contract.setup_permissions",
         "observed_operations": list(route.observed_operations),
@@ -1049,13 +998,12 @@ def _launch_limits(route: LiveRoutePolicy, setup: list[dict[str, Any]]) -> dict:
         "max_generation_dispatches": route.max_generations,
         "tool_rounds": 1,
         "generation_retries": 0,
-        "max_judge_dispatches": route.max_semantic_judge,
         "judge_retries": 0,
         "generation_max_output_tokens": GENERATION_MAX_OUTPUT_TOKENS,
         "generation_timeout_seconds": GENERATION_TIMEOUT_SECONDS,
         "generation_process_timeout_seconds": GENERATION_PROCESS_TIMEOUT_SECONDS,
         "judge_max_completion_tokens": (
-            JUDGE_MAX_COMPLETION_TOKENS if route.max_semantic_judge else 0
+            JUDGE_MAX_COMPLETION_TOKENS if route.has_judge else 0
         ),
         "gateway_tool_round_and_command_limits": "not exposed",
         "gateway_upstream_model_request_count": "not separately observable",
@@ -1909,7 +1857,6 @@ def _execute(
         reserved_ports=reserved_ports,
         port_moved=port_moved,
         judge_turns=route.judge_turns,
-        judge_asks=_judge_asks(request.tool, episode=bool(capture.episode)),
         **({} if services else {"services": False}),
     )
 
@@ -2183,15 +2130,6 @@ def _run(args: argparse.Namespace) -> int:
             episode=False,
         )
         episode = _bundle_is_episode(provisional, Path(args.package))
-    asks = _judge_asks(request.tool, episode=episode)
-    if asks != _judge_asks(
-        request.tool, episode=frozen_live_dispatch.package_planted(package)
-    ):
-        validation = _readmit(validation, judge_asks=asks)
-        route = validation.route
-        package = validation.package
-        preflight = _preflight_record(validation)
-
     launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
     if openshell is not None:
         launcher_controls.update(
