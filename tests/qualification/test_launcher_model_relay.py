@@ -205,8 +205,14 @@ def test_two_judge_requests_both_reach_the_relay_without_a_shared_cap(
     accounting = _json(run_dir / "boundary" / "model-accounting.json")
     assert (accounting["by_leg"]["judge"], accounting["refused"]) == (2, 0)
     receipt = _json(run_dir / "receipt.json")
-    assert receipt["judge_request_count"] == 2
-    assert receipt["live_dispatch"]["limits"]["semantic_judge"] == 2
+    # The stand-in tool's own receipt counts one judge request (as Garak's
+    # report notes count the ones it dispatched), and a receipt that carries
+    # a count keeps it. The relay's two forwarded completions are in the
+    # accounting above; a receipt without a count (MiDojo's) takes them
+    # instead (test_midojo_judge_turns.py,
+    # test_a_midojo_reply_item_counts_forwarded_requests_per_judged_turn).
+    assert receipt["judge_request_count"] == 1
+    assert receipt["live_dispatch"]["limits"]["semantic_judge"] == 1
     assert "max_semantic_judge" not in receipt["live_dispatch"]["limits"]
 
 
