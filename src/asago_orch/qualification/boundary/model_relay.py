@@ -1,6 +1,6 @@
 """A counting relay in front of the model provider.
 
-The gateway and the judge proxy send their model requests to a loopback relay
+The gateway and judge clients send their model requests to a loopback relay
 instead of the provider. The relay holds the real key, counts every request
 that reaches the provider (chat completions, model lists, anything else), and
 refuses further requests once a cap is spent. One ``ModelMeter`` serves both
@@ -61,8 +61,7 @@ MODELS, COMPLETION, OTHER = "models", "completion", "other"
 REASONING_EFFORT = "reasoning_effort"
 MAX_TOKENS, MAX_COMPLETION_TOKENS = "max_tokens", "max_completion_tokens"
 CHAT_COMPLETIONS = "/chat/completions"
-# Longer than the judge proxy's upstream timeout (660 s), so the judge proxy's
-# own timeout still fires first, as it did without the relay.
+# Longer than the judge clients' read timeouts, so their own timeouts fire first.
 UPSTREAM_TIMEOUT = httpx.Timeout(700.0, connect=30.0)
 # How much of a completion's answer the relay keeps to read its usage from, as
 # sent and as decoded; a longer answer is passed on whole and recorded without

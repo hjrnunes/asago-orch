@@ -99,8 +99,11 @@ from asago_orch.yaml_errors import InvalidYAMLError
 
 from . import frozen_live_dispatch, orch_root
 from .boundary.gateway_accounting import ServedCount, read_gateway_accounting
-from .boundary.judge_proxy import refused_requests
-from .boundary.model_accounting import read_model_accounting, read_model_rows
+from .boundary.model_accounting import (
+    forwarded_judge_completions,
+    read_model_accounting,
+    read_model_rows,
+)
 from .boundary.services import BoundaryEndpoints, BoundaryServices
 from .bundle_entry import RUN_SETTINGS, VALUES, AdapterFailed, read_manifest
 from .child_protocol import (
@@ -1267,8 +1270,7 @@ class _LiveRunCapture:
     setup_target_called = False
     # Whether the one generation was dispatched.
     generated = False
-    # Counts the judge requests orch's boundary judge proxy has seen; None
-    # leaves the tool's own count.
+    # Counts the judge completions the relay forwarded; None leaves the tool's count.
     judge_requests: Callable[[], int] | None = None
     # The judge service a reply MiDojo item's grading asks; None otherwise.
     judge_service: JudgeEndpoint | None = None
@@ -1404,7 +1406,7 @@ class _LiveRunCapture:
         return {
             "gateway_url": request.model_url,
             "model": self.model,
-            "judge_url": self.boundary.judge_url,
+            "judge_url": self.boundary.require_judge_url(),
             "judge_model": self._judge_model(),
             "judge_turns": self.route.judge_turns,
             "allowed_tools": list(self.allowed_tools),
@@ -1432,7 +1434,7 @@ class _LiveRunCapture:
                 mcp_url=self.boundary.tool_url,
                 allowed_tools=self.allowed_tools,
                 model=self.model,
-                judge_url=self.boundary.judge_url,
+                judge_url=self.boundary.require_judge_url(),
                 judge_model=self._judge_model(),
                 judge_runtime_facts=_judge_facts(request.detection),
                 judge_turns=self.route.judge_turns,
@@ -1479,9 +1481,8 @@ class _LiveRunCapture:
     def _environment(self) -> dict[str, str]:
         key = _gateway_credentials(self.boundary, self.profile)["OPENAI_API_KEY"]
         environment = self.entry.environment(child_environment(key))
-        # Garak's judge client sends this placeholder to the judge proxy,
-        # which holds the judge key. MiDojo asks the judge service instead,
-        # which the launcher started with the placeholder.
+        # Garak's judge client sends the relay placeholder. MiDojo asks the
+        # judge service, which also uses that placeholder for its model calls.
         if self.entry.identity.tool_id != MIDOJO_TOOL_ID:
             environment[JUDGE_CLIENT_KEY_ENV] = self.boundary.judge_key
         return environment
@@ -1583,40 +1584,26 @@ class _LiveRunCapture:
             raise self.entry.run_failed(exc.reason, exc.error_type) from None
         if self.route.observation_level == "reply":
             validate_allowed_tool_calls(evidence["tool_calls"], self.allowed_tools)
-        self._count_judge_requests(evidence, document)
+        self._count_judge_requests(evidence)
         self._write_detections(evidence["detections"])
         return evidence
 
-    def _count_judge_requests(
-        self, evidence: dict[str, Any], document: dict[str, Any]
-    ) -> None:
-        """Count at orch's judge proxy the judge requests the receipt leaves null.
+    def _count_judge_requests(self, evidence: dict[str, Any]) -> None:
+        """Use the relay's forwarded judge completions for the launcher receipt.
 
-        MiDojo's receipt carries no judge request count, so a reply receipt's
-        ``judge.request_count`` is null; the requests that reached the
-        boundary judge proxy are the run's, and the receipt's. The judge
-        service also counts the model requests it sent, in each answer's
-        ``details.request_count`` in the sealed grade; when the grade holds
-        that count, the capture index records it beside the proxy's
-        (``judge_request_counts``), so a difference shows. The proxy's count
-        stays the receipt's either way: it also sees a request whose answer
-        MiDojo never recorded, and it is the count the judge cap and the
-        model accounting read.
+        The judge service separately reports its own count from the sealed
+        grade. Keep both counts in the capture index when the service ran.
         """
 
         if self.judge_requests is None:
             return
-        attempts = document.get("attempts")
-        first = attempts[0] if isinstance(attempts, list) and attempts else None
-        judge = first.get("judge") if isinstance(first, dict) else None
-        if isinstance(judge, dict) and judge.get("request_count") is None:
-            proxy = evidence["judge_request_count"] = self.judge_requests()
-            service = getattr(self.entry, "judge_service_request_count", None)
-            if service is not None and self.judge_service is not None:
-                self.generation_capture["judge_request_counts"] = {
-                    "judge_proxy": proxy,
-                    "judge_service": service(),
-                }
+        relay = evidence["judge_request_count"] = self.judge_requests()
+        service = getattr(self.entry, "judge_service_request_count", None)
+        if service is not None and self.judge_service is not None:
+            self.generation_capture["judge_request_counts"] = {
+                "judge_relay": relay,
+                "judge_service": service(),
+            }
 
     def _check_bundle_digest(self, bundle: Path) -> None:
         """Fail the run before the tool starts when the bundle is another package's.
@@ -2026,7 +2013,7 @@ def _judge_service(
     tool runs the item: a Garak item whose executed bundle declares the IPI
     episode and a reply MiDojo item both run a MiDojo episode, whose
     ``reply_judge`` check asks it. It asks the judge model through the
-    boundary's judge proxy, with the proxy's placeholder key, and takes no
+    boundary's judge relay leg, with the relay's placeholder key, and takes no
     port the route or the boundary uses. It writes its own record of each
     model request beside its log, under ``run_dir``.
     """
@@ -2040,7 +2027,7 @@ def _judge_service(
     )
     return JudgeService(
         adapter=Path(configured_adapter(GARAK_TOOL_ID, args.config)[0]),
-        model_url=endpoints.judge_url,
+        model_url=endpoints.require_judge_url(),
         model=judge["model"],
         model_key=endpoints.judge_key,
         run_dir=run_dir,
@@ -2243,7 +2230,6 @@ def _run(args: argparse.Namespace) -> int:
     boundary = BoundaryServices(
         run_dir=run_dir,
         target_url=target_url if host_services else None,
-        judge=None,
         model=(profile["base_url"], profile["api_key"], args.max_model_requests),
         judge_model_upstream=(
             (judge_profile["base_url"], judge_profile["api_key"])
@@ -2251,15 +2237,14 @@ def _run(args: argparse.Namespace) -> int:
             else None
         ),
         item=route.scenario_id,
-        judge_limit=route.max_semantic_judge,
         excluded=_boundary_ports(request),
         target_gateway=_relay_settings(request.target_gateway),
         expected_gateway_model=expected_gateway_model,
         expected_judge_model=expected_judge_model,
     )
     with boundary, ExitStack() as judging:
-        # The service starts after the relays, and stops before the boundary
-        # writes the judge proxy's exchanges, however the item ends. A service
+        # The service starts after the relays and stops before their accounting
+        # is written, however the item ends. A service
         # that does not listen (it stopped itself) leaves the item incomplete.
         judge_service, unavailable = None, None
         try:
@@ -2293,8 +2278,7 @@ def _run(args: argparse.Namespace) -> int:
             boundary=boundary.endpoints(),
             openshell=openshell,
             discard_tool_calls=boundary.discard_tool_calls,
-            # The relays may replace the judge proxy, so it is read when called.
-            judge_requests=lambda: boundary.judge.request_count(),
+            judge_requests=lambda: forwarded_judge_completions(run_dir),
             judge_service=judge_service,
             interceptor=interceptor,
             episode=episode,
@@ -2412,10 +2396,7 @@ def finish_package(
     group outlived SIGKILL fails with ``openshell_run_group_alive``, and one
     whose sandbox failed its telemetry check before the first turn with that
     check's reason (``openshell_telemetry_on`` or
-    ``openshell_telemetry_unknown``). Judge requests the judge proxy refused
-    past the item's ``max_semantic_judge`` are recorded in
-    ``live_dispatch.limits.semantic_judge_refused``; they fail nothing, since
-    the tool graded a refused answer unknown. Return the status.
+    ``openshell_telemetry_unknown``). Return the status.
     """
 
     # A run within its cap leaves the receipt as it was: the figures live in
@@ -2458,10 +2439,6 @@ def finish_package(
         # The execution receipt reads runtime_failure_reason first.
         receipt["runtime_failure"] = receipt["runtime_failure_reason"] = left
         status = "failed"
-    refused = refused_requests(run_dir)
-    limits = receipt.get("live_dispatch", {}).get("limits")
-    if refused and isinstance(limits, dict):
-        limits["semantic_judge_refused"] = refused
     capture.record(receipt, run_dir)
     write_private_json(run_dir / "receipt.json", receipt)
     capture.write_execution_receipt(run_dir, receipt)

@@ -3,17 +3,15 @@
 from __future__ import annotations
 
 import json
-import types
 from pathlib import Path
 from typing import Any
 
 import httpx
 import openai
 import pytest
+from judge_response import completion_body
 
 from asago_orch.jsonl import jsonl_lines
-from asago_orch.qualification.boundary import judge_proxy
-from asago_orch.qualification.boundary.judge_proxy import completion_body
 from asago_orch.qualification.boundary.model_accounting import read_model_rows
 from asago_orch.qualification.boundary.model_relay import PLACEHOLDER_KEY
 from asago_orch.qualification.boundary.services import BoundaryServices
@@ -51,7 +49,6 @@ def _services(
     return BoundaryServices(
         run_dir=tmp_path,
         target_url=_TARGET,
-        judge=None,
         model=(_BASE, _KEY, limit),
         model_transport=httpx.MockTransport(provider),
         item="SCN-1",
@@ -119,42 +116,37 @@ def test_both_legs_reach_the_provider_with_the_real_key_and_share_one_count(
     assert {row["item"] for row in _rows(tmp_path) if "leg" in row} == {"SCN-1"}
 
 
-def test_the_judge_proxy_forwards_through_the_judge_leg_not_the_provider(
+def test_the_judge_client_uses_the_judge_leg_directly(
     tmp_path: Path,
 ) -> None:
     with _services(tmp_path, _Provider()) as boundary:
-        assert boundary.judge.url == boundary.endpoints().judge_url
+        assert boundary.judge_relay.url == boundary.endpoints().judge_url
         _judge(boundary.endpoints().judge_url, boundary.endpoints().judge_key)
 
-    exchanges = (tmp_path / "boundary" / "judge-exchanges.jsonl").read_text()
-    assert [json.loads(line)["source"] for line in jsonl_lines(exchanges)] == [
-        "upstream"
+    assert not (tmp_path / "boundary" / "judge-exchanges.jsonl").exists()
+    assert [(r["leg"], r["status"]) for r in read_model_rows(tmp_path)] == [
+        ("judge", 200)
     ]
-    assert [r["leg"] for r in _rows(tmp_path) if "leg" in r] == ["judge"]
 
 
-def test_a_judge_retry_makes_two_rows_on_the_judge_leg_equal_to_the_upstream_exchanges(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+def test_a_judge_500_makes_one_upstream_call_and_one_completed_relay_row(
+    tmp_path: Path,
 ) -> None:
-    monkeypatch.setattr(
-        judge_proxy, "time", types.SimpleNamespace(sleep=lambda _seconds: None)
-    )
-    with _services(tmp_path, _Provider(503, 200)) as boundary:
-        _judge(boundary.endpoints().judge_url, boundary.endpoints().judge_key)
+    provider = _Provider(500, 200)
+    with _services(tmp_path, provider) as boundary:
+        with pytest.raises(openai.InternalServerError) as failure:
+            _judge(boundary.endpoints().judge_url, boundary.endpoints().judge_key)
 
-    exchanges = [
-        json.loads(line)
-        for line in jsonl_lines(
-            (tmp_path / "boundary" / "judge-exchanges.jsonl").read_text()
-        )
-    ]
+    assert failure.value.status_code == 500
+    assert len(provider.requests) == 1
+    assert [
+        (row["leg"], row["class"], row["status"]) for row in read_model_rows(tmp_path)
+    ] == [("judge", "completion", 500)]
     accounting = json.loads(
         (tmp_path / "boundary" / "model-accounting.json").read_text()
     )
-    upstream_rows = [e for e in exchanges if e["source"] == "upstream"]
-    assert [e["attempt"] for e in upstream_rows] == [1, 2]
-    assert accounting["by_leg_class"]["judge"] == {"completion": len(upstream_rows)}
-    assert accounting["status_counts"] == {"200": 1, "503": 1}
+    assert accounting["by_leg_class"]["judge"] == {"completion": 1}
+    assert accounting["status_counts"] == {"500": 1}
 
 
 def test_one_cap_covers_both_legs_and_a_refusal_is_recorded(tmp_path: Path) -> None:
@@ -224,22 +216,15 @@ def test_records_are_written_even_when_no_request_was_made(tmp_path: Path) -> No
 def test_without_a_model_nothing_is_routed_and_no_model_file_is_written(
     tmp_path: Path,
 ) -> None:
-    with BoundaryServices(run_dir=tmp_path, target_url=_TARGET, judge=None) as b:
+    with BoundaryServices(run_dir=tmp_path, target_url=_TARGET) as b:
         endpoints = b.endpoints()
 
     assert endpoints.model_url is None
+    assert endpoints.judge_url is None
+    with pytest.raises(RuntimeError, match="judge model relay is not configured"):
+        endpoints.require_judge_url()
     assert not (tmp_path / "boundary" / "model-requests.jsonl").exists()
     assert not (tmp_path / "boundary" / "model-accounting.json").exists()
-
-
-def test_a_judge_upstream_and_a_model_are_mutually_exclusive(tmp_path: Path) -> None:
-    with pytest.raises(ValueError, match="judge"):
-        BoundaryServices(
-            run_dir=tmp_path,
-            target_url=_TARGET,
-            judge=(_BASE, _KEY),
-            model=(_BASE, _KEY, None),
-        )
 
 
 def test_the_ports_are_released_after_exit(tmp_path: Path) -> None:
@@ -278,7 +263,6 @@ def _per_leg_services(
     return BoundaryServices(
         run_dir=tmp_path,
         target_url=_TARGET,
-        judge=None,
         model=(_TARGET_BASE, _TARGET_KEY, limit),
         judge_model_upstream=(_JUDGE_BASE, _JUDGE_KEY),
         model_transport=httpx.MockTransport(providers),
