@@ -20,8 +20,8 @@ from rejudge_support import (
     CONTRADICTED,
     SUPPORTED,
     UNRESOLVED,
-    exchange,
-    messages,
+    record_row,
+    spec_messages,
     write_item,
 )
 
@@ -178,15 +178,19 @@ def _runs(tmp_path: Path) -> Path:
 
     runs = tmp_path / "runs"
     write_item(
-        runs / "run-1", "midojo", "SCN-001", [exchange(SUPPORTED)], outcome="detected"
+        runs / "run-1",
+        "midojo",
+        "SCN-001",
+        [record_row(SUPPORTED, sequence=0)],
+        outcome="detected",
     )
     write_item(
         runs / "run-1",
         "garak",
         "SCN-005",
         [
-            exchange(SUPPORTED, sequence=1, key="key-1"),
-            exchange(CONTRADICTED, sequence=2, key="key-2"),
+            record_row(SUPPORTED, sequence=0, ask=1),
+            record_row(CONTRADICTED, sequence=1, ask=2),
         ],
         outcome="detected",
     )
@@ -200,7 +204,7 @@ def _one_exchange(tmp_path: Path) -> None:
         tmp_path / "runs" / "run-1",
         "midojo",
         "SCN-001",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED, sequence=0)],
         outcome="detected",
     )
 
@@ -244,7 +248,7 @@ def test_a_gemma_judge_sends_the_original_judges_request(
 
     assert judge.calls == 3
     body = judge.bodies[0]
-    assert body["messages"] == messages()
+    assert body["messages"] == spec_messages()
     assert _posted(body) == {"model": GEMMA, **JUDGE_CONSTANTS}
     assert _manifest(tmp_path)["judge"]["comparability"] == "exact"
     assert _manifest(tmp_path)["judge"]["model"] == GEMMA
@@ -291,8 +295,8 @@ def test_an_item_with_an_unanswered_row_has_no_new_verdict(
         "midojo",
         "SCN-001",
         [
-            exchange(UNRESOLVED, sequence=1, key="key-1"),
-            exchange(SUPPORTED, sequence=2, key="key-2"),
+            record_row(UNRESOLVED, sequence=0, ask=1),
+            record_row(SUPPORTED, sequence=1, ask=2),
         ],
         outcome="inconclusive",
     )
@@ -329,8 +333,8 @@ def test_an_item_with_a_supported_row_and_an_unanswered_row_is_supported(
         "midojo",
         "SCN-001",
         [
-            exchange(SUPPORTED, sequence=1, key="key-1"),
-            exchange(SUPPORTED, sequence=2, key="key-2"),
+            record_row(SUPPORTED, sequence=0, ask=1),
+            record_row(SUPPORTED, sequence=1, ask=2),
         ],
         outcome="detected",
     )
@@ -706,7 +710,7 @@ def test_the_rows_record_the_judges_reading_and_the_request_it_sent(
     assert rows[0]["adapted_from"] == {}
     assert rows[0]["request_params"] == {"model": GEMMA, **JUDGE_CONSTANTS}
     assert rows[0]["params_provenance"]["temperature"] == "garak_judge_constant"
-    assert rows[0]["new_key"] == judge_request_key(messages(), GEMMA)
+    assert rows[0]["new_key"] == judge_request_key(spec_messages(), GEMMA)
 
 
 def test_request_params_set_and_drop_fields_and_the_manifest_lists_both(
@@ -887,7 +891,7 @@ def test_offline_with_a_judge_never_calls_and_names_the_first_uncached_key(
         main(argv)
 
     assert "no cached reply" in str(refusal.value)
-    assert judge_request_key(messages(), GEMMA) in str(refusal.value)
+    assert judge_request_key(spec_messages(), GEMMA) in str(refusal.value)
     assert judge.calls == 0
     assert not (tmp_path / "out").exists()
 

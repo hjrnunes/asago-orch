@@ -9,9 +9,9 @@ from typing import Any
 
 from asago_injection_spec.sealed import JUDGE_VERDICTS
 
-# One item directory per tool and scenario holds the judge exchanges the proxy
-# wrote, under ``boundary/``.
-EXCHANGE_FILENAME = "judge-exchanges.jsonl"
+# One item directory per tool and scenario holds the judge records the
+# consumer left: the judge service's record under ``judge_service/`` and the
+# Garak report's rubric judge notes under ``generation_capture/``.
 RUN_TOOLS = ("garak", "midojo")
 
 VERDICT_SCHEMA = "rejudge-verdict-v1"
@@ -43,12 +43,17 @@ class RejudgeError(Exception):
 
 @dataclass(frozen=True)
 class Exchange:
-    """One line of ``judge-exchanges.jsonl``.
+    """One saved judge request and its reply, wherever the item recorded it.
 
-    ``reply`` is the saved reply text, or None when the row holds no string to
-    parse. ``evidence`` is the judge request's evidence, or None when the user
-    message is not a judge request object (an unreadable request). ``messages``
-    is the request the proxy saved, so a later judge can be sent the same one.
+    The row comes from the judge service's record
+    (``judge_service/judge-record.jsonl``, source ``record`` or
+    ``record_failed``) or from the Garak report's rubric judge notes (source
+    ``report``); both are described in the reader's docstring. ``reply`` is
+    the saved reply text, or None when the row holds no string to parse.
+    ``evidence`` is the judge request's evidence, or None when the user
+    message is not a judge request object (an unreadable request).
+    ``messages`` is the request as it was sent, so a later judge can be sent
+    the same one.
     """
 
     sequence: int | None
@@ -61,9 +66,9 @@ class Exchange:
 
     @property
     def no_reply(self) -> bool:
-        """Return whether the proxy refused the request or saved no reply text."""
+        """Return whether the row holds no reply text to parse."""
 
-        return self.source == "refused" or self.reply is None
+        return self.reply is None
 
 
 @dataclass(frozen=True)

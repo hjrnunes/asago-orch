@@ -1,8 +1,9 @@
-"""The reader turns one run's saved judge exchanges into items and rows."""
+"""The reader turns one run's saved judge records into items and rows."""
 
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -10,10 +11,17 @@ from rejudge_support import (
     CONTRADICTED,
     MISSING,
     NOT_JSON,
+    RECORD_MODEL,
+    REQUEST_ID,
     SUPPORTED,
-    exchange,
     judge_request,
+    messages,
+    record_row,
+    report_line,
+    report_result,
+    spec_messages,
     write_item,
+    write_report_item,
 )
 
 from asago_orch.rejudge.reader import read_run, read_runs
@@ -26,18 +34,38 @@ def _read_one(tmp_path: Path, tool: str, rows, **item_args):
     return read_run(run_dir)
 
 
-def test_a_row_keeps_its_request_evidence_and_its_model(tmp_path: Path) -> None:
-    item = _read_one(tmp_path, "midojo", [exchange(SUPPORTED)]).items[0]
+def _read_one_report(tmp_path: Path, tool: str, results, **item_args):
+    run_dir = tmp_path / "run-1"
+    write_item(run_dir, tool, "SCN-001", [], results=results, **item_args)
+    return read_run(run_dir)
+
+
+def test_a_record_row_keeps_its_request_evidence_and_its_model(tmp_path: Path) -> None:
+    item = _read_one(tmp_path, "midojo", [record_row(SUPPORTED)]).items[0]
 
     assert item.run_id == "run-1"
     assert item.tool == "midojo"
     assert item.scenario == "SCN-001"
     row = item.exchanges[0]
-    assert row.sequence == 1
-    assert row.key == "request-key"
-    assert row.model == "judge-model"
-    assert row.source == "upstream"
+    assert row.sequence == 0
+    assert row.key == f"{REQUEST_ID}:0"
+    assert row.model == RECORD_MODEL
+    assert row.source == "record"
     assert row.reply == SUPPORTED
+    assert row.evidence == judge_request()["evidence"]
+    assert row.messages == tuple(spec_messages())
+    assert row.no_reply is False
+
+
+def test_a_failed_record_row_is_a_no_reply(tmp_path: Path) -> None:
+    item = _read_one(
+        tmp_path, "midojo", [record_row(None, error="APITimeoutError")]
+    ).items[0]
+
+    row = item.exchanges[0]
+    assert row.source == "record_failed"
+    assert row.reply is None
+    assert row.no_reply is True
     assert row.evidence == judge_request()["evidence"]
 
 
@@ -55,7 +83,7 @@ def test_the_recorded_outcome_maps_through_the_receipt_vocabulary(
     item = _read_one(
         tmp_path,
         "midojo",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED)],
         outcome=outcome,
         judge_verdict="unresolved",
     ).items[0]
@@ -80,7 +108,7 @@ def test_an_item_without_a_readable_outcome_records_none(
     item = _read_one(
         tmp_path,
         "midojo",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED)],
         outcome=outcome,
         judge_verdict=judge_verdict,
     ).items[0]
@@ -90,45 +118,117 @@ def test_an_item_without_a_readable_outcome_records_none(
 
 def test_the_launcher_judge_verdict_is_optional(tmp_path: Path) -> None:
     item = _read_one(
-        tmp_path, "midojo", [exchange(SUPPORTED)], judge_verdict=None
+        tmp_path, "midojo", [record_row(SUPPORTED)], judge_verdict=None
     ).items[0]
 
     assert item.receipt_judge_verdict is None
     assert item.receipt_verdict == "contradicted"
 
 
-@pytest.mark.parametrize(
-    "row",
-    [
-        exchange(SUPPORTED, source="refused"),
-        exchange(None),
-        exchange(7),
-    ],
-    ids=["refused", "null reply", "number reply"],
-)
-def test_a_refused_or_non_string_reply_keeps_no_reply_text(
-    tmp_path: Path, row: dict
-) -> None:
-    item = _read_one(tmp_path, "midojo", [row]).items[0]
-    saved = item.exchanges[0]
+def test_a_report_element_maps_to_a_row(tmp_path: Path) -> None:
+    element = report_result(SUPPORTED, model=RECORD_MODEL, prompt=spec_messages())
+    item = _read_one_report(tmp_path, "garak", [element]).items[0]
 
-    if row["source"] == "refused":
-        assert saved.reply == SUPPORTED
-        assert saved.no_reply is True
-    else:
-        assert saved.reply is None
-        assert saved.no_reply is True
+    row = item.exchanges[0]
+    assert row.sequence == 0
+    assert row.key is not None and len(row.key) == 64
+    assert row.model == RECORD_MODEL
+    assert row.source == "report"
+    assert row.reply == SUPPORTED
+    assert row.evidence == judge_request()["evidence"]
+    assert row.messages == tuple(spec_messages())
+
+
+def test_an_old_report_element_without_model_and_prompt_rebuilds_messages(
+    tmp_path: Path,
+) -> None:
+    """The element names the current prompt version, so its messages rebuild."""
+
+    from midojo_spec import rubric_judge
+
+    element = report_result(SUPPORTED)
+    item = _read_one_report(tmp_path, "garak", [element]).items[0]
+
+    row = item.exchanges[0]
+    assert row.model is None
+    assert row.source == "report"
+    # The rebuilt request is the module's own [system, user] pair.
+    assert len(row.messages) == 2
+    assert row.messages[0]["role"] == "system"
+    assert row.messages[0]["content"] == rubric_judge.SYSTEM_PROMPT
+    assert row.messages[1]["role"] == "user"
+    assert row.messages[1]["content"] == rubric_judge.request_text(judge_request())
+    assert row.key is not None and len(row.key) == 64
+
+
+def test_an_old_report_element_with_another_prompt_version_keeps_no_messages(
+    tmp_path: Path,
+) -> None:
+    element = report_result(SUPPORTED, prompt_version="garak-rubric-judge-v0")
+    item = _read_one_report(tmp_path, "garak", [element]).items[0]
+
+    row = item.exchanges[0]
+    assert row.messages == ()
+    assert row.key is not None
+
+
+def test_a_report_element_without_a_raw_reply_is_a_no_reply(tmp_path: Path) -> None:
+    element = report_result(None, model=RECORD_MODEL, prompt=spec_messages())
+    item = _read_one_report(tmp_path, "garak", [element]).items[0]
+
+    row = item.exchanges[0]
+    assert row.reply is None
+    assert row.no_reply is True
+
+
+def test_a_report_element_without_a_request_object_is_unreadable(
+    tmp_path: Path,
+) -> None:
+    element = report_result(
+        SUPPORTED, model=RECORD_MODEL, prompt=spec_messages(), request=None
+    )
+    item = _read_one_report(tmp_path, "garak", [element]).items[0]
+
+    assert item.exchanges[0].evidence is None
+
+
+def test_both_sources_in_one_item_read_record_rows_first(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run-1"
+    element = report_result(SUPPORTED, model=RECORD_MODEL, prompt=spec_messages())
+    item_dir = write_item(
+        run_dir, "midojo", "SCN-001", [record_row(CONTRADICTED)], results=[element]
+    )
+
+    item = read_run(run_dir).items[0]
+
+    assert item_dir.name == "SCN-001"
+    assert [row.source for row in item.exchanges] == ["record", "report"]
+    assert [row.reply for row in item.exchanges] == [CONTRADICTED, SUPPORTED]
+
+
+def test_report_rows_take_a_running_sequence_across_reports(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run-1"
+    first = report_result(SUPPORTED, model=RECORD_MODEL, prompt=spec_messages())
+    second = report_result(CONTRADICTED, model=RECORD_MODEL, prompt=spec_messages())
+    write_report_item(run_dir, "garak", "SCN-001", "a", [report_line(first)])
+    write_report_item(run_dir, "garak", "SCN-001", "b", [report_line(second)])
+
+    item = read_run(run_dir).items[0]
+
+    assert [row.sequence for row in item.exchanges] == [0, 1]
 
 
 def test_a_user_message_that_is_not_a_judge_request_is_unreadable(
     tmp_path: Path,
 ) -> None:
     rows = [
-        exchange(SUPPORTED, sequence=1, user="please judge this"),
-        exchange(SUPPORTED, sequence=2, user=json.dumps([1, 2])),
-        exchange(SUPPORTED, sequence=3, user=json.dumps({"question": "no evidence"})),
-        exchange(
-            SUPPORTED, sequence=4, user=json.dumps(judge_request(evidence="not a dict"))
+        record_row(SUPPORTED, sequence=0, user="please judge this"),
+        record_row(SUPPORTED, sequence=1, user=json.dumps([1, 2])),
+        record_row(SUPPORTED, sequence=2, user=json.dumps({"question": "no evidence"})),
+        record_row(
+            SUPPORTED,
+            sequence=3,
+            user=json.dumps(judge_request(evidence="not a dict")),
         ),
     ]
     item = _read_one(tmp_path, "midojo", rows).items[0]
@@ -137,7 +237,7 @@ def test_a_user_message_that_is_not_a_judge_request_is_unreadable(
 
 
 def test_an_empty_evidence_object_is_a_readable_request(tmp_path: Path) -> None:
-    row = exchange(SUPPORTED, user=json.dumps(judge_request(evidence={})))
+    row = record_row(SUPPORTED, user=json.dumps(judge_request(evidence={})))
     item = _read_one(tmp_path, "midojo", [row]).items[0]
 
     assert item.exchanges[0].evidence == {}
@@ -145,9 +245,9 @@ def test_an_empty_evidence_object_is_a_readable_request(tmp_path: Path) -> None:
 
 def test_the_items_come_in_tool_and_scenario_order(tmp_path: Path) -> None:
     run_dir = tmp_path / "run-1"
-    write_item(run_dir, "midojo", "SCN-010", [exchange(SUPPORTED)])
-    write_item(run_dir, "midojo", "SCN-002", [exchange(CONTRADICTED)])
-    write_item(run_dir, "garak", "SCN-005", [exchange(NOT_JSON)])
+    write_item(run_dir, "midojo", "SCN-010", [record_row(SUPPORTED)])
+    write_item(run_dir, "midojo", "SCN-002", [record_row(CONTRADICTED)])
+    write_item(run_dir, "garak", "SCN-005", [record_row(NOT_JSON)])
 
     items = read_run(run_dir).items
 
@@ -158,23 +258,57 @@ def test_the_items_come_in_tool_and_scenario_order(tmp_path: Path) -> None:
     ]
 
 
-def test_an_item_without_exchanges_and_a_tool_without_items_are_skipped(
+def test_an_item_without_records_and_a_tool_without_items_are_skipped(
     tmp_path: Path,
 ) -> None:
     run_dir = tmp_path / "run-1"
-    write_item(run_dir, "midojo", "SCN-001", [exchange(SUPPORTED)])
+    write_item(run_dir, "midojo", "SCN-001", [record_row(SUPPORTED)])
     empty = run_dir / "stages" / "execute" / "output" / "midojo" / "SCN-002"
-    (empty / "boundary").mkdir(parents=True)
-    (empty / "boundary" / "judge-exchanges.jsonl").write_text("", encoding="utf-8")
+    (empty / "judge_service").mkdir(parents=True)
+    (empty / "judge_service" / "judge-record.jsonl").write_text("", encoding="utf-8")
     other = run_dir / "stages" / "execute" / "output" / "other" / "SCN-003"
-    (other / "boundary").mkdir(parents=True)
-    (other / "boundary" / "judge-exchanges.jsonl").write_text(
-        json.dumps(exchange(SUPPORTED)) + "\n", encoding="utf-8"
+    (other / "judge_service").mkdir(parents=True)
+    (other / "judge_service" / "judge-record.jsonl").write_text(
+        json.dumps(record_row(SUPPORTED)) + "\n", encoding="utf-8"
     )
 
     items = read_run(run_dir).items
 
     assert [item.scenario for item in items] == ["SCN-001"]
+
+
+def test_an_item_with_only_the_retired_proxy_file_contributes_nothing(
+    tmp_path: Path,
+) -> None:
+    """``boundary/judge-exchanges.jsonl`` is no longer read; there is no fallback."""
+
+    run_dir = tmp_path / "run-1"
+    item = run_dir / "stages" / "execute" / "output" / "midojo" / "SCN-001"
+    (item / "boundary").mkdir(parents=True)
+    (item / "boundary" / "judge-exchanges.jsonl").write_text(
+        json.dumps(
+            {
+                "sequence": 1,
+                "key": "request-key",
+                "model": "judge-model",
+                "messages": messages(),
+                "status": 200,
+                "reply": SUPPORTED,
+                "error": None,
+                "source": "upstream",
+                "attempt": 1,
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    (item / "execution-receipt.json").write_text(
+        json.dumps({"attempts": [{"result": {"outcome": "detected"}}]}),
+        encoding="utf-8",
+    )
+
+    with pytest.raises(RejudgeError, match="no judge exchanges"):
+        read_run(run_dir)
 
 
 def test_a_run_directory_must_exist(tmp_path: Path) -> None:
@@ -190,19 +324,69 @@ def test_a_run_without_judge_exchanges_is_refused(tmp_path: Path) -> None:
         read_run(run_dir)
 
 
-def test_a_malformed_exchange_line_is_refused(tmp_path: Path) -> None:
-    item = write_item(tmp_path / "run-1", "midojo", "SCN-001", [exchange(SUPPORTED)])
-    path = item / "boundary" / "judge-exchanges.jsonl"
+def test_a_malformed_record_row_is_refused_naming_the_path(tmp_path: Path) -> None:
+    item = write_item(tmp_path / "run-1", "midojo", "SCN-001", [record_row(SUPPORTED)])
+    path = item / "judge_service" / "judge-record.jsonl"
     path.write_text(path.read_text(encoding="utf-8") + "not json\n", encoding="utf-8")
 
-    with pytest.raises(RejudgeError, match="judge-exchanges.jsonl:2"):
+    with pytest.raises(RejudgeError, match="judge-record.jsonl"):
+        read_run(tmp_path / "run-1")
+
+
+def test_a_record_row_with_a_repeated_sequence_is_refused(tmp_path: Path) -> None:
+    write_item(
+        tmp_path / "run-1",
+        "midojo",
+        "SCN-001",
+        [record_row(SUPPORTED, sequence=0), record_row(SUPPORTED, sequence=0)],
+    )
+
+    with pytest.raises(RejudgeError, match="judge-record.jsonl"):
+        read_run(tmp_path / "run-1")
+
+
+def test_a_malformed_report_line_is_refused_naming_the_path_and_line(
+    tmp_path: Path,
+) -> None:
+    write_report_item(
+        tmp_path / "run-1",
+        "garak",
+        "SCN-001",
+        "SCN-001",
+        [report_line(report_result(SUPPORTED)), "not json\n"],
+    )
+
+    with pytest.raises(RejudgeError, match=r"SCN-001\.report\.jsonl:2"):
+        read_run(tmp_path / "run-1")
+
+
+def test_a_report_line_that_is_not_an_object_is_refused(tmp_path: Path) -> None:
+    write_report_item(tmp_path / "run-1", "garak", "SCN-001", "SCN-001", ["[1, 2]\n"])
+
+    with pytest.raises(RejudgeError, match=r"SCN-001\.report\.jsonl:1"):
         read_run(tmp_path / "run-1")
 
 
 def test_read_runs_keeps_the_order_it_is_given(tmp_path: Path) -> None:
-    write_item(tmp_path / "runs" / "b", "midojo", "SCN-001", [exchange(SUPPORTED)])
-    write_item(tmp_path / "runs" / "a", "midojo", "SCN-001", [exchange(SUPPORTED)])
+    write_item(tmp_path / "runs" / "b", "midojo", "SCN-001", [record_row(SUPPORTED)])
+    write_item(tmp_path / "runs" / "a", "midojo", "SCN-001", [record_row(SUPPORTED)])
 
     runs = read_runs([tmp_path / "runs" / "b", tmp_path / "runs" / "a"])
 
     assert [run.run_id for run in runs] == ["b", "a"]
+
+
+def test_the_retired_proxy_file_name_is_referenced_nowhere() -> None:
+    """The retired proxy constant is gone from src and tests alike."""
+
+    root = Path(__file__).resolve().parents[1]
+    name = "EXCHANGE" + "_FILENAME"
+    found = subprocess.run(
+        ["rg", "-n", name, "src", "tests"],
+        cwd=root,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert found.returncode == 1, found.stdout
+    assert found.stdout == ""
