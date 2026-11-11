@@ -524,7 +524,7 @@ def build_parser() -> argparse.ArgumentParser:
     rejudge = subparsers.add_parser(
         "rejudge",
         help=(
-            "Re-parse the saved judge replies of the given runs and compare them "
+            "Re-parse the saved judge records of the given runs and compare them "
             "with the verdicts their execution receipts record."
         ),
     )

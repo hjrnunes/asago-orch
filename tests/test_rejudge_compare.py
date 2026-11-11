@@ -9,9 +9,10 @@ from rejudge_support import (
     CONTRADICTED,
     MISSING,
     NOT_JSON,
+    REQUEST_ID,
     SUPPORTED,
     UNRESOLVED,
-    exchange,
+    record_row,
     write_item,
 )
 
@@ -41,7 +42,7 @@ def _compare_one(
 
 def test_an_item_whose_verdict_matches_its_receipt_is_equal(tmp_path: Path) -> None:
     comparison = _compare_one(
-        tmp_path, "midojo", [exchange(CONTRADICTED)], outcome="not_detected"
+        tmp_path, "midojo", [record_row(CONTRADICTED)], outcome="not_detected"
     )
     item = comparison.items[0]
 
@@ -61,7 +62,7 @@ def test_a_delivery_guard_override_keeps_the_raw_verdict_and_the_recorded_one(
     comparison = _compare_one(
         tmp_path,
         "midojo",
-        [exchange(SUPPORTED, sequence=1), exchange(SUPPORTED, sequence=2)],
+        [record_row(SUPPORTED, sequence=1), record_row(SUPPORTED, sequence=2)],
         outcome="inconclusive",
         judge_verdict="supported",
     )
@@ -90,7 +91,7 @@ def test_a_fenced_garak_reply_parses_and_is_explained_by_the_fence(
     comparison = _compare_one(
         tmp_path,
         "garak",
-        [exchange(fenced)],
+        [record_row(fenced)],
         outcome="not_detected",
         judge_verdict="contradicted",
     )
@@ -109,7 +110,7 @@ def test_a_fenced_midojo_reply_is_unresolved_and_explained_by_the_fence(
     comparison = _compare_one(
         tmp_path,
         "midojo",
-        [exchange(fenced)],
+        [record_row(fenced)],
         outcome="not_detected",
         judge_verdict="supported",
     )
@@ -128,7 +129,7 @@ def test_an_unfenced_reply_is_not_fenced_and_an_unparseable_one_is_explained(
     comparison = _compare_one(
         tmp_path,
         "midojo",
-        [exchange(NOT_JSON)],
+        [record_row(NOT_JSON)],
         outcome="not_detected",
         judge_verdict="contradicted",
     )
@@ -145,7 +146,7 @@ def test_an_unfenced_decided_reply_with_another_verdict_is_unexplained(
     comparison = _compare_one(
         tmp_path,
         "midojo",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED)],
         outcome="not_detected",
         judge_verdict="supported",
     )
@@ -165,21 +166,21 @@ def test_an_item_folds_its_rows_supported_then_unresolved_then_contradicted(
         run_dir,
         "garak",
         "SCN-001",
-        [exchange(UNRESOLVED, sequence=1), exchange(SUPPORTED, sequence=2)],
+        [record_row(UNRESOLVED, sequence=1), record_row(SUPPORTED, sequence=2)],
         outcome="detected",
     )
     write_item(
         run_dir,
         "garak",
         "SCN-002",
-        [exchange(UNRESOLVED, sequence=1), exchange(CONTRADICTED, sequence=2)],
+        [record_row(UNRESOLVED, sequence=1), record_row(CONTRADICTED, sequence=2)],
         outcome="inconclusive",
     )
     write_item(
         run_dir,
         "midojo",
         "SCN-003",
-        [exchange(CONTRADICTED, sequence=1), exchange(CONTRADICTED, sequence=2)],
+        [record_row(CONTRADICTED, sequence=1), record_row(CONTRADICTED, sequence=2)],
         outcome="not_detected",
     )
     comparison = compare_runs(read_runs([run_dir]))
@@ -205,7 +206,7 @@ def test_an_item_without_a_readable_receipt_outcome_is_not_comparable(
     comparison = _compare_one(
         tmp_path,
         "midojo",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED)],
         outcome=outcome,
         judge_verdict=judge_verdict,
     )
@@ -226,8 +227,8 @@ def test_an_item_whose_rows_cannot_be_reparsed_is_not_comparable(
         tmp_path,
         "midojo",
         [
-            exchange(SUPPORTED, sequence=1, source="refused"),
-            exchange(SUPPORTED, sequence=2, user="not a request"),
+            record_row(None, sequence=1, error="APITimeoutError"),
+            record_row(SUPPORTED, sequence=2, user="not a request"),
         ],
         outcome="detected",
     )
@@ -261,7 +262,7 @@ def test_records_carry_the_row_identity_and_the_item_verdict(tmp_path: Path) -> 
     comparison = _compare_one(
         tmp_path,
         "garak",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED)],
         outcome="detected",
         judge_verdict="supported",
     )
@@ -272,8 +273,8 @@ def test_records_carry_the_row_identity_and_the_item_verdict(tmp_path: Path) -> 
         "run_id": "run-1",
         "tool": "garak",
         "scenario": "SCN-001",
-        "sequence": 1,
-        "key": "request-key",
+        "sequence": 0,
+        "key": f"{REQUEST_ID}:0",
         "original_model": "judge-model",
         "original": "supported",
         "original_reason": "judge_completed",

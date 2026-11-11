@@ -6,7 +6,13 @@ import json
 from pathlib import Path
 
 import pytest
-from rejudge_support import CONTRADICTED, SUPPORTED, exchange, fenced, write_item
+from rejudge_support import (
+    CONTRADICTED,
+    SUPPORTED,
+    fenced,
+    record_row,
+    write_item,
+)
 
 from asago_orch.rejudge.call import FAILED, JUDGED, JudgeCell, JudgeReport
 from asago_orch.rejudge.compare import compare_runs
@@ -21,21 +27,21 @@ def _comparison(tmp_path: Path):
         runs / "run-1",
         "midojo",
         "SCN-001",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED, sequence=0)],
         outcome="detected",
     )
     write_item(
         runs / "run-1",
         "midojo",
         "SCN-002",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED, sequence=0)],
         outcome="inconclusive",
     )
     write_item(
         runs / "run-2",
         "garak",
         "SCN-005",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED, sequence=0)],
         outcome="not_detected",
         judge_verdict="supported",
     )
@@ -86,7 +92,7 @@ def test_fenced_replies_carry_the_flag_and_each_route_parses_its_own(
         runs / "run-1",
         "garak",
         "SCN-001",
-        [exchange(fenced(SUPPORTED))],
+        [record_row(fenced(SUPPORTED), sequence=0)],
         outcome="detected",
         judge_verdict="supported",
     )
@@ -94,7 +100,7 @@ def test_fenced_replies_carry_the_flag_and_each_route_parses_its_own(
         runs / "run-1",
         "midojo",
         "SCN-002",
-        [exchange(fenced(SUPPORTED))],
+        [record_row(fenced(SUPPORTED), sequence=0)],
         outcome="detected",
         judge_verdict="supported",
     )
@@ -102,7 +108,7 @@ def test_fenced_replies_carry_the_flag_and_each_route_parses_its_own(
         runs / "run-1",
         "midojo",
         "SCN-003",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED, sequence=0)],
         outcome="detected",
         judge_verdict="supported",
     )
@@ -201,7 +207,7 @@ def test_an_unexplained_difference_is_named_in_its_own_section(
         runs / "run-1",
         "midojo",
         "SCN-001",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED, sequence=0)],
         outcome="not_detected",
     )
     comparison = compare_runs(read_runs([runs / "run-1"]))
@@ -276,7 +282,7 @@ def test_the_failures_are_counted_most_frequent_first_and_escaped(
         runs / "run-1",
         "midojo",
         "SCN-001",
-        [exchange(SUPPORTED, sequence=number) for number in range(1, 5)],
+        [record_row(SUPPORTED, sequence=number) for number in range(0, 4)],
         outcome="detected",
     )
     comparison = compare_runs(read_runs([runs / "run-1"]))
@@ -323,7 +329,7 @@ def test_at_most_ten_failure_messages_are_listed(tmp_path: Path) -> None:
         runs / "run-1",
         "midojo",
         "SCN-001",
-        [exchange(SUPPORTED, sequence=number) for number in range(1, 12)],
+        [record_row(SUPPORTED, sequence=number) for number in range(0, 11)],
         outcome="detected",
     )
     comparison = compare_runs(read_runs([runs / "run-1"]))
@@ -357,7 +363,7 @@ def test_fifty_differing_items_are_listed_and_the_rest_point_at_agreement_json(
             runs / "run-1",
             "midojo",
             f"SCN-{number:03d}",
-            [exchange(SUPPORTED)],
+            [record_row(SUPPORTED, sequence=0)],
             outcome="detected",
         )
     comparison = compare_runs(read_runs([runs / "run-1"]))

@@ -2447,8 +2447,13 @@ per saved judge-record directory of a reused run. Score reads the judge
 profile itself and passes its endpoint and key only in the child environment
 (`ASAGO_JUDGE_BASE_URL`, `ASAGO_JUDGE_API_KEY`). The module writes one
 `judge-<probe id>.json` record per judged probe. A saved judge reply is reused
-only when its request messages and model equal the current request; every
-other request is dispatched again. See [Scoring](scoring.md#reply-probes).
+only when its record carries the same judge identity as the current request:
+the same model and the same prompt version (a record written before the
+records named their prompt version is never reused), all the saved exchanges
+of one request agree on the raw reply, and the request's messages equal the
+current ones; every other request is dispatched again, and a refused reuse is
+named in the new record under `reuse_refused`. See
+[Scoring](scoring.md#reply-probes).
 
 Discover invokes `run_recipe` and `capture_runtime_context` with the selected
 target's MCP URL, target profile, query source, producer profile name, and

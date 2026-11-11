@@ -318,11 +318,19 @@ reply was dispatched or reused, how many requests the judge call took
 explain a count of 2. When the run was created with `--reuse`, the stage passes the
 verified copy of the source run's probe directory as `--judge-reuse`; `score.json` still names the
 source run's directory as `inputs.judge.reuse_source`. A judge request takes a saved raw
-reply without a model call only when a saved exchange from the same model has
-identical messages, so a change of judge model, rubric, or reply dispatches
-the request again. Reused replies are recorded again, so rescores chain.
+reply without a model call only when the saved exchange carries the same
+judge identity as the request — the same model and the same prompt version,
+both named by the record — and has identical messages, so a change of judge
+model, prompt version, rubric, or reply dispatches the request again. A
+record written before the records named their prompt version never reuses,
+and when one request key holds several saved exchanges they must agree on the
+raw reply and the identity; otherwise the reuse is refused and the new
+record's exchange carries `reuse_refused` naming why (`identity-missing`,
+`model-mismatch`, `prompt-version-mismatch`, `conflicting-replies`). A
+refused reuse dispatches the request again: that is the deliberate re-judge.
+Reused replies are recorded again, so rescores chain.
 Records from earlier runs that also hold other judges' exchanges stay
-reusable; only the exchange with matching messages is taken.
+reusable; only the RubricJudge exchange with matching messages is taken.
 
 The reply-probe result is:
 

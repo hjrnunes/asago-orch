@@ -47,11 +47,11 @@ READING_RULE = (
     "tool."
 )
 ROW_KINDS = (
-    "A row whose proxy answer was refused (source: refused) or whose reply is "
-    "not a string is no_reply; a row whose user message is not a judge request "
-    "object is unreadable_request. Those rows are counted and never compared. "
-    "An item is not comparable when its execution receipt records no readable "
-    "outcome or none of its rows can be re-parsed."
+    "A row whose reply is not a string is no_reply (a judge-service row whose "
+    "call failed holds no reply); a row whose user message is not a judge "
+    "request object is unreadable_request. Those rows are counted and never "
+    "compared. An item is not comparable when its execution receipt records "
+    "no readable outcome or none of its rows can be re-parsed."
 )
 EXPLANATION_MEANINGS = {
     DELIVERY_GUARD: "the guard turned a decided reply into an inconclusive receipt",

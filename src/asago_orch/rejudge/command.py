@@ -1,8 +1,13 @@
 """Run the re-judge: read the runs, compare, call the new judge and write.
 
 A plain ``--offline`` run re-parses the saved replies only. With a judge
-profile the command sends every saved exchange to the new judge, within the
-call cap and the cache, and writes the new judge's fields beside the re-parse.
+profile the command sends every saved judge request to the new judge, within
+the call cap and the cache, and writes the new judge's fields beside the
+re-parse. Re-judging is a deliberate second judge, not a replay: the strict
+replay of graded judgements lives in midojo-spec and MiDojo's
+``RecordedJudge``; orch's two consumers of saved judge records are this
+reader and score's ``--judge-reuse``, which reuses a saved raw reply only
+under the same judge identity.
 """
 
 from __future__ import annotations

@@ -8,7 +8,7 @@ import socket
 from pathlib import Path
 
 import pytest
-from rejudge_support import CONTRADICTED, SUPPORTED, exchange, write_item
+from rejudge_support import CONTRADICTED, SUPPORTED, record_row, write_item
 
 from asago_orch.__main__ import build_parser, main
 from asago_orch.qualification import judge_transport
@@ -17,13 +17,17 @@ from asago_orch.qualification import judge_transport
 def _runs(tmp_path: Path) -> Path:
     runs = tmp_path / "runs"
     write_item(
-        runs / "run-1", "midojo", "SCN-001", [exchange(SUPPORTED)], outcome="detected"
+        runs / "run-1",
+        "midojo",
+        "SCN-001",
+        [record_row(SUPPORTED, sequence=0)],
+        outcome="detected",
     )
     write_item(
         runs / "run-1",
         "garak",
         "SCN-005",
-        [exchange(SUPPORTED, sequence=1), exchange(CONTRADICTED, sequence=2)],
+        [record_row(SUPPORTED, sequence=0), record_row(CONTRADICTED, sequence=1)],
         outcome="detected",
     )
     return runs
@@ -82,7 +86,7 @@ def test_rejudge_exits_1_when_a_difference_is_unexplained(tmp_path: Path) -> Non
         runs / "run-1",
         "midojo",
         "SCN-001",
-        [exchange(SUPPORTED)],
+        [record_row(SUPPORTED, sequence=0)],
         outcome="not_detected",
     )
 

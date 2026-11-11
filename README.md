@@ -809,10 +809,10 @@ component starts are not measured.
 
 ## Re-judge
 
-`rejudge` re-parses the judge exchanges that runs saved and compares each
+`rejudge` re-parses the judge records that runs saved and compares each
 item's verdict with the verdict its execution receipt records. With a judge
-profile it also sends every saved exchange to a new judge and compares that
-verdict with the original one. It reads the runs without editing them:
+profile it also sends every saved judge request to a new judge and compares
+that verdict with the original one. It reads the runs without editing them:
 
 ```bash
 uv run asago-orch rejudge <run-id> [<run-id> ...] [--runs-dir DIR] --offline --out DIR
@@ -825,13 +825,18 @@ A positional value is a run id under `--runs-dir` (default `runs/`) or a run
 directory. The command needs `--offline` or `--judge-profile` and refuses to run
 without one of them. `--out` is required unless you pass `--dry-run`.
 
-- **Input.** An item's rows are in
-  `runs/<run-id>/stages/execute/output/<tool>/<scenario>/boundary/judge-exchanges.jsonl`.
-  The judge service the launcher starts from the Garak adapter also writes its
-  own redacted record of each model request it makes, one
-  `midojo.judge-exchange.v1` JSONL row per request, to
-  `runs/<run-id>/stages/execute/output/<tool>/<scenario>/judge_service/judge-record.jsonl`
-  beside its log, in addition to the proxy's file.
+- **Input.** An item's rows come from two disjoint records under
+  `runs/<run-id>/stages/execute/output/<tool>/<scenario>/`, read in this order:
+  the judge service's record
+  `judge_service/judge-record.jsonl` (one `midojo.judge-exchange.v1` JSONL row
+  per model request, read with the spec's strict reader), and the Garak
+  report's rubric judge notes, the `rubric_judge_results` elements of the
+  attempt entries in `generation_capture/bundle/reports/*.report.jsonl`
+  (one element per output, in output order). An item with a service record has
+  no `rubric_judge_results` and vice versa; an item with neither contributes
+  no row. There is no fallback to the retired judge proxy's
+  `boundary/judge-exchanges.jsonl`: a run saved before the record existed has
+  nothing to re-judge and is refused with `no judge exchanges`.
   The recorded verdict is `attempts[0].result.outcome` in the item's
   `execution-receipt.json`, mapped through
   `asago_injection_spec.sealed.JUDGE_VERDICTS`: detected becomes supported,
@@ -845,15 +850,18 @@ without one of them. `--out` is required unless you pass `--dry-run`.
   otherwise. An item judged per turn has one row per turn and one receipt
   verdict, so its rows are folded into that one verdict before the comparison.
   This folding is rejudge's own reading, not a rule of either tool.
-- **Counts.** A row whose proxy answer was refused or whose reply is not a
-  string is `no_reply`; a row whose user message is not a judge request is
-  `unreadable_request`. An item whose receipt records no readable outcome is
-  `not_comparable`. Those rows and items are counted and never compared.
+- **Counts.** A row whose reply is not a string is `no_reply` (a judge-service
+  row whose call failed holds no reply); a row whose user message is not a
+  judge request is `unreadable_request`. An item whose receipt records no
+  readable outcome is `not_comparable`. Those rows and items are counted and
+  never compared.
 - **Differences.** Each difference carries the first explanation that applies:
   `delivery_guard` (the guard turned a decided reply into an inconclusive
   receipt), `reply_fenced`, `unparseable_reply`, or `unexplained`.
 - **New judge.** `--judge-profile NAME` names an entry in the profiles file and
-  sends each saved exchange's `messages` to that entry's endpoint. Re-judging
+  sends each saved row's `messages` to that entry's endpoint. A row without
+  `messages` (an older report whose `prompt_version` is no longer current) is
+  skipped with the reason `no_messages`. Re-judging
   reads only the entry's `base_url`, `model` and `api_key`; the profiles file
   defaults to the producer's `config/model-profiles.yaml` and `--profiles-file`
   names another one. Credentials stay in the process and appear in no file and
