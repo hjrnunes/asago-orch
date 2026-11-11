@@ -193,6 +193,15 @@ def test_each_service_gets_a_token_of_its_own(tmp_path: Path) -> None:
         assert len(first.endpoint.token) >= 32
 
 
+def test_the_launcher_names_the_garak_tool_the_way_the_adapter_does() -> None:
+    """The launcher holds the tool id as a constant, because the tool boundary
+    keeps every module but ``garak_entry`` from importing it; this pins the two."""
+
+    from asago_orch.qualification.garak_entry import TOOL_ID
+
+    assert fresh.GARAK_TOOL_ID == TOOL_ID
+
+
 def test_the_start_command_names_the_record_path(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -223,10 +232,10 @@ def test_the_record_path_sits_beside_the_log_and_is_not_pre_created(
 ) -> None:
     """The record belongs to the state dir, and orch never pre-creates it.
 
-    Before the service starts, the run directory holds nothing: the state
-    directory and the record appear only when the service itself writes
-    them, and the file the stand-in wrote on its first row stays after the
-    stop, unchanged.
+    Before the service starts, the run directory holds nothing. Orch creates
+    the state directory when it opens the service's log; the service creates
+    the record itself (the real one before it listens), and the file the
+    stand-in wrote stays after the stop, unchanged.
     """
 
     judge = service(tmp_path)

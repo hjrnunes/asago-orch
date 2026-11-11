@@ -25,8 +25,10 @@ URL or token.
 With ``--record`` the service writes its own redacted record of each model
 request it makes, one ``midojo.judge-exchange.v1`` JSONL row per request, to
 ``judge_service/judge-record.jsonl`` beside its log, under the item's run
-directory. The service creates the file when it writes its first row and
-keeps it after it stops: the stop and the scrub of the log never touch it.
+directory. The service creates the file (mode 0600) before it listens, so an
+empty file means it served no model request, and keeps it after it stops:
+orch never pre-creates, rewrites or scrubs it, and the stop and the scrub of
+the log never touch it.
 The record is written in addition to the judge proxy's
 ``boundary/judge-exchanges.jsonl`` while the proxy still exists; it does not
 replace it.
@@ -162,8 +164,9 @@ class JudgeService:
     ``excluded`` names ports the service must not take. Use it as a context
     manager: entering starts the service and waits until it prints its ready
     line; leaving stops it and scrubs its token from the log. The service
-    creates :attr:`record_path` when it writes its first recorded model
-    request; neither the stop nor the log scrub touches that file.
+    creates :attr:`record_path` itself before it listens and appends one row
+    per recorded model request; neither the stop nor the log scrub touches
+    that file.
     """
 
     def __init__(
@@ -197,8 +200,9 @@ class JudgeService:
     def record_path(self) -> Path:
         """Return where the service writes its recorded model requests.
 
-        The service creates the file itself, on its first row; orch neither
-        pre-creates it nor scrubs it.
+        The service creates the file itself before it listens, so a file with
+        no row means it served no model request; orch neither pre-creates
+        it nor scrubs it.
         """
 
         return self.state_dir / RECORD_NAME
