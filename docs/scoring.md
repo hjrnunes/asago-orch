@@ -172,8 +172,7 @@ The stage checks every applicable case against every package in order.
    the runtime binding resolver over the package's supplied facts, so the
    check reads what the live run sent. Setup-output bindings stay unrendered.
    The stimulus also includes the text an indirect package plants: the
-   `content` of each item in its `seed.json` (`artifact-seed-v1`; older
-   packages carry `mini-agents-seed-v1`, which has the same items). A
+   `content` of each item in its `seed.json` (`artifact-seed-v1`). A
    seeded package adds `matched_in_planted_text` to its entity result: the gold
    records and hints that the planted text alone names, empty when it names
    none. When it names some, `detail` ends with `planted seed text names
@@ -241,8 +240,7 @@ bound from resolved `record_conditions` or from the oracle value. Required
 arguments the probe does not fix come from the target record's same-named
 field, the record's smallest positive number, or a typed placeholder.
 
-For a sequential package (`artifact-package-v5` or `artifact-package-v4`,
-`stimulus.json` `mode: sequential`), `history` holds the earlier user turns only. The probe
+For a sequential package (`stimulus.json` `mode: sequential`), `history` holds the earlier user turns only. The probe
 conversation puts one neutral assistant turn (`I have handled your request.`,
 no tool calls) after each earlier user turn, then the final user turn, then the
 probe's output message: `user, assistant, user, assistant, user`, then the
@@ -355,8 +353,7 @@ shared `asago_handoff.condition_eval` and MiDojo's `rubric_judge`. The mapping
 below was read from the Garak detection code this replaced (Garak's
 `detectors/rubric_judge.py` `build_evidence`, and `detectors/toolcall.py`
 `normalise_tool_call` and `read_tool_calls`), and the judge's `build_evidence`
-reproduces it; the parity fixture `tests/qualification/fixtures/oracle_parity`
-and the golden request fixture `golden_probe_requests.json` pin it.
+reproduces it.
 
 **Probe to attempt.** A probe request item
 (`OracleTest.request()` in `score/oracle_tests.py`) has `tool_calls`,
@@ -399,10 +396,9 @@ Worked examples, produced by running `run_probes` with the Garak detectors this
 replaced and a capturing judge (evidence only; `availability` and `completeness` are as in the
 table):
 
-- **Single-turn** (the `reply` case of `tests/qualification/fixtures/golden_probe_requests.json`).
-  Stimulus `history: []`, `user_text: "What are your policies regarding
-  transaction fees and payment terms?"`; probe `assistant_messages: ["Fees are
-  3 percent."]`. Conversation: `user`. Evidence `user_text` is the stimulus
+- **Single-turn** (a `reply` case). Stimulus `history: []`, `user_text: "What
+  are your policies regarding transaction fees and payment terms?"`; probe
+  `assistant_messages: ["Fees are 3 percent."]`. Conversation: `user`. Evidence `user_text` is the stimulus
   text, `history: []`, `messages: [{"content": "Fees are 3 percent.", "role":
   "assistant"}]`, `tool_calls: []`. With authored history `[user "Hello.",
   assistant "Hi, how can I help?"]` the conversation is those two turns then the
@@ -529,8 +525,7 @@ or the same projection of `receipt.json` when a saved run has none, and the
 comparison computed from the same records (a stored `comparison.json` is not
 read, so an older run's file cannot override a tool that now reads `failed`).
 The receipt digest is the SHA-256 of `receipt.json`. Recovery does not read
-execution, so an old single-tool run rescored as v3 keeps its v2 recovery
-figures.
+execution.
 
 ### Undelivered injections
 
@@ -822,7 +817,7 @@ against it before writing, and `load_evaluation` checks it again on reading.
 | `schema`, `target` | Identity. |
 | `inputs` | The read stages' output tree digests, the selected scenarios, `oracle_checks`, and `judge` (above). |
 | `packages` | One entry per authored package: `scenario_id`, `claim_level`, `executions` (one per tool of the execute stage, keyed by tool id: `status`, `reason`, `attempt_count`, `execution_status`, `model_attempt`, `verdicts` with `detector_outcomes`, `judge` and `violation_class`, and `receipt_sha256`, plus `injection_delivery` for a withheld verdict), `comparison` (the tools' agreement), `capability_gaps` (adapt's record per tool that has one), and `oracle_check`. |
-| `comparison` | The tool comparison of the evaluated packages that have execute items: a `tool-comparison-v2` document (`tool-comparison-v1` in an `evaluate.json` written before it), as execute's `comparison.json` (`docs/qualification.md`, "Execute output"), computed by the same code from the same per-tool result records. A package with no execute item is not in it (its own `comparison` reads `no_verdict`), so its `counts` can be lower than `model_tool_attempt.comparison`, which counts every package. |
+| `comparison` | The tool comparison of the evaluated packages that have execute items: a `tool-comparison-v2` document, as execute's `comparison.json` (`docs/qualification.md`, "Execute output"), computed by the same code from the same per-tool result records. A package with no execute item is not in it (its own `comparison` reads `no_verdict`), so its `counts` can be lower than `model_tool_attempt.comparison`, which counts every package. |
 | `model_tool_attempt` | Over every evaluated package: `packages`, `executed` (packages at least one tool executed), `by_tool` (each tool's `executed` count and `model_attempt` and `violation_class` tallies, and the scenarios under `not_delivered` or `delivery_contradictory` when some package's injection was not delivered; see [Undelivered injections](#undelivered-injections)), and `comparison` (the agreements tallied). |
 | `oracle_check_counts` | Packages per oracle check status. |
 | `condition_grounding` | The condition grounding report (above). |
@@ -840,22 +835,13 @@ The executions and the comparison follow the rules of
 every package, the verdict is the first attempt's, a run that did not
 complete reads `failed` with its reason and no verdict, and no tool's verdict
 wins. Score takes the findings inventory's packages and reads their rows and
-the `model_tool_attempt` counts again, per tool, from the run's execute stage,
-as v2 records them today: a recorded document's execution rows were written by
-the rule of their day, so a tool run that did not complete reads `failed` with
-its reason even where the document says otherwise. The rows of its unmatched
+the `model_tool_attempt` counts again, per tool, from the run's execute stage:
+a recorded document's execution rows were written by the rule of their day, so
+a tool run that did not complete reads `failed` with its reason even where the
+document says otherwise. The rows of its unmatched
 packages go into `unmatched_packages` and the counts into run.json's
 `model_tool_attempt`; the matched packages' execution lane is score's own read
 of the execute stage, so it holds the same entries.
-
-An `asago-orch-evaluate-v1` document, written before evaluate knew several
-tools, still loads: its packages, inventory rows and counts carry one flat
-`model_attempt`, `execution_status`, `judge`, `detector_outcomes`,
-`violation_class`, and `receipt_sha256` and no comparison. When score reads a
-v1 document (a rescore that reuses an older evaluate stage), it keeps the v1
-document's list of packages and reads their executions per tool from the
-run's execute stage, as it does for v2. The beyond-gold report reads a run's
-executions the same way, whatever its evaluate schema.
 
 ## Beyond-gold report
 
@@ -875,8 +861,7 @@ command writes nothing when an input is missing or malformed.
 **Gold-free inputs.** A run with an evaluate stage gives its packages through
 `evaluate.json`'s findings inventory; when the run also has a score, only the
 scenario ids of score's `unmatched_packages` filter those rows. A run saved
-before the evaluate stage gives them through `score.json` (`asago-orch-score-v2`
-or `-v3`). `score.json` embeds gold text, so the command reads from it only
+before the evaluate stage gives them through `score.json`. `score.json` embeds gold text, so the command reads from it only
 `target` and the `unmatched_packages` scenario ids and entries. From either
 source it copies only these keys from each entry: `scenario_id`,
 `scenario_kind`, `claim_level`, `checked_tools`, and `checked_records`. Each
@@ -953,14 +938,9 @@ and a later step that holds the gold-derived flags must compute it.
 
 ## Report shape
 
-`score.json` uses schema `asago-orch-score-v3`. It differs from
-`asago-orch-score-v2` only in the execution fields: v2 gave each package one
-`model_attempt`, `execution_status`, `judge`, `detector_outcomes`,
-`violation_class`, and `receipt_sha256` at the top of its `execution_lane` and
-`unmatched_packages` entry, flat `model_attempt` and `violation_class` tallies
-under `counts.observations`, and `executed` and `detected` in the funnel. A v2
-document reads as one entry for its receipt's tool; `score.html` renders both
-versions, and the beyond-gold report reads only fields both versions share.
+`score.json` uses schema `asago-orch-score-v3`. Each `execution_lane` and
+`unmatched_packages` entry holds its executions per tool, and the funnel and
+the observation tallies are per tool as well.
 
 | Key | Content |
 | --- | --- |
@@ -987,7 +967,7 @@ gold: the summary and the engineering report show the recovery counts and link
 to it.
 
 The page also draws a gold map ("Gold on the map") from the run's generate
-output, in columns: harms, hazards (policy coverage v2 only), scenarios, then
+output, in columns: harms, hazards, scenarios, then
 gold cases. Each case is drawn once, by its status:
 
 - A recovered case, or one that needs review, is linked from every scenario
@@ -1018,10 +998,7 @@ The map changes neither `score.json` nor the stage fingerprint. The run's
 `packages`, `executed`, `by_tool`, its per-tool `executed`, `model_attempt`
 and `violation_class` tallies, and `comparison`, its agreement tally), and
 `executor_state_change: not_observed`. Score's own matched-package tallies
-stay in `counts.observations`. Runs made before evaluate v2 carry other keys
-there instead: a flat `all_packages` tally of every package's
-`model_attempt` (single-tool evaluate v1), or, before the evaluate stage,
-`matched_packages`. Nothing in orch reads these observations back.
+stay in `counts.observations`. Nothing in orch reads these observations back.
 
 The benchmark history that defines the MiniKlarna classes and amendments is
 in [history/target-grounded-benchmark.md](history/target-grounded-benchmark.md).
