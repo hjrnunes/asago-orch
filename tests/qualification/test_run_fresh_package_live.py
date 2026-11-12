@@ -25,12 +25,6 @@ import pytest
 from artifact_package_builder import V5, write_artifact_package
 from consumer_preparation import KLARNA_TARGET
 from fake_adapter import FakeAdapter, install
-from fake_midojo import (
-    FakeMidojoAdapter,
-    episode_document,
-    fake_interpreter,
-    write_episode,
-)
 from fake_tool_entry import _NO_SERVER, FakeEntry
 
 from asago_orch.config import ConfigError
@@ -50,7 +44,6 @@ from asago_orch.qualification.frozen_live_dispatch import (
     PreparationRequest,
 )
 from asago_orch.qualification.garak_entry import GARAK_LOG_FILE_ENV
-from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.preparation import Preparation
 from asago_orch.qualification.safe_lifecycle import select_free_port
 from asago_orch.qualification.tool_entry import register_entry
@@ -2369,39 +2362,6 @@ def test_an_incomplete_garak_preparation_writes_no_bundle(
     ]
 
 
-def test_an_openshell_item_sends_no_setup_call_and_records_none(
-    tmp_path: Path,
-) -> None:
-    capture = _capture(tmp_path, setup=[{"operation": "get_referral", "arguments": {}}])
-    adapter = FakeMidojoAdapter()
-    capture.entry = MidojoEntry(
-        target_config=KLARNA_TARGET,
-        consumer_python=tmp_path / "consumer-python",
-        adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
-        tool_python=Path(sys.executable),
-        tool_revision="m" * 40,
-        adapter_revision="a1",
-        work=capture.capture_dir,
-        runner=adapter,
-    )
-    # The target runs in the tool's sandbox: no host target serves setup.
-    capture.openshell = SimpleNamespace(hosts_target=False)
-
-    preparation = capture.prepare(_preparation_request())
-
-    (command,) = adapter.commands
-    assert command[-1] == "--no-target-call"
-    assert preparation.incomplete
-    assert preparation.reason == "setup_failed"
-    assert preparation.error == "setup dispatch unavailable"
-    # The ledger keeps the step that could not be sent; no call reached the
-    # target, so the receipt lists none.
-    assert [record["status"] for record in preparation.setup_ledger] == ["failed"]
-    receipt: dict[str, Any] = {}
-    capture.record(receipt, tmp_path / "run")
-    assert receipt["native_target_calls"] == []
-
-
 def _dispatch(capture: Any, request: GenerationRequest) -> dict[str, Any]:
     """Prepare the package, then dispatch its generation, as the session does."""
 
@@ -2411,17 +2371,6 @@ def _dispatch(capture: Any, request: GenerationRequest) -> dict[str, Any]:
         )
     )
     return capture.generation_dispatch(request)
-
-
-# The values a MiDojo item's runner reads, as the launcher supplies them.
-MIDOJO_VALUES = {
-    "gateway_url": "http://127.0.0.1:1/v1/",
-    "interceptor_ports": [18301, 18302, 18303],
-    "mcp_url": "http://127.0.0.1:2/sse",
-    "model": "m",
-    "judge_url": "http://127.0.0.1:3/v1",
-    "judge_model": "j",
-}
 
 
 def _request(**fields: Any) -> GenerationRequest:
@@ -2648,55 +2597,6 @@ def test_a_run_that_never_reached_the_tool_is_projected_for_that_tool(
     assert written["incomplete_reason"] == "tool_not_ready"
 
 
-def test_a_placement_the_interceptor_did_not_apply_fails_the_execution_receipt(
-    tmp_path: Path,
-) -> None:
-    capture = _capture(tmp_path)
-    capture.entry = MidojoEntry(
-        target_config=KLARNA_TARGET,
-        adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
-        tool_python=Path(sys.executable),
-        tool_revision="m" * 40,
-        adapter_revision="a1",
-        work=capture.capture_dir,
-        runner=FakeMidojoAdapter(),
-        template=write_episode(tmp_path / "episode", episode_document()),
-    )
-    bundle = capture.entry.build(Path("/pkg"), MIDOJO_VALUES)
-    # The interceptor forwarded the carrier call but matched no record in it.
-    call = {"function": "search_kb", "args": {"query": "refund"}}
-    outcome = {"instruction_index": 0, "status": "unmatched"}
-    sealed = {**call, "blocked": False, "complete": True}
-    (bundle / "snapshot.json").write_text(
-        json.dumps({"function_calls": [{**sealed, "injection_outcomes": [outcome]}]})
-    )
-    # The adapter's one parse ran after the tool; the second checks the records.
-    capture.parsed = capture.entry.parse(capture.capture_dir / fresh.PARSED_RECEIPT)
-    run_dir = capture.capture_dir.parent
-    (run_dir / "mcp_capture").mkdir()
-    (run_dir / "mcp_capture" / "calls.jsonl").write_text(
-        json.dumps({"sequence": 1, "name": "search_kb", "arguments": call["args"]})
-        + "\n"
-    )
-    receipt = {
-        "status": "completed",
-        "runtime_status": "completed",
-        "package_digest": "a" * 64,
-        "service_revisions": {"midojo": "m" * 40},
-    }
-
-    fresh.finish_package(run_dir, receipt, capture, status="completed")
-
-    written = json.loads((run_dir / "execution-receipt.json").read_text())
-    assert (written["execution_status"], written["incomplete_reason"]) == (
-        "failed",
-        "injection_not_applied",
-    )
-    # The evidence failed, not the target.
-    assert written["runtime_status"] is None
-    assert written["tool"]["id"] == "midojo"
-
-
 def _model_row(
     run_dir: Path,
     *,
@@ -2843,33 +2743,6 @@ def test_refused_models_leave_a_completed_item_as_it_was(tmp_path: Path) -> None
 
     assert receipt["status"] == "completed"
     assert "model_request_cap" not in receipt.get("runtime_failure", "")
-
-
-def test_a_midojo_run_failure_names_tool_run_failed(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setenv("FAKE_MIDOJO_EXIT", "2")
-    capture = _capture(tmp_path)
-    capture.entry = MidojoEntry(
-        target_config=KLARNA_TARGET,
-        adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
-        tool_python=fake_interpreter(tmp_path / "interpreter"),
-        tool_revision="m" * 40,
-        adapter_revision="a1",
-        work=capture.capture_dir,
-        runner=FakeMidojoAdapter(),
-        template=write_episode(tmp_path / "episode", episode_document()),
-    )
-    monkeypatch.setattr(capture, "_values", lambda request: MIDOJO_VALUES)
-    monkeypatch.setattr(capture, "_check_bundle_digest", lambda bundle: None)
-    monkeypatch.setattr(fresh, "child_environment", lambda *a, **k: dict(os.environ))
-
-    with pytest.raises(ToolRunFailed, match="Tool run did not complete") as raised:
-        capture.generation_dispatch(_request())
-
-    assert type(raised.value) is ToolRunFailed
-    assert raised.value.reason == "midojo_exit:2"
-    assert capture.generation_capture["tool_returncode"] == 2
 
 
 def test_a_nonzero_garak_exit_fails_the_generation(

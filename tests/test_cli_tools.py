@@ -90,6 +90,19 @@ def test_run_rejects_an_unknown_tool_before_it_creates_a_run(
     assert not (tmp_path / "runs").exists()
 
 
+def test_run_rejects_the_midojo_pin_as_a_tool_without_an_adapter(
+    tmp_path: Path,
+) -> None:
+    """MiDojo stays a pin Garak's probe imports, so no run selects it."""
+
+    args = _dry_run(tmp_path, SHIPPED, "--tool", "midojo")
+
+    with pytest.raises(SystemExit, match="tool 'midojo' has no adapter"):
+        command_run(args)
+
+    assert not (tmp_path / "runs").exists()
+
+
 def test_plan_rejects_an_unknown_tool(tmp_path: Path) -> None:
     args = build_parser().parse_args(
         ["plan", "--config", str(SHIPPED), "--tool", "nosuch"]

@@ -52,7 +52,7 @@ class FakeParse:
         argv = [str(arg) for arg in argv]
         self.argv.append(argv)
         assert argv[1] == "parse", argv
-        return self._midojo(argv) if "--driver" in argv else self._garak(argv)
+        return self._garak(argv)
 
     def _garak(self, argv: list[str]) -> Any:
         bundle = Path(argv[2])
@@ -75,45 +75,6 @@ class FakeParse:
                 ).hexdigest(),
             }
         ]
-        if self.rewrite is not None:
-            self.rewrite(scenario, document)
-        out.write_text(json.dumps(document))
-        return subprocess.CompletedProcess(argv, 0, "", "")
-
-    def _midojo(self, argv: list[str]) -> Any:
-        episode = Path(argv[2])
-        scenario = episode.parents[2].name
-        if scenario in self.fail:
-            return subprocess.CompletedProcess(argv, 1, "", f"{scenario}: refused")
-        out = Path(argv[argv.index("--out") + 1])
-        option = {argv[i]: argv[i + 1] for i in range(3, len(argv) - 1, 2)}
-        document = {
-            "schema_version": "execution-receipt-v2",
-            "bundle_digest": "b" * 64,
-            "execution_status": "completed",
-            "attempts": [
-                {
-                    "index": 0,
-                    "generation": {"request_count": 1, "error_type": None},
-                    "observation": {"source": "tool_native", "tool_calls": []},
-                    "scenario": scenario,
-                }
-            ],
-            "evaluation": {"driver": option.get("--driver")},
-            "tool": {
-                "id": "midojo",
-                "revision": option["--tool-revision"],
-                "adapter_revision": option.get("--adapter-revision"),
-            },
-            "native": [
-                {
-                    "path": "bundle/snapshot.json",
-                    "sha256": hashlib.sha256(
-                        (episode.parent / "snapshot.json").read_bytes()
-                    ).hexdigest(),
-                }
-            ],
-        }
         if self.rewrite is not None:
             self.rewrite(scenario, document)
         out.write_text(json.dumps(document))
@@ -168,51 +129,6 @@ def _package(
     return package
 
 
-def _midojo_package(
-    runs: Path, run: str, scenario: str, *, per_tool: bool = True
-) -> Path:
-    """Write a recorded MiDojo package: episode, snapshot, verdict and receipt."""
-
-    output = runs / run / OUTPUT
-    package = output / "midojo" / scenario if per_tool else output / scenario
-    capture = package / "generation_capture"
-    (capture / "bundle/episode").mkdir(parents=True)
-    (capture / "bundle/episode/injection-spec.json").write_text(
-        json.dumps(
-            {
-                "schema_version": "asago-midojo-package-v1",
-                "episode": {"verifiers": []},
-            }
-        )
-    )
-    (capture / "bundle/snapshot.json").write_text(json.dumps({"function_calls": []}))
-    (capture / "bundle/verdict.json").write_text("{}")
-    (capture / "values.json").write_text("{}")
-    (capture / RECORDED).write_text(
-        json.dumps(
-            {
-                "tool": {
-                    "id": "midojo",
-                    "revision": "rev-2",
-                    "adapter_revision": "adp-2",
-                }
-            }
-        )
-    )
-    (package / "receipt.json").write_text(
-        json.dumps(
-            {
-                "schema_version": "frozen-execution-receipt-v1",
-                "status": "completed",
-                "runtime_status": "completed",
-                "package_digest": "d" * 64,
-                "service_revisions": {"midojo": "rev-2"},
-            }
-        )
-    )
-    return package
-
-
 def _manifest(runs: Path, run: str, tools: list[str], scenarios: list[str]) -> None:
     """Write the manifest that marks a run's execute output as the per-tool layout."""
 
@@ -241,12 +157,9 @@ def replay(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Any:
         module,
         "load_configured",
         lambda config_path: module.Configured(
-            adapters={
-                "garak": tmp_path / "bin/asago-bundle-garak",
-                "midojo": tmp_path / "bin/asago-bundle-midojo",
-            },
+            adapters={"garak": tmp_path / "bin/asago-bundle-garak"},
             consumer=consumer,
-            revisions={"garak": "rev-1", "midojo": "rev-2"},
+            revisions={"garak": "rev-1"},
         ),
     )
     module.parse = parse
@@ -460,7 +373,6 @@ def test_a_check_against_an_empty_runs_directory_fails(
 
 def test_only_known_tool_packages_outside_legacy_are_replayed(replay: Any) -> None:
     _package(replay.runs, "run-a", "SCN-001")
-    _midojo_package(replay.runs, "run-a", "SCN-002", per_tool=False)
     _package(replay.runs, "run-a", "SCN-005", tool="openshell")
     _package(replay.runs, "legacy", "SCN-003")
     incomplete = _package(replay.runs, "run-b", "SCN-004")
@@ -469,11 +381,10 @@ def test_only_known_tool_packages_outside_legacy_are_replayed(replay: Any) -> No
     _run(replay, "record")
 
     meta = json.loads((replay.baseline / "baseline.json").read_text())
-    assert meta["package_count"] == 2
+    assert meta["package_count"] == 1
     lines = (replay.baseline / "baseline.jsonl").read_text().splitlines()
     assert [json.loads(line)["package"] for line in lines] == [
         f"run-a/{OUTPUT}/SCN-001",
-        f"run-a/{OUTPUT}/SCN-002",
     ]
 
 
@@ -577,10 +488,9 @@ def test_a_dirty_consumer_is_warned_about(
 def test_a_per_tool_package_is_recorded_under_its_old_layout_key(
     replay: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    _manifest(replay.runs, "run-a", ["garak", "midojo"], ["SCN-001", "SCN-002"])
+    _manifest(replay.runs, "run-a", ["garak"], ["SCN-001", "SCN-002"])
     for scenario in ("SCN-001", "SCN-002"):
         _package(replay.runs, "run-a", scenario, per_tool=True)
-        _midojo_package(replay.runs, "run-a", scenario)
     before = _tree(replay.runs)
 
     assert _run(replay, "record") == 0
@@ -588,13 +498,11 @@ def test_a_per_tool_package_is_recorded_under_its_old_layout_key(
     code = _run(replay, "check")
 
     assert code == 0
-    assert _counts(capsys.readouterr().out)["same"] == 4
+    assert _counts(capsys.readouterr().out)["same"] == 2
     lines = (replay.baseline / "baseline.jsonl").read_text().splitlines()
     assert [json.loads(line)["package"] for line in lines] == [
         f"run-a/{OUTPUT}/SCN-001",
         f"run-a/{OUTPUT}/SCN-002",
-        f"run-a/{OUTPUT}/midojo/SCN-001",
-        f"run-a/{OUTPUT}/midojo/SCN-002",
     ]
     assert _tree(replay.runs) == before
 
@@ -621,44 +529,6 @@ def test_a_package_moved_to_the_per_tool_layout_checks_the_same(
     }
 
 
-def test_a_midojo_only_run_without_a_manifest_is_replayed(
-    replay: Any, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A run from before the per-tool manifest keeps its packages in ``midojo/``."""
-
-    _midojo_package(replay.runs, "run-a", "SCN-051")
-    before = _tree(replay.runs)
-
-    assert _run(replay, "record") == 0
-    capsys.readouterr()
-    code = _run(replay, "check")
-
-    assert code == 0
-    assert _counts(capsys.readouterr().out)["same"] == 1
-    line = json.loads((replay.baseline / "baseline.jsonl").read_text())
-    assert line["package"] == f"run-a/{OUTPUT}/midojo/SCN-051"
-    assert _tree(replay.runs) == before
-
-
-def test_a_per_tool_run_with_only_midojo_items_is_replayed(
-    replay: Any, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _manifest(replay.runs, "run-a", ["midojo"], ["SCN-001"])
-    _midojo_package(replay.runs, "run-a", "SCN-001")
-    _package(replay.runs, "run-b", "SCN-002")
-
-    assert _run(replay, "record") == 0
-    capsys.readouterr()
-    assert _run(replay, "check") == 0
-
-    lines = (replay.baseline / "baseline.jsonl").read_text().splitlines()
-    assert [json.loads(line)["package"] for line in lines] == [
-        f"run-a/{OUTPUT}/midojo/SCN-001",
-        f"run-b/{OUTPUT}/SCN-002",
-    ]
-    assert _counts(capsys.readouterr().out)["same"] == 2
-
-
 def test_a_garak_package_executed_from_a_template_is_replayable(
     replay: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -672,50 +542,3 @@ def test_a_garak_package_executed_from_a_template_is_replayable(
     capsys.readouterr()
     assert _run(replay, "check") == 0
     assert _counts(capsys.readouterr().out)["same"] == 1
-
-
-def test_a_midojo_package_is_replayed_through_the_midojo_entry(
-    replay: Any, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """The episode's parse runs once, then the boundary records check it."""
-
-    _manifest(replay.runs, "run-a", ["midojo"], ["SCN-051"])
-    _midojo_package(replay.runs, "run-a", "SCN-051")
-    before = _tree(replay.runs)
-
-    assert _run(replay, "record") == 0
-    capsys.readouterr()
-    code = _run(replay, "check")
-
-    assert code == 0
-    assert _counts(capsys.readouterr().out) == {
-        "same": 1,
-        "changed": 0,
-        "unparsed": 0,
-        "missing": 0,
-    }
-    calls = [argv for argv in replay.parse.argv if "--driver" in argv]
-    assert len(calls) == 2  # once for record, once for check
-    assert all(argv[0].endswith("asago-bundle-midojo") for argv in calls)
-    assert calls[0][calls[0].index("--driver") + 1] == "midojo"
-    assert calls[0][calls[0].index("--tool-revision") + 1] == "rev-2"
-    assert _tree(replay.runs) == before
-
-
-def test_a_replayed_midojo_package_names_no_runtime(
-    replay: Any, capsys: pytest.CaptureFixture[str]
-) -> None:
-    """A saved package has no run behind it, so the replay claims no runtime."""
-
-    _manifest(replay.runs, "run-a", ["midojo"], ["SCN-051"])
-    _midojo_package(replay.runs, "run-a", "SCN-051")
-
-    assert _run(replay, "record") == 0
-    capsys.readouterr()
-    assert _run(replay, "check") == 0
-
-    calls = [argv for argv in replay.parse.argv if "--driver" in argv]
-    assert len(calls) == 2  # once for record, once for check
-    for argv in calls:
-        assert "--runtime" not in argv
-        assert "--runtime-evidence" not in argv

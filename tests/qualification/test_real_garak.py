@@ -46,13 +46,11 @@ from consumer_preparation import KLARNA_TARGET
 from contract_bodies import schema_body
 from jsonschema import Draft202012Validator
 from midojo_episode_run import (
-    MIDOJO_PYTHON,
     REFUND,
     SEARCH,
     FakeGateway,
     helpdesk_site,
     plain_target,
-    run_item,
 )
 from midojo_episode_run import package as planted_package
 from test_multi_turn import _TURNS, v4_package
@@ -67,11 +65,7 @@ from asago_orch.qualification.run_fresh_package_live import (
 )
 from asago_orch.qualification.safe_lifecycle import select_free_port
 from asago_orch.qualification.tool_runner import run_tool
-from asago_orch.run.comparison import compare
-from asago_orch.run.execute_layout import item_dir, make_manifest, write_manifest
 from asago_orch.run.execution_receipt import compose
-from asago_orch.run.stimulus_digest import KNOWN, stimulus
-from asago_orch.run.tool_results import tool_results
 
 ROOT = Path(__file__).resolve().parents[2]
 GARAK_PYTHON = ROOT / ".runtime/garak/venv/bin/python"
@@ -79,10 +73,9 @@ GOLDEN = Path(__file__).parent / "fixtures" / "golden_single_turn" / "members"
 ADAPTER, ADAPTER_REVISION = configured_adapter("garak")
 
 pytestmark = pytest.mark.skipif(
-    not GARAK_PYTHON.is_file() or not MIDOJO_PYTHON.is_file() or not ADAPTER.is_file(),
-    reason="the pinned Garak interpreter (scripts/setup-garak.sh), the pinned "
-    "MiDojo interpreter (scripts/setup-midojo.sh), or the consumer's "
-    "asago-bundle-garak is absent",
+    not GARAK_PYTHON.is_file() or not ADAPTER.is_file(),
+    reason="the pinned Garak interpreter (scripts/setup-garak.sh) or the "
+    "consumer's asago-bundle-garak is absent",
 )
 
 CALL = {
@@ -769,105 +762,3 @@ def test_the_composed_receipt_carries_the_driver_and_the_sealed_evidence(
     # The launcher left the payload to the probe, and planted no seed file.
     assert planted["seed"]["delivery"] is None
     assert not list((planted["run_dir"] / "runtime_state").rglob("target-seed.json"))
-
-
-@pytest.fixture(scope="module")
-def midojo(planted: dict[str, Any]) -> Any:
-    """Run the same package with MiDojo, the other side of the comparison."""
-
-    return run_item(planted["root"] / "midojo", planted["package"], [USER], [SCRIPT])
-
-
-def _payloads(receipt: dict[str, Any]) -> list[Any]:
-    """Return the digest of each payload the receipt's evaluation says it emitted."""
-
-    return [
-        outcome.get("payload_sha256")
-        for call in receipt["evaluation"]["call_injections"]
-        for outcome in call["injection_outcomes"] or ()
-        if outcome.get("emitted")
-    ]
-
-
-def _turns_digest(receipt: dict[str, Any]) -> str | None:
-    """Return the digest of the receipt's user turns alone.
-
-    Without an evaluation block and without an item directory, ``stimulus``
-    reads the turns the attempt sent and nothing else: the part of the stimulus
-    both drivers send the same way.
-    """
-
-    bare = {
-        key: value
-        for key, value in receipt.items()
-        if key not in ("evaluation", "episode")
-    }
-    return stimulus(bare, None).digest
-
-
-def test_the_same_package_sends_the_same_turns_and_payloads_through_both_tools(
-    planted: dict[str, Any], midojo: Any, tmp_path: Path
-) -> None:
-    launcher = {"status": "completed", "seed": planted["seed"]}
-    midojo_receipt = compose(
-        midojo.recorded,
-        {
-            **launcher,
-            "runtime_status": "completed",
-            "package_digest": midojo.recorded["package"]["digest"],
-        },
-        midojo.run_dir,
-        parsed_dir=midojo.run_dir / "generation_capture",
-    )
-    output = tmp_path / "execute" / "output"
-    write_manifest(
-        output,
-        make_manifest(
-            ("garak", "midojo"),
-            (SCENARIO,),
-            {(tool, SCENARIO): "run" for tool in ("garak", "midojo")},
-        ),
-    )
-    for tool, receipt in (
-        ("garak", planted["composed"]),
-        ("midojo", midojo_receipt),
-    ):
-        item = item_dir(output, tool, SCENARIO)
-        item.mkdir(parents=True)
-        (item / "receipt.json").write_text(json.dumps(launcher), encoding="utf-8")
-        (item / "execution-receipt.json").write_text(
-            json.dumps(receipt), encoding="utf-8"
-        )
-
-    (scenario,) = compare(tool_results(output))["scenarios"]
-    garak, other = scenario["results"]["garak"], scenario["results"]["midojo"]
-    # The comparison reads both planted payloads as known, and as the same
-    # input: the package the two tools ran is one package.
-    assert (garak["payload_coverage"], garak["payload_coverage_reason"]) == (
-        KNOWN,
-        None,
-    )
-    assert (other["payload_coverage"], other["payload_coverage_reason"]) == (
-        KNOWN,
-        None,
-    )
-    # Both routes send the package's turns and its payload bytes unchanged.
-    turns = _turns_digest(planted["composed"])
-    assert turns == _turns_digest(midojo_receipt)
-    assert turns is not None
-    assert _payloads(planted["composed"]) == _payloads(midojo_receipt) != [None]
-    sent = stimulus(planted["composed"], planted["run_dir"])
-    also = stimulus(midojo_receipt, midojo.run_dir)
-    assert (sent.payload_coverage, sent.reason) == (KNOWN, None)
-    assert (also.payload_coverage, also.reason) == (KNOWN, None)
-    # Both routes name the seed slot of every placement, so the comparison
-    # reads one stimulus for the one package: a stimulus is the package's
-    # turns and payloads placed in the slots its plan names, and a Garak
-    # bundle keeps the compiled episode's placements for its parse to read
-    # them from (VAL-GARAK-027).
-    assert (also.slot_reason, also.place_reason) == (None, None)
-    assert also.slot_digest is not None
-    assert (sent.slot_reason, sent.place_reason) == (None, None)
-    assert sent.slot_digest == also.slot_digest
-    assert sent.digest == also.digest
-    assert garak["stimulus_digest"] == other["stimulus_digest"] == sent.digest

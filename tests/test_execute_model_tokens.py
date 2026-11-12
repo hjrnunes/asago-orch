@@ -78,17 +78,17 @@ _ROWS = {
         ("gateway", _usage(350, 60)),
         ("judge", _usage(90, 5)),
     ],
-    "midojo/SCN-001": [
+    "fakebench/SCN-001": [
         ("gateway", _usage(500, 80)),
         ("judge", _usage(120, 9)),
         ("judge", _usage(130, 11)),
     ],
     "garak/SCN-002": [("gateway", _usage(200, 20)), ("judge", None)],
-    "midojo/SCN-002": [("gateway", None), ("judge", None)],
+    "fakebench/SCN-002": [("gateway", None), ("judge", None)],
 }
 
 
-def test_each_garak_and_midojo_item_records_its_tokens_per_role(
+def test_each_garak_and_fakebench_item_records_its_tokens_per_role(
     tmp_path: Path,
 ) -> None:
     runner, stage, ledger = _two_tool_run(
@@ -102,7 +102,7 @@ def test_each_garak_and_midojo_item_records_its_tokens_per_role(
         "agent": _block(3, 650, 100, 2, 0),
         "judge": _block(1, 90, 5, 1, 0),
     }
-    assert items["midojo/SCN-001"]["model_tokens"] == {
+    assert items["fakebench/SCN-001"]["model_tokens"] == {
         "agent": _block(2, 500, 80, 1, 0),
         "judge": _block(2, 250, 20, 2, 0),
     }
@@ -123,7 +123,7 @@ def test_a_request_without_usage_is_counted_apart_never_as_zero_tokens(
         "agent": _block(2, 200, 20, 1, 0),
         "judge": _block(1, None, None, 0, 1),
     }
-    assert items["midojo/SCN-002"]["model_tokens"] == {
+    assert items["fakebench/SCN-002"]["model_tokens"] == {
         "agent": _block(2, None, None, 0, 1),
         "judge": _block(1, None, None, 0, 1),
     }
@@ -147,7 +147,7 @@ def test_the_summary_totals_tokens_per_role_for_the_stage_and_each_tool(
         "agent": _block(5, 850, 120, 3, 0),
         "judge": _block(2, 90, 5, 1, 1),
     }
-    assert summary["counts_by_tool"]["midojo"]["model_tokens"] == {
+    assert summary["counts_by_tool"]["fakebench"]["model_tokens"] == {
         "agent": _block(4, 500, 80, 1, 1),
         "judge": _block(3, 250, 20, 2, 1),
     }

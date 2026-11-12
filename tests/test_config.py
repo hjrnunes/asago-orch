@@ -1219,12 +1219,56 @@ def test_garak_tool_records_the_pinned_revision(config: ProjectsConfig) -> None:
     assert "hjrnunes/garak" in garak.repository
 
 
-def test_the_midojo_tool_pins_the_working_branch_head(config: ProjectsConfig) -> None:
+def test_the_midojo_tool_pins_the_working_branch_head(
+    config: ProjectsConfig,
+) -> None:
     pinned = _committed_tool("midojo")
     midojo = config.tools["midojo"]
     assert midojo.ref == "refs/heads/asago/main"
     assert midojo.revision == pinned["revision"]
     assert re.fullmatch(r"[0-9a-f]{40}", midojo.revision)
+    assert midojo.repository == pinned["repository"]
+    base = config.source.parent.parent
+    assert midojo.checkout == Path(os.path.normpath(base / pinned["checkout"]))
+    assert midojo.checkout_env == "ASAGO_ORCH_MIDOJO_CHECKOUT"
+    assert midojo.interpreter == Path(os.path.normpath(base / pinned["interpreter"]))
+    assert midojo.interpreter_env == "ASAGO_ORCH_MIDOJO_PYTHON"
+    assert set(pinned) == {
+        "repository",
+        "ref",
+        "revision",
+        "checkout",
+        "checkout_env",
+        "interpreter",
+        "interpreter_env",
+    }
+
+
+def test_the_midojo_pin_is_not_a_tool(config: ProjectsConfig) -> None:
+    # MiDojo stays a pinned checkout that Garak's probe imports: no adapter,
+    # no entry module, so selecting it as a tool is refused.
+    midojo = config.tools["midojo"]
+    assert midojo.adapter == ""
+    assert midojo.entry == ""
+    for key in ("adapter", "entry"):
+        assert key not in _committed_tool("midojo")
+    assert [k for k, t in config.tools.items() if t.adapter] == ["garak"]
+    with pytest.raises(ConfigError, match=r"tool 'midojo' has no adapter"):
+        config.select_tools(["midojo"])
+
+
+def test_default_tools_refuses_a_tool_without_an_adapter(
+    tmp_path: Path,
+) -> None:
+    document = yaml.safe_load(
+        (REPO_ROOT / "config" / "projects.yaml").read_text(encoding="utf-8")
+    )
+    document["default_tools"] = ["midojo"]
+    path = tmp_path / "projects.yaml"
+    path.write_text(yaml.safe_dump(document), encoding="utf-8")
+
+    with pytest.raises(ConfigError, match=r"has no adapter"):
+        load_config(path)
 
 
 def test_no_stage_has_a_garak_specific_tool_accessor() -> None:

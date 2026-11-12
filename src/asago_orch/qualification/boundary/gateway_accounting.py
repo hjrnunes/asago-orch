@@ -6,9 +6,9 @@ exactly that many, and the launcher fails a completed run whose count
 differs. A run that did not complete has no expected count, so its count is
 recorded and not enforced.
 
-A run whose gateway runs elsewhere (an openshell MiDojo item: OGX runs in the
-sandbox) has no host gateway log. Its count is a ``ServedCount``, another
-source's count, checked against the same expected count.
+A run whose gateway runs elsewhere has no host gateway log. Its count is a
+``ServedCount``, another source's count, checked against the same expected
+count.
 """
 
 from __future__ import annotations
