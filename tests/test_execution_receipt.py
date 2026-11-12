@@ -1188,6 +1188,24 @@ def test_an_unenveloped_receipt_still_loads(tmp_path: Path) -> None:
     assert load_execution_receipt(package, tool=ToolIdentity("garak")) == document
 
 
+def test_an_unenveloped_receipt_that_keeps_its_evidence_under_episode_is_refused(
+    tmp_path: Path,
+) -> None:
+    # The retired receipt generation shared the current version id and kept
+    # the adapter's evidence under ``episode``.
+    document = {
+        "schema_version": SCHEMA_VERSION,
+        "tool": {"id": "garak"},
+        "episode": {"verdict": {"injection_delivered": False}},
+    }
+    package = _written_receipt(tmp_path / "SCN-001", document)
+
+    with pytest.raises(ExecutionReceiptRefused) as raised:
+        read_execution_receipt(package)
+
+    assert "episode" in str(raised.value)
+
+
 # --- a MiDojo evaluation's receipt ----------------------------------------------------
 
 # The evaluation block of a 13d5487 grade with the runner's delivery document: the
