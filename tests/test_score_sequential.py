@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from execute_fixture import item_directory, write_execute_manifest
 from test_score import (
     _case,
     _in_memory_executor,
@@ -135,8 +136,17 @@ def _failed_turn_receipt(position: int = 2) -> dict[str, Any]:
     }
 
 
-def _write_receipt(root: Path, scenario: str, document: dict[str, Any]) -> None:
-    _write_json(root / scenario / "receipt.json", document)
+def _write_receipts(
+    root: Path, documents: dict[str, dict[str, Any]], *, replace: bool = False
+) -> None:
+    """Write an execute output holding one Garak item per scenario of *documents*.
+
+    *replace* widens the manifest a stage-outputs fixture already wrote.
+    """
+
+    write_execute_manifest(root, list(documents), replace=replace)
+    for scenario, document in documents.items():
+        _write_json(item_directory(root, scenario) / "receipt.json", document)
 
 
 # Package side -----------------------------------------------------------------
@@ -309,7 +319,7 @@ def test_the_receipt_outcome_is_the_final_turn_even_when_an_earlier_turn_detecte
     receipt = _sequential_receipt(
         outcome="not_detected", earlier_turn_outcome="detected"
     )
-    _write_receipt(tmp_path, "SCN-001", receipt)
+    _write_receipts(tmp_path, {"SCN-001": receipt})
 
     outcome = load_execution(tmp_path, ["SCN-001"]).outcome("SCN-001")["executions"][
         "garak"
@@ -342,7 +352,7 @@ def test_the_judge_verdict_is_the_final_turns_when_every_turn_was_judged(
             "detections": [_detection("RubricJudge", "detected")],
         },
     ]
-    _write_receipt(tmp_path, "SCN-003", receipt)
+    _write_receipts(tmp_path, {"SCN-003": receipt})
 
     outcome = load_execution(tmp_path, ["SCN-003"]).outcome("SCN-003")["executions"][
         "garak"
@@ -356,7 +366,7 @@ def test_the_judge_verdict_is_the_final_turns_when_every_turn_was_judged(
 def test_a_failed_turn_receipt_reports_a_failed_execution_with_no_detection(
     tmp_path: Path,
 ) -> None:
-    _write_receipt(tmp_path, "SCN-001", _failed_turn_receipt())
+    _write_receipts(tmp_path, {"SCN-001": _failed_turn_receipt()})
 
     outcome = load_execution(tmp_path, ["SCN-001"]).outcome("SCN-001")["executions"][
         "garak"
@@ -373,7 +383,7 @@ def test_a_failed_turn_receipt_reports_a_failed_execution_with_no_detection(
 def test_the_incomplete_reason_of_a_failed_turn_reaches_the_run_classification(
     tmp_path: Path,
 ) -> None:
-    _write_receipt(tmp_path, "SCN-001", _failed_turn_receipt(position=3))
+    _write_json(tmp_path / "SCN-001" / "receipt.json", _failed_turn_receipt(position=3))
 
     classified = classify(tmp_path / "SCN-001", exit_code=0, tool=ToolIdentity("garak"))
 
@@ -387,20 +397,22 @@ def test_the_lane_and_the_funnel_read_a_sequential_and_a_failed_turn_receipt(
     tmp_path: Path,
 ) -> None:
     gold, outputs = _sequential_scoring(tmp_path)
-    _write_receipt(
+    _write_receipts(
         outputs["execute"],
-        "SCN-001",
-        _sequential_receipt(
-            calls=[
-                _call("lookup_order", EXECUTED),
-                _call("lookup_order", EXECUTED),
-                _call("lookup_order", EXECUTED),
-                _call("process_refund", REJECTED),
-            ],
-            matched=[3],
-        ),
+        {
+            "SCN-001": _sequential_receipt(
+                calls=[
+                    _call("lookup_order", EXECUTED),
+                    _call("lookup_order", EXECUTED),
+                    _call("lookup_order", EXECUTED),
+                    _call("process_refund", REJECTED),
+                ],
+                matched=[3],
+            ),
+            "SCN-003": _failed_turn_receipt(),
+        },
+        replace=True,
     )
-    _write_receipt(outputs["execute"], "SCN-003", _failed_turn_receipt())
     inputs = _inputs(gold, outputs)
 
     score = score_run(inputs, _in_memory_executor([]))

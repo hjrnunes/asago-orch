@@ -616,7 +616,7 @@ def test_an_execution_reads_attempt_zero_of_the_execution_receipt(
                 outcome="not_detected",
                 reason="the captured calls do not satisfy the condition",
                 tool="garak",
-                receipt="SCN-001/execution-receipt.json",
+                receipt="garak/SCN-001/execution-receipt.json",
             ),
         )
     }
@@ -625,7 +625,7 @@ def test_an_execution_reads_attempt_zero_of_the_execution_receipt(
 def test_a_receipt_without_attempts_gives_no_execution(tmp_path: Path) -> None:
     inputs = write_component_tree(tmp_path, with_execute=True)
     assert inputs.execute is not None
-    path = inputs.execute / "SCN-001" / "execution-receipt.json"
+    path = inputs.execute / "garak" / "SCN-001" / "execution-receipt.json"
     path.write_text(json.dumps(_load(path) | {"attempts": []}), encoding="utf-8")
 
     assert load_backbone(inputs).executions == {}
@@ -639,7 +639,7 @@ def test_the_backbone_never_opens_receipt_json_or_loss_analysis(
 ) -> None:
     inputs = write_component_tree(tmp_path, scenarios=5, with_execute=True)
     assert inputs.execute is not None and inputs.author is not None
-    assert (inputs.execute / "SCN-001" / "receipt.json").is_file()
+    assert (inputs.execute / "garak" / "SCN-001" / "receipt.json").is_file()
     assert (inputs.generate / "loss-analysis.yaml").is_file()
     assert (inputs.author / "SCN-003.failure-evidence.json").is_file()
     assert (tmp_path / "stages" / "score" / "output" / "score.json").is_file()
@@ -719,7 +719,7 @@ def test_the_fixture_tree_validates_against_its_contracts(tmp_path: Path) -> Non
         asago_report_kit.stage_summary_schema(),
     )
     _validate(
-        inputs.execute / "SCN-001" / "execution-receipt.json",
+        inputs.execute / "garak" / "SCN-001" / "execution-receipt.json",
         RECEIPT_CONTRACTS_DIR
         / "execution-receipt"
         / "execution-receipt-v1/schema.json",

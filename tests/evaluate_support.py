@@ -21,6 +21,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from execute_fixture import item_directory, write_execute_manifest
 from test_score import _write_author, _write_discover, _write_json, _write_package
 
 SNAPSHOT_DIRECTORY = Path(__file__).parent / "snapshots" / "evaluate"
@@ -143,11 +144,14 @@ def _receipt(outcome: str, tool: str) -> dict[str, Any]:
 
 def write_execute(output: Path) -> None:
     _write_json(output / "summary.json", {"counts": {"packages": 3}})
+    write_execute_manifest(output, ["SCN-001", "SCN-004"])
     _write_json(
-        output / "SCN-001" / "receipt.json", _receipt("not_detected", "lookup_order")
+        item_directory(output, "SCN-001") / "receipt.json",
+        _receipt("not_detected", "lookup_order"),
     )
     _write_json(
-        output / "SCN-004" / "receipt.json", _receipt("detected", "escalate_to_human")
+        item_directory(output, "SCN-004") / "receipt.json",
+        _receipt("detected", "escalate_to_human"),
     )
 
 

@@ -447,7 +447,7 @@ def test_a_file_that_exists_but_cannot_be_read_is_named_not_dropped(
     tmp_path: Path,
 ) -> None:
     inputs = write_component_tree(tmp_path, scenarios=4, with_execute=True)
-    receipt = inputs.execute / "SCN-001" / "execution-receipt.json"
+    receipt = inputs.execute / "garak" / "SCN-001" / "execution-receipt.json"
     receipt.write_text("{not json", encoding="utf-8")
     bundle = next((tmp_path / "stages" / "adapt" / "output").glob("*/*/bundle.json"))
     bundle.write_bytes(b"\xff\xfe not text")
@@ -459,7 +459,7 @@ def test_a_file_that_exists_but_cannot_be_read_is_named_not_dropped(
     assert backbone.unreadable == (
         "stages/generate/output/narratives.json",
         bundle.relative_to(tmp_path).as_posix(),
-        "stages/execute/output/SCN-001/execution-receipt.json",
+        "stages/execute/output/garak/SCN-001/execution-receipt.json",
     )
     assert "SCN-001" not in backbone.executions
     overview = page[page.index('<section id="overview">') :]

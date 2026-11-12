@@ -191,7 +191,7 @@ def test_a_seed_failure_that_left_only_a_receipt_json_is_still_named(
 ) -> None:
     safe = run_tree(tmp_path, "safe", {"SCN-1": RESISTED})
     twin = run_tree(tmp_path, "twin", {"SCN-1": package(receipt=False)}, twin=True)
-    (twin / "stages/execute/output/SCN-1/receipt.json").write_text(
+    (twin / "stages/execute/output/garak/SCN-1/receipt.json").write_text(
         json.dumps({"runtime_failure": "seed_failed:unknown_record"})
     )
 
@@ -696,7 +696,7 @@ def test_a_preflight_rejection_without_a_receipt_keeps_its_reason(
     tmp_path: Path,
 ) -> None:
     run = run_tree(tmp_path, "safe", {"A": package(receipt=False)})
-    (run / "stages/execute/output/A/preflight.json").write_text(
+    (run / "stages/execute/output/garak/A/preflight.json").write_text(
         json.dumps({"rejection_reason": "observation_level_unsupported"})
     )
 
@@ -711,7 +711,7 @@ def test_a_blank_runtime_failure_of_a_seed_only_receipt_falls_back_to_the_reason
     tmp_path: Path,
 ) -> None:
     run = run_tree(tmp_path, "safe", {"A": package(receipt=False)})
-    (run / "stages/execute/output/A/receipt.json").write_text(
+    (run / "stages/execute/output/garak/A/receipt.json").write_text(
         json.dumps({"runtime_failure": "   "})
     )
 

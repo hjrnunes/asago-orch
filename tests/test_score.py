@@ -14,6 +14,7 @@ from typing import Any
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS
+from execute_fixture import item_directory, write_execute_manifest
 from profiles_fixture import assert_refused_before_any_stage, missing_profiles_message
 from reporting_support import coverage_document
 from run_record_builder import create_run_record
@@ -407,8 +408,9 @@ def _write_generate_with_coverage(output: Path) -> None:
 
 def _write_execute(output: Path) -> None:
     _write_json(output / "summary.json", {"counts": {"packages": 2}})
+    write_execute_manifest(output, ["SCN-001"])
     _write_json(
-        output / "SCN-001" / "receipt.json",
+        item_directory(output, "SCN-001") / "receipt.json",
         {"status": "completed", "observation": {"outcome": "not_detected"}},
     )
 

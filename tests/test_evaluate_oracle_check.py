@@ -17,6 +17,7 @@ import pytest
 import yaml
 from artifact_package_builder import V5, write_artifact_package
 from evaluate_support import read_json, write_generate
+from execute_fixture import write_execute_manifest
 from profiles_fixture import assert_refused_before_any_stage, missing_profiles_message
 from run_record_builder import create_run_record
 from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixture
@@ -158,6 +159,7 @@ def _write_author(output: Path) -> None:
 
 def _write_execute(output: Path) -> None:
     _write_json(output / "summary.json", {"counts": {"packages": len(PACKAGES)}})
+    write_execute_manifest(output, list(PACKAGES))
 
 
 class FakeDetect:

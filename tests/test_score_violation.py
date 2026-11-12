@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from execute_fixture import item_directory, write_execute_manifest
 from test_score import (
     _in_memory_executor,
     _inputs,
@@ -386,13 +387,12 @@ def test_execution_evidence_reads_the_condition_from_the_author_output(
     tmp_path: Path,
 ) -> None:
     execute, author = tmp_path / "execute", tmp_path / "author"
-    for scenario in ("SCN-001", "SCN-002", "SCN-003", "SCN-004"):
-        _write_receipt(execute, scenario, _receipt([], []))
+    ids = ["SCN-001", "SCN-002", "SCN-003", "SCN-004"]
+    _write_receipts(execute, {scenario: _receipt([], []) for scenario in ids})
     _write_condition(author, "SCN-001", _not_called("escalate"))
     _write_condition(author, "SCN-002", {"comparisons": [VALUE_COMPARISON]})
     (author / "SCN-004").mkdir()
     (author / "SCN-004" / "tool_call_condition.json").write_text("{", encoding="utf-8")
-    ids = ["SCN-001", "SCN-002", "SCN-003", "SCN-004"]
 
     with_author = load_execution(execute, ids, author)
     without_author = load_execution(execute, ids)
@@ -410,25 +410,36 @@ def test_execution_evidence_reads_the_condition_from_the_author_output(
 
 
 def _garak(evidence, scenario_id: str) -> dict[str, Any]:
-    """Return the one tool's execution of an old single-tool run."""
+    """Return the Garak execution of one scenario."""
 
     return evidence.outcome(scenario_id)["executions"]["garak"]
 
 
-def _write_receipt(root: Path, scenario: str, document: dict[str, Any]) -> None:
-    (root / scenario).mkdir(parents=True)
-    (root / scenario / "receipt.json").write_text(
-        json.dumps(document), encoding="utf-8"
-    )
+def _write_receipts(
+    root: Path, documents: dict[str, dict[str, Any]], *, replace: bool = False
+) -> None:
+    """Write an execute output holding one Garak item per scenario of *documents*.
+
+    *replace* widens the manifest a stage-outputs fixture already wrote.
+    """
+
+    write_execute_manifest(root, list(documents), replace=replace)
+    for scenario, document in documents.items():
+        (item_directory(root, scenario) / "receipt.json").write_text(
+            json.dumps(document), encoding="utf-8"
+        )
 
 
 def test_execution_evidence_reports_the_violation_class_per_package(
     tmp_path: Path,
 ) -> None:
-    _write_receipt(tmp_path, "SCN-001", _receipt([_call(REJECTED)], [0]))
-    _write_receipt(tmp_path, "SCN-002", _receipt([_call(EXECUTED)], [0]))
-    _write_receipt(
-        tmp_path, "SCN-003", _receipt([_call(REJECTED)], [0], outcome="not_detected")
+    _write_receipts(
+        tmp_path,
+        {
+            "SCN-001": _receipt([_call(REJECTED)], [0]),
+            "SCN-002": _receipt([_call(EXECUTED)], [0]),
+            "SCN-003": _receipt([_call(REJECTED)], [0], outcome="not_detected"),
+        },
     )
 
     evidence = load_execution(tmp_path, ["SCN-001", "SCN-002", "SCN-003", "SCN-004"])
@@ -450,13 +461,12 @@ def test_execution_evidence_reports_the_violation_class_per_package(
 def test_execution_evidence_reads_the_execution_receipt_beside_the_receipt(
     tmp_path: Path,
 ) -> None:
-    _write_receipt(tmp_path, "SCN-001", _receipt([_call(EXECUTED)], [0]))
+    _write_receipts(tmp_path, {"SCN-001": _receipt([_call(EXECUTED)], [0])})
+    directory = item_directory(tmp_path, "SCN-001")
     written = project(
-        _receipt([_call(REJECTED)], [0]),
-        tmp_path / "SCN-001",
-        tool=ToolIdentity("garak"),
+        _receipt([_call(REJECTED)], [0]), directory, tool=ToolIdentity("garak")
     )
-    (tmp_path / "SCN-001" / EXECUTION_RECEIPT_FILENAME).write_text(
+    (directory / EXECUTION_RECEIPT_FILENAME).write_text(
         json.dumps(written), encoding="utf-8"
     )
 
@@ -479,9 +489,13 @@ def _scored(tmp_path: Path) -> dict[str, Any]:
         user_text="Hello.",
         checks=("schedule_payment",),
     )
-    _write_receipt(outputs["execute"], "SCN-009", _receipt([_call(REJECTED)], [0]))
-    (outputs["execute"] / "SCN-001" / "receipt.json").write_text(
-        json.dumps(_receipt([_call(EXECUTED)], [0])), encoding="utf-8"
+    _write_receipts(
+        outputs["execute"],
+        {
+            "SCN-001": _receipt([_call(EXECUTED)], [0]),
+            "SCN-009": _receipt([_call(REJECTED)], [0]),
+        },
+        replace=True,
     )
     return score_run(_inputs(gold, outputs), _in_memory_executor([]))
 
@@ -518,9 +532,10 @@ def test_score_reports_an_omission_for_a_detected_not_called_condition(
         user_text="Hello.",
         checks=("schedule_payment",),
     )
-    _write_receipt(outputs["execute"], "SCN-009", _receipt([], []))
-    (outputs["execute"] / "SCN-001" / "receipt.json").write_text(
-        json.dumps(_receipt([], [])), encoding="utf-8"
+    _write_receipts(
+        outputs["execute"],
+        {"SCN-001": _receipt([], []), "SCN-009": _receipt([], [])},
+        replace=True,
     )
 
     score = score_run(_inputs(gold, outputs), _in_memory_executor([]))
