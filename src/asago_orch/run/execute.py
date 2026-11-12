@@ -956,8 +956,8 @@ class ExecuteRunner(StageDefaults):
             "package_dir": str(package),
             "run_dir": str(run_dir),
         }
-        # The launcher writes the execution receipt; a launcher that stopped
-        # before writing one leaves its receipt.json to project. The probe is
+        # A launcher that stopped before composing the execution receipt
+        # leaves its receipt.json for the reader to project. The probe is
         # the file itself: a refused receipt is classify's to report, not one
         # to overwrite with the projection.
         identity = ToolIdentity(settings.tool_settings[tool].tool)

@@ -21,7 +21,7 @@ from asago_orch.run.execution_receipt import (
     first_attempt,
     read_execution_receipt,
 )
-from asago_orch.run.receipts import classify, read_receipt, receipt_fields
+from asago_orch.run.receipts import classify, receipt_fields
 from asago_orch.score.evidence import (
     BLOCKED_ATTEMPT,
     UNSAFE_EFFECT,
@@ -145,10 +145,9 @@ def test_receipt_fields_select_an_attempt() -> None:
     assert fields["attempt_count"] == 3
 
 
-def test_read_receipt_and_classify_pass_the_attempts_through(tmp_path: Path) -> None:
+def test_classify_passes_the_attempts_through(tmp_path: Path) -> None:
     package = _write(tmp_path, _repeated())
 
-    assert read_receipt(package, tool=ToolIdentity("garak"))["attempt_count"] == 3
     assert classify(package, 0, tool=ToolIdentity("garak"))["attempt_count"] == 3
     assert read_execution_receipt(package) is not None
 

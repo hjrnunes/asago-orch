@@ -13,7 +13,6 @@ from asago_orch.run.receipts import (
     classify,
     preflight_reason,
     read_object,
-    read_receipt,
     receipt_fields,
 )
 
@@ -219,51 +218,6 @@ def test_classify_a_launcher_that_wrote_nothing(tmp_path: Path) -> None:
     assert outcome["failure_reason"] == (
         "launcher exited with code 7 without writing receipt.json or preflight.json"
     )
-
-
-def test_read_receipt_returns_fields_and_digest(tmp_path: Path) -> None:
-    path = _write(tmp_path, "receipt.json", {"status": "completed"})
-
-    fields = read_receipt(tmp_path, tool=ToolIdentity("garak"))
-
-    assert fields is not None
-    assert fields["execution_status"] == "completed"
-    assert fields["receipt_sha256"] == _digest(path)
-    assert list(fields)[-1] == "receipt_sha256"
-
-
-@pytest.mark.parametrize("text", [None, "not json", "[]"])
-def test_read_receipt_without_a_usable_receipt_is_none(
-    tmp_path: Path, text: str | None
-) -> None:
-    if text is not None:
-        _write(tmp_path, "receipt.json", text)
-
-    assert read_receipt(tmp_path, tool=ToolIdentity("garak")) is None
-
-
-def test_read_receipt_prefers_the_execution_receipt(tmp_path: Path) -> None:
-    path = _write(tmp_path, "receipt.json", {"status": "completed"})
-    document = project({"status": "failed"}, tmp_path, tool=ToolIdentity("garak"))
-    _write(tmp_path, EXECUTION_RECEIPT_FILENAME, document)
-
-    fields = read_receipt(tmp_path, tool=ToolIdentity("garak"))
-
-    assert fields is not None
-    assert fields["execution_status"] == "failed"
-    assert fields["receipt_sha256"] == _digest(path)
-
-
-def test_read_receipt_projects_a_receipt_without_an_execution_receipt(
-    tmp_path: Path,
-) -> None:
-    _write(tmp_path, "receipt.json", {"status": "completed"})
-    _write(tmp_path, EXECUTION_RECEIPT_FILENAME, "not json")
-
-    fields = read_receipt(tmp_path, tool=ToolIdentity("garak"))
-
-    assert fields is not None
-    assert fields["execution_status"] == "completed"
 
 
 def test_classify_reads_the_execution_receipt(tmp_path: Path) -> None:

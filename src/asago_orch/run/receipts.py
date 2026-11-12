@@ -4,8 +4,9 @@ The launcher writes ``receipt.json`` when it ran the package and
 ``preflight.json`` when it rejected the package before services started.
 Execute writes ``execution-receipt.json`` (``execution-receipt-v1``) beside
 the receipt. Every field here comes from that document, or from the receipt's
-in-memory projection when a run predates it; execute classifies every attempt
-from these files, and score reads the same fields for its execution lane.
+in-memory projection when a run stopped before composing it. Execute classifies
+every attempt from these files, and score reads the same fields for its
+execution lane.
 """
 
 from __future__ import annotations
@@ -20,7 +21,6 @@ from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execution_receipt import (
     FROZEN_RECEIPT_FILENAME,
     attempts,
-    load_execution_receipt,
     project,
     read_execution_receipt,
 )
@@ -115,17 +115,6 @@ def receipt_digest(run_dir: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest() if path.is_file() else None
 
 
-def read_receipt(run_dir: Path, *, tool: ToolIdentity) -> dict[str, Any] | None:
-    """Return the receipt fields and digest, or None without a readable receipt."""
-
-    document = load_execution_receipt(run_dir, tool=tool)
-    if document is None:
-        return None
-    fields = receipt_fields(document)
-    fields["receipt_sha256"] = receipt_digest(run_dir)
-    return fields
-
-
 def preflight_reason(preflight: Mapping[str, Any]) -> str | None:
     for key in _PREFLIGHT_REASON_KEYS:
         reason = _text(preflight.get(key))
@@ -207,7 +196,6 @@ __all__ = [
     "classify",
     "preflight_reason",
     "read_object",
-    "read_receipt",
     "receipt_digest",
     "receipt_fields",
 ]
