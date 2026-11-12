@@ -1265,12 +1265,14 @@ reply's `reply_judge` asks.
   the checkout is missing or is not at the pin.
 - **Package document.** The consumer's Garak compile builds the
   `asago-midojo-package-v1` envelope in memory
-  (`asago_injection_spec.injection_spec_document`) and writes it as the one
-  source entry of `ipi-episodes.json`: the entry's `injection_spec` member
+  (`asago_injection_spec.injection_spec_document`) and writes one source
+  entry of `ipi-episodes.json` from it: the entry's `injection_spec` member
   is the envelope's `episode`, MiDojo's `midojo-injection-spec-v1`
   document — the user turns, an injection plan of one `tool_output`
   instruction per seed item into the carrier's structured result, the
-  security check, no environment and the `unmanaged` runtime. A package that
+  security check, no environment and the `unmanaged` runtime — with the
+  envelope's `placements` and a small `metadata` object beside it; the
+  envelope itself is never stored. A package that
   an earlier MiDojo adapter compiled holds the envelope in
   `injection-spec.json`, or in `episode.json` before the rename, and one
   compiled before the envelope wrote MiDojo's v0 wrapper
