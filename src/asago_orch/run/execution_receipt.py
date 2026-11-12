@@ -3,8 +3,9 @@
 The launcher writes ``receipt.json`` (``frozen-execution-receipt-v1``) and,
 beside it, ``execution-receipt.json``: ``compose`` joins the tool adapter's
 parsed receipt with the launcher's execution status. Every reader of
-execution evidence reads that document. A run that never reached the tool,
-or predates the adapter, has its ``receipt.json`` projected instead:
+execution evidence reads that document. A run that stopped before its
+execution receipt was composed has only ``receipt.json``, which the reader
+projects instead:
 ``project`` maps it, plus the package's capture files, to the contract the
 consumer's ``asago_bundle_core`` ships. The mapping is pure: it never raises on
 a malformed receipt, and the schema, not the projection, decides whether the
@@ -726,9 +727,8 @@ def load_execution_receipt(
     """Return the package's execution receipt, or None without any receipt.
 
     A written receipt must be ``tool``'s: another tool's is a ``ValueError``.
-    A run that predates ``execution-receipt.json`` has only ``receipt.json``;
-    its document is projected in memory for ``tool``, so every reader sees one
-    shape.
+    A run that stopped before its execution receipt was composed has only
+    ``receipt.json``; the reader projects it in memory for ``tool``.
     """
 
     written = read_execution_receipt(package_dir)
