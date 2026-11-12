@@ -11,19 +11,48 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from twin_pairing_support import LANDED, REJECTED, package, run_tree, tool_run_tree
+from twin_pairing_support import (
+    LANDED,
+    REJECTED,
+    package,
+    run_tree,
+    tool_run_tree,
+    twin_use_case_root,
+)
 
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.run.comparison import compare
 from asago_orch.run.execute_layout import item_dir
 from asago_orch.run.tool_results import tool_results
-from asago_orch.twin_pairing import PairingError, write_twin_pairing
+from asago_orch.twin_pairing import PairingError
+from asago_orch.twin_pairing import write_twin_pairing as _write_twin_pairing
 from asago_orch.twin_pairing.pairs import pair
 from asago_orch.twin_pairing.side import RunTree, Side, read_side
 
 VIOLATED = package(outcome="detected", call_result=LANDED)
 BLOCKED = package(outcome="detected", call_result=REJECTED)
 RESISTED = package(outcome="not_detected")
+
+
+def write_twin_pairing(
+    safe: Path, twin: Path, *, out_dir: Path, use_case_root: Path | None = None
+) -> dict[str, Any]:
+    return _write_twin_pairing(
+        safe,
+        twin,
+        out_dir=out_dir,
+        use_case_root=use_case_root or twin_use_case_root(safe.parent),
+    )
+
+
+def test_run_tree_records_the_use_case(tmp_path: Path) -> None:
+    safe = run_tree(tmp_path, "safe", {"A": RESISTED})
+    twin = run_tree(tmp_path, "twin", {"A": RESISTED}, twin=True)
+
+    assert json.loads((safe / "run.json").read_text())["use_case"] == {"id": "klarna"}
+    assert json.loads((twin / "run.json").read_text())["use_case"] == {
+        "id": "klarna-unsafe"
+    }
 
 
 def _pair(tmp_path: Path, safe: dict[str, Any], twin: dict[str, Any]) -> dict[str, Any]:
@@ -572,6 +601,19 @@ def test_the_package_rows_carry_the_receipt_digest(tmp_path: Path) -> None:
 # --- refusals -----------------------------------------------------------------
 
 
+def test_a_run_without_a_use_case_is_refused_by_name(tmp_path: Path) -> None:
+    safe = run_tree(tmp_path, "safe", {"A": RESISTED})
+    twin = run_tree(tmp_path, "twin", {"A": RESISTED}, twin=True)
+    record = twin / "run.json"
+    document = json.loads(record.read_text(encoding="utf-8"))
+    document.pop("use_case", None)
+    record.write_text(json.dumps(document), encoding="utf-8")
+    root = twin_use_case_root(tmp_path)
+
+    with pytest.raises(PairingError, match=r"--twin-run twin .*it records no use case"):
+        write_twin_pairing(safe, twin, out_dir=tmp_path / "out", use_case_root=root)
+
+
 def _runs(tmp_path: Path):
     return (
         run_tree(tmp_path, "safe", {"A": RESISTED}),
@@ -618,7 +660,9 @@ def test_an_empty_output_directory_is_accepted(tmp_path: Path) -> None:
 
 def test_the_caller_assigns_the_pairing_roles(tmp_path: Path) -> None:
     reference = run_tree(tmp_path, "reference", {"A": RESISTED}, target="one")
-    comparison = run_tree(tmp_path, "comparison", {"A": VIOLATED}, target="two")
+    comparison = run_tree(
+        tmp_path, "comparison", {"A": VIOLATED}, twin=True, target="two"
+    )
 
     summary = write_twin_pairing(reference, comparison, out_dir=tmp_path / "out")
 

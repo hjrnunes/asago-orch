@@ -14,7 +14,8 @@ from reporting_support import write_component_tree
 from run_pipeline_support import PACKAGES, Pipeline
 from stage_doubles import FunctionStage
 from test_execute import _author
-from twin_pairing_support import LANDED, package, run_tree
+from test_score import _config
+from twin_pairing_support import LANDED, package, run_tree, twin_use_case_root
 
 import asago_orch.__main__ as cli
 import asago_orch.reporting.render as render
@@ -318,6 +319,8 @@ def test_report_run_with_a_twin_run_adds_pairs_to_results(
     tmp_path: Path,
 ) -> None:
     runs = tmp_path / "runs"
+    _config(tmp_path)
+    twin_use_case_root(tmp_path)
     write_component_tree(runs / "safe-1")
     run_tree(
         runs,
@@ -335,6 +338,8 @@ def test_report_run_with_a_twin_run_adds_pairs_to_results(
         [
             "report",
             "run",
+            "--config",
+            str(tmp_path / "config/projects.yaml"),
             "--run",
             "safe-1",
             "--twin-run",

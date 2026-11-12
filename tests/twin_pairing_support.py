@@ -7,10 +7,20 @@ from pathlib import Path
 from typing import Any
 
 from execute_fixture import write_execute_manifest
+from use_case_fixtures import write_use_case
 
 REJECTED = {"status": "REJECTED"}
 LANDED = {"status": "OK"}
 _DEFAULT_TARGET = object()
+
+
+def twin_use_case_root(root: Path) -> Path:
+    """Write the two declared use cases for pairing synthetic runs."""
+
+    data = root / "data"
+    write_use_case(data, "klarna", target="klarna")
+    write_use_case(data, "klarna-unsafe", target="klarna-unsafe", twin_of="klarna")
+    return data / "use-cases"
 
 
 def package(
@@ -87,6 +97,7 @@ def _run_directory(
         target = "klarna-unsafe" if twin else "klarna"
     if target is not None:
         document["target"] = {"id": target}
+    document["use_case"] = {"id": "klarna-unsafe" if twin else "klarna"}
     _write(run / "run.json", document)
     (run / "stages" / "execute" / "output").mkdir(parents=True, exist_ok=True)
     return run

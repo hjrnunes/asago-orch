@@ -6,12 +6,21 @@ import json
 from pathlib import Path
 
 import pytest
-from twin_pairing_support import LANDED, REJECTED, package, run_tree
+from test_score import _config
+from twin_pairing_support import (
+    LANDED,
+    REJECTED,
+    package,
+    run_tree,
+    twin_use_case_root,
+)
 
 from asago_orch.__main__ import build_parser, main
 
 
 def _runs(tmp_path: Path) -> Path:
+    _config(tmp_path)
+    twin_use_case_root(tmp_path)
     runs = tmp_path / "runs"
     runs.mkdir()
     run_tree(
@@ -34,6 +43,8 @@ def _argv(tmp_path: Path, *extra: str, command: str = "report") -> list[str]:
         "twin-pairing",
         "--runs-dir",
         str(tmp_path / "runs"),
+        "--config",
+        str(tmp_path / "config/projects.yaml"),
         "--safe-run",
         "safe-1",
         "--twin-run",
