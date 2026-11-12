@@ -1,6 +1,6 @@
 """One offline gold-set run shared by the evaluate and score tests.
 
-The run has four generated scenarios (handoff v2, so condition grounding has
+The run has four generated scenarios (so condition grounding has
 something to count), three authored packages and one author failure:
 
 - ``SCN-001`` matches gold case ``T1`` and executed (``not_detected``);
@@ -65,7 +65,7 @@ def _condition(record_path: str) -> dict[str, Any]:
 
 def _scenario(scenario_id: str, **fields: Any) -> dict[str, Any]:
     return {
-        "schema_version": "scenario-handoff-v2",
+        "schema_version": "scenario-handoff-v1",
         "scenario_id": scenario_id,
         "id": scenario_id,
         "kind": "adversarial",

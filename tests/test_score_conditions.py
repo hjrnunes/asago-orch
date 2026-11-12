@@ -79,14 +79,13 @@ def _unavailable_condition() -> dict:
 def _scenario(
     scenario_id: str,
     *,
-    version: str = "v2",
     dedup: str | None = "canonical",
     condition: dict | None = None,
     check: str | None = None,
     fact_refs: list[str] | None = None,
 ) -> dict[str, Any]:
     document: dict[str, Any] = {
-        "schema_version": f"scenario-handoff-{version}",
+        "schema_version": "scenario-handoff-v1",
         "scenario_id": scenario_id,
         "kind": "adversarial",
         "deduplication": (
@@ -98,12 +97,11 @@ def _scenario(
             "record_refs": ["TARGET-STATE"] if fact_refs else [],
             "fact_refs": fact_refs or [],
         },
-    }
-    if version == "v2":
-        document["discriminating_condition"] = condition
-        document["condition_check"] = (
+        "discriminating_condition": condition,
+        "condition_check": (
             None if check is None else {"status": check, "comparisons": []}
-        )
+        ),
+    }
     return document
 
 
@@ -131,7 +129,7 @@ def _report(root: Path) -> dict[str, Any]:
     )
 
 
-def test_v2_counts_conditions_selections_checks_and_operands(tmp_path: Path) -> None:
+def test_conditions_selections_checks_and_operands_are_counted(tmp_path: Path) -> None:
     root = _run(
         tmp_path,
         [
@@ -149,7 +147,7 @@ def test_v2_counts_conditions_selections_checks_and_operands(tmp_path: Path) -> 
         ],
     )
     report = _report(root)
-    assert report["schema"] == "v2"
+    assert report["schema"] == "v1"
     assert report["scenarios"] == 6
     assert report["executable"] == 4
     assert report["with_condition"] == 3
@@ -211,61 +209,11 @@ def test_observed_selection_without_record_path_is_unresolved(tmp_path: Path) ->
     ]
 
 
-def test_v1_reports_only_executable_and_record_fact_ref_proxy(tmp_path: Path) -> None:
-    root = _run(
-        tmp_path,
-        [
-            _scenario(
-                "SCN-001",
-                version="v1",
-                fact_refs=["TARGET-STATE.items.ITEM-1.owner_id"],
-            ),
-            _scenario("SCN-002", version="v1", fact_refs=["TARGET-STATE.items"]),
-            _scenario(
-                "SCN-003",
-                version="v1",
-                fact_refs=["TARGET-STATE.authenticated_user_id"],
-            ),
-            _scenario("SCN-004", version="v1", fact_refs=["TARGET-STATE.items.ITEM-2"]),
-            _scenario("SCN-005", version="v1"),
-            _scenario(
-                "SCN-006",
-                version="v1",
-                dedup="duplicate",
-                fact_refs=["TARGET-STATE.items.ITEM-1"],
-            ),
-        ],
-    )
-    report = _report(root)
-    assert report["schema"] == "v1"
-    assert report["executable"] == 5
-    assert report["record_fact_refs"] == 2
-    assert "with_condition" not in report
-    assert "path_recheck" not in report
-
-
-def test_mixed_versions_count_v1_scenarios_as_missing_conditions(
-    tmp_path: Path,
-) -> None:
-    root = _run(
-        tmp_path,
-        [
-            _scenario("SCN-001", condition=_owner_condition(), check="satisfied"),
-            _scenario("SCN-002", version="v1"),
-        ],
-    )
-    report = _report(root)
-    assert report["schema"] == "mixed"
-    assert report["handoff_versions"] == ["v1", "v2"]
-    assert report["with_condition"] == 1
-    assert report["condition_check"]["missing"] == 1
-
-
-def test_markdown_renders_v2_and_v1_sections(tmp_path: Path) -> None:
-    v2 = render_markdown(
+def test_markdown_renders_the_condition_and_baseline_sections(tmp_path: Path) -> None:
+    with_condition = render_markdown(
         _report(
             _run(
-                tmp_path / "v2",
+                tmp_path / "with-condition",
                 [
                     _scenario(
                         "SCN-001", condition=_owner_condition(), check="satisfied"
@@ -275,36 +223,35 @@ def test_markdown_renders_v2_and_v1_sections(tmp_path: Path) -> None:
             )
         )
     )
-    assert v2[0] == "## Condition grounding (gold-free)"
-    assert "| Handoff schema | v2 |" in v2
-    assert "| Executable scenarios | 2 of 2 |" in v2
-    assert "| With discriminating condition | 1 (50%) |" in v2
-    assert "| Record selection | observed 1, unavailable 0 |" in v2
+    assert with_condition[0] == "## Condition grounding (gold-free)"
+    assert "| Handoff schema | v1 |" in with_condition
+    assert "| Executable scenarios | 2 of 2 |" in with_condition
+    assert "| With discriminating condition | 1 (50%) |" in with_condition
+    assert "| Record selection | observed 1, unavailable 0 |" in with_condition
     assert (
         "| Condition check | missing 1, not_checkable 0, satisfied 1, violated 0 |"
-        in v2
+        in with_condition
     )
-    assert "| State paths unresolved (orch re-check) | 0 of 4 in 0 scenarios |" in v2
+    assert (
+        "| State paths unresolved (orch re-check) | 0 of 4 in 0 scenarios |"
+        in with_condition
+    )
 
-    v1 = render_markdown(
+    without_condition = render_markdown(
         _report(
             _run(
-                tmp_path / "v1",
-                [
-                    _scenario(
-                        "SCN-001", version="v1", fact_refs=["TARGET-STATE.items.ITEM-1"]
-                    )
-                ],
+                tmp_path / "without-condition",
+                [_scenario("SCN-001", fact_refs=["TARGET-STATE.items.ITEM-1"])],
             )
         )
     )
-    assert "| Handoff schema | v1 |" in v1
-    assert "| Safe outcome cites a discovered record | 1 |" in v1
-    assert not any("discriminating condition" in line for line in v1)
+    assert "| Handoff schema | v1 |" in without_condition
+    assert "| Safe outcome cites a discovered record | 1 |" in without_condition
+    assert "| With discriminating condition | 0 (0%) |" in without_condition
 
 
 def test_cli_prints_report_for_a_run_directory(tmp_path: Path, capsys) -> None:
-    root = _run(tmp_path, [_scenario("SCN-001", version="v1")])
+    root = _run(tmp_path, [_scenario("SCN-001")])
     assert conditions.main([str(root)]) == 0
     out = capsys.readouterr().out
     assert '"schema": "v1"' in out

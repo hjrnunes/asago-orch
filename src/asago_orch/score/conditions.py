@@ -4,12 +4,11 @@ The report reads only generate output (``scenarios/*.yaml``) and discover
 output (``runtime-context.json``). It never receives gold data and never
 depends on gold matching, so its numbers are comparable across benchmarks.
 
-Producer handoff v2 scenarios carry a model-authored ``discriminating_condition``
+Producer handoff scenarios carry a model-authored ``discriminating_condition``
 and a code-owned ``condition_check``. The report counts both and re-checks
 observed record selections against the discovered state instead of trusting
-the producer's check. Handoff v1 scenarios carry neither field; for them the
-report counts scenarios whose safe observable outcome cites a discovered
-record, as a rough baseline proxy.
+the producer's check. It also counts scenarios whose safe observable outcome
+cites a discovered record, as a rough baseline proxy.
 
 Run on an existing run without re-scoring::
 
@@ -160,7 +159,7 @@ def condition_grounding(
     paths = state_paths(state) if state is not None else {}
     executable = [(sid, doc) for sid, doc in scenarios if _executable(doc)]
     report = _base_report(scenarios, executable, state, paths)
-    if report["schema"] in {"v1", "none"}:
+    if report["schema"] == "none":
         return report
     tally = _ConditionTally()
     for scenario_id, document in executable:
@@ -209,7 +208,7 @@ def _base_report(
     """Return the report fields every handoff version shares."""
 
     versions = sorted({_handoff_version(document) for _, document in scenarios})
-    schema = versions[0] if len(versions) == 1 else ("mixed" if versions else "none")
+    schema = versions[0] if versions else "none"
     return {
         "schema": schema,
         "handoff_versions": versions,
