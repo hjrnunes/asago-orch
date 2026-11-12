@@ -658,7 +658,7 @@ def test_a_kept_episode_in_an_unknown_version_is_unknown(tmp_path: Path) -> None
     root = directory / KEPT_EPISODE
     path = root / "injection-spec.json"
     episode = json.loads(path.read_text(encoding="utf-8"))
-    episode["schema_version"] = "asago-midojo-package-v2"
+    episode["schema_version"] = "asago-midojo-package-v9"
     path.write_text(json.dumps(episode), encoding="utf-8")
     receipt["bundle_digest"] = compiled_digest(root)
 
@@ -667,7 +667,7 @@ def test_a_kept_episode_in_an_unknown_version_is_unknown(tmp_path: Path) -> None
     assert (sent.digest, sent.payload_coverage) == (None, UNKNOWN)
     assert sent.reason == (
         "the kept episode injection-spec.json names schema version "
-        "'asago-midojo-package-v2'; the runner reads asago-midojo-package-v1"
+        "'asago-midojo-package-v9'; the runner reads asago-midojo-package-v1"
     )
 
 

@@ -165,7 +165,7 @@ class FakeCompile:
 
         out.mkdir(parents=True)
         version = (
-            "asago-midojo-package-v2"
+            "asago-midojo-package-v9"
             if mode == "unknown-version"
             else "asago-midojo-package-v1"
         )

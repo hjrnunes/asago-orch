@@ -486,7 +486,7 @@ def test_an_evaluate_document_with_mixed_digest_versions_loads(
     ("change", "match"),
     [
         (
-            lambda d: d.update(schema="asago-orch-evaluate-v3"),
+            lambda d: d.update(schema="asago-orch-evaluate-v9"),
             "is not asago-orch-evaluate-v1",
         ),
         (lambda d: d["packages"][0].pop("executions"), "fit its schema"),
