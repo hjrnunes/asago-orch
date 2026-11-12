@@ -46,6 +46,7 @@ from asago_orch.run.comparison import (
     compare,
 )
 from asago_orch.run.evaluate import EVALUATE_SCHEMA, INVENTORY_KEY
+from asago_orch.run.execute_layout import make_manifest, write_manifest
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 from asago_orch.run.receipts import receipt_fields
 from asago_orch.run.tool_results import tool_results
@@ -171,7 +172,7 @@ class RunFixture:
         receipt["execution"] = (
             digest if digest not in ("auto", None) else f"{self.dir.name}/{scn}"
         )
-        out = stages / "execute/output" / scn
+        out = stages / "execute/output/garak" / scn
         _write_json(out / "receipt.json", receipt)
         if digest == "auto":
             digest = hashlib.sha256(f"{self.dir.name}{scn}".encode()).hexdigest()
@@ -225,6 +226,29 @@ class RunFixture:
                 "target": {"id": self.target},
             },
         )
+        execute = self.dir / "stages/execute/output"
+        scenarios = [entry["scenario_id"] for entry in self.unmatched]
+        write_manifest(
+            execute,
+            make_manifest(
+                ("garak",),
+                scenarios,
+                {("garak", scenario_id): "run" for scenario_id in scenarios},
+            ),
+        )
+        for scenario_id in scenarios:
+            item = execute / "garak" / scenario_id
+            frozen = item / "receipt.json"
+            written = item / EXECUTION_RECEIPT_FILENAME
+            if frozen.is_file() and not written.is_file():
+                _write_json(
+                    written,
+                    project(
+                        json.loads(frozen.read_text(encoding="utf-8")),
+                        item,
+                        tool=ToolIdentity("garak"),
+                    ),
+                )
         if evaluate:
             _write_evaluate(self, {"garak": {}}, "single_tool")
         return self.dir
@@ -319,22 +343,18 @@ def _to_tool_layout(run_dir: Path, plans: dict[str, dict[str, Any]]) -> None:
     """
 
     output = run_dir / "stages/execute/output"
-    for directory in output.iterdir():
-        for path in directory.iterdir():
+    for path in sorted(
+        output.rglob("*"), key=lambda path: len(path.parts), reverse=True
+    ):
+        if path.is_dir():
+            path.rmdir()
+        else:
             path.unlink()
-        directory.rmdir()
-    items = []
+    manifest_plans: dict[tuple[str, str], str | dict[str, str]] = {}
     for scn in sorted(plans):
         for tool in TOOLS:
             plan = plans[scn].get(tool)
-            items.append(
-                {
-                    "tool": tool,
-                    "scenario_id": scn,
-                    "plan": "run" if plan else "capability_gap",
-                    "reason": None if plan else GAP,
-                }
-            )
+            manifest_plans[(tool, scn)] = "run" if plan else {"reason": GAP}
             if not plan:
                 continue
             outcome, user = plan if isinstance(plan, tuple) else (plan, "hello")
@@ -343,15 +363,7 @@ def _to_tool_layout(run_dir: Path, plans: dict[str, dict[str, Any]]) -> None:
                 _tool_receipt(tool, scn, outcome, user),
             )
             _write_json(output / tool / scn / "receipt.json", {"run": f"{tool}/{scn}"})
-    _write_json(
-        output / "manifest.json",
-        {
-            "schema": "asago-orch-execute-manifest-v1",
-            "tools": list(TOOLS),
-            "scenarios": sorted(plans),
-            "items": items,
-        },
-    )
+    write_manifest(output, make_manifest(TOOLS, sorted(plans), manifest_plans))
 
 
 def _two_tool_run(runs: Path) -> Path:
@@ -581,8 +593,19 @@ def test_the_inventory_copies_only_the_named_score_fields(runs: Path) -> None:
     assert rows[0]["scenario"]["deduplication_key"] == "key-SCN-001"
     assert rows[0]["package"]["stimulus"] == {"user_text": "stimulus SCN-001"}
     assert rows[0]["executions"]["garak"]["receipt_path"].endswith(
-        "stages/execute/output/SCN-001/receipt.json"
+        "stages/execute/output/garak/SCN-001/receipt.json"
     )
+
+
+def test_run_fixture_writes_the_current_execute_layout(runs: Path) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001")
+    run_dir = run.finish()
+    execute = run_dir / "stages/execute/output"
+
+    assert (execute / "manifest.json").is_file()
+    assert (execute / "garak/SCN-001/execution-receipt.json").is_file()
+    assert not (execute / "SCN-001").exists()
 
 
 def test_score_without_evaluate_output_is_refused(runs: Path) -> None:
@@ -750,7 +773,7 @@ def test_an_evaluate_run_gives_the_tool_order_not_the_executions(
     # Where the receipt is still comes from the execute stage; a tool with no
     # item there has none.
     assert garak["receipt_path"] == str(
-        run.dir / "stages/execute/output/SCN-001/receipt.json"
+        run.dir / "stages/execute/output/garak/SCN-001/receipt.json"
     )
     assert midojo["receipt_path"] is None
 
@@ -895,7 +918,7 @@ def test_the_violation_class_reads_the_execution_receipt_when_present(
 ) -> None:
     run = RunFixture(runs, "run-1")
     run.package("SCN-001", call_result=REJECTED)
-    out = run.dir / "stages/execute/output/SCN-001"
+    out = run.dir / "stages/execute/output/garak/SCN-001"
     document = project(
         json.loads((out / "receipt.json").read_text()), out, tool=ToolIdentity("garak")
     )
@@ -905,14 +928,14 @@ def test_the_violation_class_reads_the_execution_receipt_when_present(
 
     assert rows[0]["executions"]["garak"]["violation_class"] == "unsafe_effect"
     assert rows[0]["executions"]["garak"]["receipt_path"].endswith(
-        "SCN-001/receipt.json"
+        "garak/SCN-001/receipt.json"
     )
 
 
 def test_a_package_without_a_receipt_has_no_violation_class(runs: Path) -> None:
     run = RunFixture(runs, "run-1")
     run.package("SCN-001")
-    receipt = run.dir / "stages/execute/output/SCN-001/receipt.json"
+    receipt = run.dir / "stages/execute/output/garak/SCN-001/receipt.json"
     receipt.unlink()
     rows = _rows(run.finish())
 
@@ -1566,7 +1589,7 @@ def test_a_receipt_without_a_rendered_stimulus_leaves_the_user_text_empty(
     run.package("SCN-001", user_text="Hello {{slot}}")
     run.package("SCN-002", user_text="Plain text", rendered="Plain text")
     run.package("SCN-003", user_text="No receipt {{slot}}")
-    (run.dir / "stages/execute/output/SCN-003/receipt.json").unlink()
+    (run.dir / "stages/execute/output/garak/SCN-003/receipt.json").unlink()
     out = tmp_path / "out"
     _report(runs, taxonomy, out, run.finish())
 
@@ -1730,7 +1753,7 @@ def test_evidence_is_unavailable_without_a_receipt(
     run = RunFixture(runs, "run-1")
     run.package("SCN-001")
     run.package("SCN-002")
-    (run.dir / "stages/execute/output/SCN-001/receipt.json").unlink()
+    (run.dir / "stages/execute/output/garak/SCN-001/receipt.json").unlink()
     out = tmp_path / "out"
     _report(runs, taxonomy, out, run.finish())
 
@@ -1747,7 +1770,7 @@ def test_a_written_execution_receipt_is_the_evidence(
 ) -> None:
     run = RunFixture(runs, "run-1")
     run.package("SCN-001")
-    package_dir = run.dir / "stages/execute/output/SCN-001"
+    package_dir = run.dir / "stages/execute/output/garak/SCN-001"
     _write_json(
         package_dir / "execution-receipt.json",
         {
