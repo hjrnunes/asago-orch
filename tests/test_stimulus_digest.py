@@ -249,57 +249,6 @@ def test_the_built_receipts_fit_the_receipt_contract() -> None:
     assert list(validator.iter_errors(_garak())) == []
 
 
-def _legacy(document: dict[str, Any]) -> dict[str, Any]:
-    """Return the receipt as version 1 wrote it.
-
-    Its block is ``episode``, its outcome key is ``probe_key``, and its
-    attempts carry the ``runtime_observations`` member version 2 dropped:
-    a v1 receipt without it fails its own contract.
-    """
-
-    legacy = copy.deepcopy(document)
-    legacy["schema_version"] = "execution-receipt-v1"
-    evaluation = legacy.pop("evaluation", None)
-    if evaluation is not None:
-        legacy["episode"] = json.loads(
-            json.dumps(evaluation)
-            .replace('"slot_key"', '"probe_key"')
-            .replace('"driver"', '"route"')
-        )
-    for attempt in legacy["attempts"]:
-        attempt.setdefault(
-            "runtime_observations",
-            {
-                "source": None,
-                "processes": [],
-                "network_calls_allowed": [],
-                "network_calls_blocked": [],
-                "files_created": [],
-                "files_modified": [],
-                "files_deleted": [],
-                "security_findings": [],
-            },
-        )
-    return legacy
-
-
-def test_a_v1_receipt_reads_the_same_as_its_v2_form(tmp_path: Path) -> None:
-    receipt = _receipt([_call(outcomes=[_outcome()])])
-    directory = _keep(tmp_path, _plan(), receipt)
-    legacy = _legacy(receipt)
-    schema = json.loads(
-        (CONTRACT / "execution-receipt-v1/schema.json").read_text(encoding="utf-8")
-    )
-    assert list(Draft202012Validator(schema).iter_errors(legacy)) == []
-
-    sent = stimulus(legacy, directory)
-
-    assert (sent.digest, sent.payload_coverage) == (
-        stimulus(receipt, directory).digest,
-        KNOWN,
-    )
-
-
 def test_a_receipt_without_an_evaluation_keeps_the_turns_only_digest() -> None:
     sent = stimulus(_garak(), None)
 
@@ -583,7 +532,7 @@ def test_delivery_order_is_part_of_the_digest(tmp_path: Path) -> None:
         (
             [_call(outcomes=[_outcome(slot_key="planted_item:seed_9")])],
             {},
-            "call 0 names instruction 0 with another probe",
+            "call 0 names instruction 0 with another slot key",
         ),
     ],
 )
@@ -916,41 +865,6 @@ def test_a_comparison_recorded_with_digest_version_3_still_loads() -> None:
         3
     }
     assert valid_comparison(document)
-
-
-def test_a_version_1_comparison_is_still_valid() -> None:
-    old = {
-        "schema": "tool-comparison-v1",
-        "tools": ["garak"],
-        "scenarios": [
-            {
-                "scenario_id": "SCN-001",
-                "agreement": "single_tool",
-                "results": {
-                    "garak": {
-                        "outcome": "detected",
-                        "reason": None,
-                        "attempt_count": 1,
-                        "stimulus_digest": TURNS_ONLY,
-                    }
-                },
-            }
-        ],
-        "counts": {
-            "agree": 0,
-            "disagree": 0,
-            "not_comparable": 0,
-            "single_tool": 1,
-            "no_verdict": 0,
-        },
-    }
-    new = compare([_verdict("garak")])
-
-    assert valid_comparison(old)
-    assert valid_comparison(new)
-    # Each version keeps its own shape.
-    assert not valid_comparison({**old, "schema": "tool-comparison-v2"})
-    assert not valid_comparison({**new, "schema": "tool-comparison-v1"})
 
 
 def test_a_results_row_written_before_the_version_loads_without_one() -> None:

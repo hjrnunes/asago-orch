@@ -856,7 +856,7 @@ def test_comparison_json_is_validated_before_it_is_written(
     import asago_orch.run.comparison as comparison
 
     monkeypatch.setattr(
-        comparison, "compare", lambda results: {"schema": "tool-comparison-v1"}
+        comparison, "compare", lambda results: {"schema": "tool-comparison-v9"}
     )
     runner, stage, ledger = _two_tool_run(tmp_path, ("SCN-001",), _launcher([], {}))
 

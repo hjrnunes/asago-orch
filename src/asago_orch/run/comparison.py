@@ -32,9 +32,7 @@ verdict: its outcome is ``inconclusive``, its reason says why, and its entry
 adds ``injection_delivery``, so it neither agrees nor disagrees with another
 tool, whatever its detector found.
 
-A ``tool-comparison-v2`` document is written; a ``tool-comparison-v1`` one
-(without the digest version, the payload coverage or the agreement reason)
-is still a valid comparison to read.
+A ``tool-comparison-v2`` document is written.
 """
 
 from __future__ import annotations
@@ -58,7 +56,6 @@ from asago_orch.run.tool_results import (
 )
 
 COMPARISON_SCHEMA = "tool-comparison-v2"
-COMPARISON_SCHEMA_V1 = "tool-comparison-v1"
 COMPARISON_FILENAME = "comparison.json"
 AGREE = "agree"
 DISAGREE = "disagree"
@@ -75,7 +72,7 @@ CAUSES = (DIGEST_VERSIONS, PAYLOADS_UNKNOWN, SLOTS_UNKNOWN, DIFFERENT)
 _VERDICT_OUTCOMES = (DETECTED, NOT_DETECTED)
 _SCHEMA_FILES = {
     schema: Path(__file__).with_name(f"{schema}.schema.json")
-    for schema in (COMPARISON_SCHEMA, COMPARISON_SCHEMA_V1)
+    for schema in (COMPARISON_SCHEMA,)
 }
 
 
@@ -260,7 +257,7 @@ def read_comparison(execute_output: Path) -> dict[str, Any]:
 
 
 def valid_comparison(document: Any) -> bool:
-    """Return whether ``document`` is a ``tool-comparison-v2`` or ``-v1`` document.
+    """Return whether ``document`` is a ``tool-comparison-v2`` document.
 
     It must fit the schema and its own tallies, with each scenario once.
     """
@@ -299,7 +296,6 @@ __all__ = [
     "CAUSES",
     "COMPARISON_FILENAME",
     "COMPARISON_SCHEMA",
-    "COMPARISON_SCHEMA_V1",
     "agreement",
     "compare",
     "compared",

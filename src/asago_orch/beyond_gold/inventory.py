@@ -3,16 +3,16 @@
 Current runs carry their gold-free package rows in ``evaluate.json``. When a
 score exists, only its unmatched scenario IDs are used to filter those rows;
 without a score, every evaluated package is reported. Runs made before the
-evaluate stage remain readable through score's ``unmatched_packages`` (v2 or
-v3). From either source this module copies only the keys in ``SCORE_FIELDS``,
+evaluate stage remain readable through score's ``unmatched_packages``. From
+either source this module copies only the keys in ``SCORE_FIELDS``,
 the package's non-execution fields, as the package's ``score`` part.
 
 Each package's execution, one entry per tool, and the tools' comparison come
 from the per-tool result records (``run.tool_results``) and the scenario's
 tool comparison (``run.comparison``), recomputed from the receipts whatever
 the run's evaluate schema: a recorded ``evaluate.json`` was written by the
-rule of its day, so its execution rows are not read. An
-``asago-orch-evaluate-v2`` document still gives the order of the tools, and a
+rule of its day, so its execution rows are not read. The
+``asago-orch-evaluate-v2`` document gives the order of the tools, and a
 tool's ``not_attempted`` execution (a declared target's run, which plans no
 execute) for a package that tool has no result for: nothing ran, so there is
 no receipt to recompute it from. The receipt and capture paths are where the
@@ -61,7 +61,7 @@ from asago_orch.run.tool_results import (
 )
 from asago_orch.score.evidence import result_violation_class
 
-SCORE_SCHEMAS = ("asago-orch-score-v2", "asago-orch-score-v3")
+SCORE_SCHEMAS = ("asago-orch-score-v3",)
 SCORE_PATH = Path("stages/score/output/score.json")
 EVALUATE_PATH = Path("stages/evaluate/output/evaluate.json")
 EXECUTE_OUTPUT = Path("stages/execute/output")
@@ -274,7 +274,7 @@ def _identity(run_dir: Path, named: str) -> tuple[str, str]:
 def _not_attempted(
     entries: Iterable[Mapping[str, Any]],
 ) -> dict[str, dict[str, Mapping[str, Any]]]:
-    """Return each scenario's ``not_attempted`` executions from its v2 row."""
+    """Return each scenario's ``not_attempted`` executions from its rows."""
 
     found: dict[str, dict[str, Mapping[str, Any]]] = {}
     for entry in entries:

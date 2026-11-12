@@ -14,7 +14,6 @@ attempts' raw detector outcomes say.
 
 from __future__ import annotations
 
-import copy
 import html
 import json
 import re
@@ -155,27 +154,6 @@ def _episode(
     return document
 
 
-def _legacy(document: dict[str, Any]) -> dict[str, Any]:
-    """Return the receipt as version 1 wrote it.
-
-    Its block is ``episode``, its client ``route`` and each placement's key
-    ``probe_key``.
-    """
-
-    names = {"evaluation": "episode", "driver": "route", "slot_key": "probe_key"}
-
-    def walk(value: Any) -> Any:
-        if isinstance(value, dict):
-            return {names.get(key, key): walk(item) for key, item in value.items()}
-        if isinstance(value, list):
-            return [walk(item) for item in value]
-        return value
-
-    legacy = walk(copy.deepcopy(document))
-    legacy["schema_version"] = "execution-receipt-v1"
-    return legacy
-
-
 def _write_item(execute: Path, tool: str, document: dict[str, Any]) -> None:
     scenario_id = document["package"]["id"]
     directory = _write_receipt(item_dir(execute, tool, scenario_id), document)
@@ -248,13 +226,6 @@ def test_only_an_explicit_false_delivery_withholds_the_verdict(
     held = withheld(document)
 
     assert (held.delivery if held is not None else None) == expected
-
-
-def test_a_v1_receipt_withholds_the_same_verdict() -> None:
-    assert withheld(_legacy(_episode("SCN-001"))).delivery == NOT_DELIVERED
-    assert withheld(_legacy(_episode("SCN-001", delivered=True))) is None
-    contradiction = withheld(_legacy(_episode("SCN-001", attempted=True)))
-    assert contradiction.delivery == DELIVERY_CONTRADICTORY
 
 
 @pytest.mark.parametrize(

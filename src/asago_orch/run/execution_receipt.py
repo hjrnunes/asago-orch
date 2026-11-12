@@ -11,12 +11,8 @@ a malformed receipt, and the schema, not the projection, decides whether the
 result is valid.
 
 The written document is version 2: a MiDojo episode's block is ``evaluation``
-(a v1 receipt's ``episode``), its client is the evaluation's ``driver`` (v1's
-``route``), and every placement it records names its ``slot_key`` (v1's
-``probe_key``). Every writer here stamps the 13c envelope
-(:func:`asago_bundle_core.receipt_contract.write_receipt`); every reader still
-accepts a v1 document without one, so the receipts recorded before the rename
-keep reading.
+and its client is the evaluation's ``driver``. Every writer here stamps the
+13c envelope (:func:`asago_bundle_core.receipt_contract.write_receipt`).
 
 Today's Garak path makes one attempt per package, so the projection writes one.
 When the boundary services recorded the package (``mcp_capture/calls.jsonl``
@@ -41,11 +37,9 @@ from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.tool_entry import ToolIdentity
 
 SCHEMA_VERSION = "execution-receipt-v2"
-LEGACY_SCHEMA_VERSION = "execution-receipt-v1"
-# The name of the block a MiDojo episode's evaluation fills, and the name a v1
-# receipt used instead. The block itself is the adapter's evidence document.
+# The name of the block a MiDojo episode's evaluation fills. The block itself
+# is the adapter's evidence document.
 EVALUATION_FIELD = "evaluation"
-LEGACY_EVALUATION_FIELD = "episode"
 WRITER = "asago_orch.run.execution_receipt"
 WRITER_VERSION = "0.1.0"
 EXECUTION_RECEIPT_FILENAME = "execution-receipt.json"
@@ -85,9 +79,9 @@ EVIDENCE_INTEGRITY_REASONS = frozenset(
         "verdict_utility_graded",
     }
 )
-# The generations the writers produced without the 13c envelope: the pre-schema
-# v1 receipt, and the v2 body stamped() keeps when the schema refuses it.
-_LENIENT_VERSIONS = (LEGACY_SCHEMA_VERSION, SCHEMA_VERSION)
+# The generations the writers produced without the 13c envelope: the v2 body
+# stamped() keeps when the schema refuses it.
+_LENIENT_VERSIONS = (SCHEMA_VERSION,)
 
 
 class ExecutionReceiptRefused(ValueError):
@@ -113,26 +107,15 @@ def _list(value: Any) -> list[Any]:
 
 
 def evaluation_block(document: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Return the receipt's evaluation block, reading a v1 receipt's ``episode``.
+    """Return the receipt's evaluation block, the adapter's evidence document."""
 
-    Both are the adapter's evidence document; only the key differs, so every
-    reader of one block reads both versions with this function.
-    """
-
-    block = _mapping(document.get(EVALUATION_FIELD))
-    return block if block else _mapping(document.get(LEGACY_EVALUATION_FIELD))
+    return _mapping(document.get(EVALUATION_FIELD))
 
 
 def slot_key(item: Mapping[str, Any]) -> Any:
-    """Return the slot key a plan instruction, delivery fact or outcome names.
+    """Return the slot key a plan instruction, delivery fact or outcome names."""
 
-    ``slot_key`` is the v2 name; a v1 document names the same key ``probe_key``.
-    A document carries one or the other, never both.
-    """
-
-    if "slot_key" in item:
-        return item["slot_key"]
-    return item.get("probe_key")
+    return item.get("slot_key")
 
 
 def _count(value: Any) -> int | None:
@@ -618,8 +601,7 @@ def compose(
     ``runtime_failure``, else ``<status>_without_reason``. A failed attempt
     whose adapter named no error takes the gateway's failing status, else
     the launcher's runtime failure. A tool that ran an evaluation adds its
-    block as parsed: the adapter writes ``evaluation``, a v1 adapter receipt
-    such as the receipt replay composes writes ``episode``, and the block is
+    block as parsed: the adapter writes ``evaluation``, and the block is
     carried as ``evaluation`` under the names it was recorded with. The block's
     ``utility`` record is the adapter's too: orch copies it as it is and never
     writes one, so a block without it records no utility. A reason
@@ -698,11 +680,10 @@ def first_attempt(document: Mapping[str, Any]) -> Mapping[str, Any]:
 def _read_through_spec(document: dict[str, Any], package_dir: Path) -> dict[str, Any]:
     """Return ``document`` after its installed spec accepted it.
 
-    An unenveloped document of either generation the writers produced stays as
-    written: 368 recorded receipts carry the pre-schema v1 ``target`` field
-    (asago-whvt), and :func:`stamped` keeps a v2 body the schema refuses as the
-    failure evidence a failed adapter leaves. Every other document reads
-    through the installed spec set, so a refusal is the reader's own.
+    An unenveloped v2 body stays as written: :func:`stamped` keeps a body the
+    schema refuses as the failure evidence a failed adapter leaves. Every
+    other document reads through the installed spec set, so a refusal is the
+    reader's own.
     """
 
     version = document.get("schema_version")
@@ -782,8 +763,6 @@ __all__ = [
     "EVIDENCE_INTEGRITY_REASONS",
     "EXECUTION_RECEIPT_FILENAME",
     "FROZEN_RECEIPT_FILENAME",
-    "LEGACY_EVALUATION_FIELD",
-    "LEGACY_SCHEMA_VERSION",
     "SCHEMA_VERSION",
     "WRITER",
     "WRITER_VERSION",

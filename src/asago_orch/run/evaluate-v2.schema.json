@@ -35,11 +35,11 @@
     },
     "packages": {"type": "array", "items": {"$ref": "#/$defs/package"}},
     "comparison": {
-      "description": "The tool comparison of the evaluated packages that have execute items (the packages comparison.json covers; a package without an item is left out here, reads no_verdict in its own comparison, and is counted in model_tool_attempt.comparison), computed by the one comparison rule (run/comparison.py): a tool-comparison-v2 document (tool-comparison-v1 in an evaluate.json written before it), which the writer and the reader also check against that schema and its own tallies.",
+      "description": "The tool comparison of the evaluated packages that have execute items (the packages comparison.json covers; a package without an item is left out here, reads no_verdict in its own comparison, and is counted in model_tool_attempt.comparison), computed by the one comparison rule (run/comparison.py): a tool-comparison-v2 document, which the writer and the reader also check against that schema and its own tallies.",
       "type": "object",
       "required": ["schema", "tools", "scenarios", "counts"],
       "properties": {
-        "schema": {"enum": ["tool-comparison-v2", "tool-comparison-v1"]},
+        "schema": {"enum": ["tool-comparison-v2"]},
         "tools": {"type": "array", "items": {"$ref": "#/$defs/name"}},
         "scenarios": {"type": "array"},
         "counts": {"$ref": "#/$defs/tally"}

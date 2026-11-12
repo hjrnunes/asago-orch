@@ -37,7 +37,7 @@ read from the episode orch kept for the runner
 as the MiDojo adapter computes it, is the receipt's ``bundle_digest``. An
 outcome's ``instruction_index`` counts the plan's tool-output instructions
 only; it maps to the plan as MiDojo's ``delivery_facts`` maps it (the same
-probe key, and a target tool that is the call's or none).
+slot key, and a target tool that is the call's or none).
 
 When an episode receipt cannot establish exactly what was emitted, the payload
 coverage is ``unknown``, with a reason, and there is no digest: missing
@@ -610,8 +610,8 @@ def _placement(
     else:
         sha = None
     if plan is None:
-        # The digest input keeps the v1 key so a receipt recorded before the
-        # rename digests the same, whichever name the outcome carries.
+        # The digest input keeps the plan's own key for the slot, so the same
+        # placement digests the same with and without the kept plan.
         return {
             "instruction_index": outcome["instruction_index"],
             "probe_key": slot_key(outcome),
@@ -896,7 +896,7 @@ def _gap(
             if slot_key(fact) != instruction.get("probe_key"):
                 return (
                     f"call {position} names instruction {interceptor_index} "
-                    "with another probe"
+                    "with another slot key"
                 )
             if fact.get("emitted") is None:
                 return f"call {position} did not report what it emitted"

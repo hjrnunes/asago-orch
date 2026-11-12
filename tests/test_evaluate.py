@@ -23,7 +23,6 @@ from asago_orch.run.evaluate import (
     COMPARISON_KEY,
     EVALUATE_FILENAME,
     EVALUATE_SCHEMA,
-    EVALUATE_SCHEMA_V1,
     INVENTORY_FIELDS,
     INVENTORY_KEY,
     MODEL_ATTEMPT_KEY,
@@ -412,69 +411,41 @@ def _inputs(ledger) -> dict[str, Path]:
     }
 
 
-def _v1(document: dict, scenario_ids: list[str]) -> dict:
-    """Return the evaluate v1 document a single-tool evaluate wrote."""
-
-    flat = {
-        "model_attempt": "not_executed",
-        "execution_status": None,
-        "judge": None,
-        "detector_outcomes": {},
-        "violation_class": None,
-        "receipt_sha256": None,
-    }
-    return {
-        "schema": EVALUATE_SCHEMA_V1,
-        "target": document["target"],
-        "inputs": document["inputs"],
-        "packages": [],
-        MODEL_ATTEMPT_KEY: {
-            "packages": len(scenario_ids),
-            "executed": 0,
-            "model_attempt": {"not_executed": len(scenario_ids)},
-            "violation_class": {},
-        },
-        ORACLE_CHECK_COUNTS_KEY: document[ORACLE_CHECK_COUNTS_KEY],
-        REPORT_KEY: document[REPORT_KEY],
-        INVENTORY_KEY: [
-            {"scenario_id": scenario_id, "scenario_kind": None, **flat}
-            for scenario_id in scenario_ids
-        ],
-    }
-
-
-def test_an_evaluate_v1_document_loads_and_reads_per_tool(tmp_path: Path) -> None:
+def test_current_findings_rereads_the_executions_per_tool(tmp_path: Path) -> None:
     ledger = _two_tool_run(tmp_path)
-    current = load_evaluation(ledger.stage_output_dir("evaluate"))
-    old = tmp_path / "old" / EVALUATE_FILENAME
-    old.parent.mkdir()
-    old.write_text(
-        json.dumps(_v1(current, ["SCN-001", "SCN-003", "SCN-004"])), encoding="utf-8"
-    )
+    document = load_evaluation(ledger.stage_output_dir("evaluate"))
 
-    document = load_evaluation(old)
     rows, attempts = current_findings(document, _inputs(ledger))
 
-    assert document["schema"] == EVALUATE_SCHEMA_V1
-    # The v1 document lists the packages; their executions are read per tool
-    # from the run's execute stage, as v2 records them.
-    assert rows == current[INVENTORY_KEY]
-    assert attempts == current[MODEL_ATTEMPT_KEY]
-    assert current_findings(current, _inputs(ledger)) == (
-        current[INVENTORY_KEY],
-        current[MODEL_ATTEMPT_KEY],
-    )
+    # The document lists the packages; their executions are read per tool
+    # from the run's execute stage, as the stage records them.
+    assert rows == document[INVENTORY_KEY]
+    assert attempts == document[MODEL_ATTEMPT_KEY]
 
 
-def test_an_evaluate_v1_document_keeps_its_own_package_list(tmp_path: Path) -> None:
+def test_current_findings_keeps_the_documents_own_package_list(
+    tmp_path: Path,
+) -> None:
     ledger = _two_tool_run(tmp_path)
-    current = load_evaluation(ledger.stage_output_dir("evaluate"))
+    document = load_evaluation(ledger.stage_output_dir("evaluate"))
+    trimmed = dict(document)
+    trimmed[INVENTORY_KEY] = [
+        row for row in document[INVENTORY_KEY] if row["scenario_id"] == "SCN-003"
+    ]
 
-    rows, attempts = current_findings(_v1(current, ["SCN-003"]), _inputs(ledger))
-    empty_rows, empty = current_findings(_v1(current, []), _inputs(ledger))
+    rows, attempts = current_findings(trimmed, _inputs(ledger))
+    empty_rows, empty = current_findings(
+        {
+            **trimmed,
+            INVENTORY_KEY: [],
+            MODEL_ATTEMPT_KEY: {"packages": 0, "by_tool": {}},
+        },
+        _inputs(ledger),
+    )
 
     assert [row["scenario_id"] for row in rows] == ["SCN-003"]
     assert attempts["packages"] == 1
+    # No package executed anything, so the document's zero counts stand.
     assert (empty_rows, empty["packages"], empty["by_tool"]) == ([], 0, {})
 
 

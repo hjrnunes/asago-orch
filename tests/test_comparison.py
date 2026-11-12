@@ -624,7 +624,7 @@ def test_read_comparison_recomputes_a_valid_stored_file(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "content",
-    ["not json", "[]", json.dumps({"schema": "tool-comparison-v1"})],
+    ["not json", "[]", json.dumps({"schema": "tool-comparison-v9"})],
 )
 def test_read_comparison_recomputes_when_the_file_is_not_valid(
     tmp_path: Path, content: str
