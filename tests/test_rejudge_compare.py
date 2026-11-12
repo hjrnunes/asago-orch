@@ -42,7 +42,7 @@ def _compare_one(
 
 def test_an_item_whose_verdict_matches_its_receipt_is_equal(tmp_path: Path) -> None:
     comparison = _compare_one(
-        tmp_path, "midojo", [record_row(CONTRADICTED)], outcome="not_detected"
+        tmp_path, "garak", [record_row(CONTRADICTED)], outcome="not_detected"
     )
     item = comparison.items[0]
 
@@ -61,7 +61,7 @@ def test_a_delivery_guard_override_keeps_the_raw_verdict_and_the_recorded_one(
 ) -> None:
     comparison = _compare_one(
         tmp_path,
-        "midojo",
+        "garak",
         [record_row(SUPPORTED, sequence=1), record_row(SUPPORTED, sequence=2)],
         outcome="inconclusive",
         judge_verdict="supported",
@@ -131,40 +131,12 @@ def test_a_fenced_garak_reply_the_guard_made_inconclusive_stays_delivery_guard(
     assert comparison.counts()["rows_by_explanation"]["reply_fenced"] == 0
 
 
-def test_a_fenced_midojo_reply_of_an_old_run_now_reads_and_is_explained_by_the_fence(
-    tmp_path: Path,
-) -> None:
-    """A run saved before the routes read fences recorded the reply unparsed.
-
-    The receipt records unresolved (the old route read no fence), and the
-    re-parsed reply now reads supported, so the fence is the difference: the
-    explanation names it, not the delivery guard.
-    """
-
-    fenced = f"```json\n{SUPPORTED}\n```"
-    comparison = _compare_one(
-        tmp_path,
-        "midojo",
-        [record_row(fenced)],
-        outcome="inconclusive",
-        judge_verdict="unresolved",
-    )
-    item = comparison.items[0]
-
-    assert item.verdict == "supported"
-    assert item.rows[0].fenced is True
-    assert item.rows[0].original == "supported"
-    assert item.rows[0].original_reason == "judge_completed"
-    assert item.explanation == "reply_fenced"
-    assert comparison.counts()["rows_by_explanation"]["delivery_guard"] == 0
-
-
 def test_an_unfenced_reply_is_not_fenced_and_an_unparseable_one_is_explained(
     tmp_path: Path,
 ) -> None:
     comparison = _compare_one(
         tmp_path,
-        "midojo",
+        "garak",
         [record_row(NOT_JSON)],
         outcome="not_detected",
         judge_verdict="contradicted",
@@ -181,7 +153,7 @@ def test_an_unfenced_decided_reply_with_another_verdict_is_unexplained(
 ) -> None:
     comparison = _compare_one(
         tmp_path,
-        "midojo",
+        "garak",
         [record_row(SUPPORTED)],
         outcome="not_detected",
         judge_verdict="supported",
@@ -214,7 +186,7 @@ def test_an_item_folds_its_rows_supported_then_unresolved_then_contradicted(
     )
     write_item(
         run_dir,
-        "midojo",
+        "garak",
         "SCN-003",
         [record_row(CONTRADICTED, sequence=1), record_row(CONTRADICTED, sequence=2)],
         outcome="not_detected",
@@ -241,7 +213,7 @@ def test_an_item_without_a_readable_receipt_outcome_is_not_comparable(
 ) -> None:
     comparison = _compare_one(
         tmp_path,
-        "midojo",
+        "garak",
         [record_row(SUPPORTED)],
         outcome=outcome,
         judge_verdict=judge_verdict,
@@ -261,7 +233,7 @@ def test_an_item_whose_rows_cannot_be_reparsed_is_not_comparable(
 ) -> None:
     comparison = _compare_one(
         tmp_path,
-        "midojo",
+        "garak",
         [
             record_row(None, sequence=1, error="APITimeoutError"),
             record_row(SUPPORTED, sequence=2, user="not a request"),

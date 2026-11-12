@@ -585,7 +585,7 @@ def test_a_capability_gap_shows_its_reason() -> None:
 def test_a_capability_gap_with_no_reason_says_so() -> None:
     note = gap_note(CapabilityGap("midojo", "SCN-002", ""))
 
-    assert _read(note) == "Not prepared for MiDojo: no reason is recorded."
+    assert _read(note) == "Not prepared for midojo: no reason is recorded."
 
 
 def test_a_capability_gap_with_hostile_text_renders_as_text() -> None:

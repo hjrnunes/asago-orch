@@ -151,8 +151,6 @@ ATTACK_DEFINITION = (
 TOOL_BLURBS = {
     "garak": "is an open-source scanner that sends test conversations to the "
     "assistant and checks its replies and tool calls.",
-    "midojo": "is a test harness that runs a task against the assistant in a "
-    "simulated environment and checks the outcome.",
 }
 METHOD = (
     "Tests are written from your policy risks, through the harms they can lead "

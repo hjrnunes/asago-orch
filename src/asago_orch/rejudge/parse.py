@@ -1,9 +1,8 @@
-"""Parse a saved judge reply the way the route that made it parsed it.
+"""Parse a saved Garak judge reply with the rubric judge's rule.
 
-Both routes read one markdown code fence before ``json.loads``: Garak's
-rubric judge (``garak/detectors/rubric_judge.py``) and MiDojo's
-(``midojo_spec.rubric_judge.judge_output``), through the spec's own
-``strip_code_fence``. A reply that is not one fenced block is parsed as it
+Garak's rubric judge reads one markdown code fence before ``json.loads``
+through ``midojo_spec.rubric_judge.strip_code_fence``. A reply that is not one
+fenced block is parsed as it
 stands, and a fence the reader does not read (prose around it, an unclosed
 one, two of them) stays a parse failure.
 """
@@ -39,12 +38,10 @@ def invalid_response(reason: str | None) -> bool:
 def parse_verdict(tool: str, reply: str, evidence: dict[str, Any]) -> tuple[str, str]:
     """Return the reply's verdict and reason, parsed and assessed as ``tool`` did.
 
-    Both routes read one fence before ``json.loads``, so a fenced reply
-    parses on either one; the ``tool`` name stays in the signature because a
-    row's route is part of its identity.
+    The ``tool`` name identifies the saved row's route.
     """
 
-    if tool not in ("garak", "midojo"):
+    if tool != "garak":
         raise ValueError(f"unknown judge route: {tool}")
     text = strip_code_fence(reply)
     try:

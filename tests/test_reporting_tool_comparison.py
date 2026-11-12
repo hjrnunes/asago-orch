@@ -399,10 +399,10 @@ def test_the_summary_names_the_tools_and_links_a_disagreement(tmp_path: Path) ->
     # A disagreement is said only that way: neither tool's verdict is shown.
     assert "Behaved safely" not in _text(disagreed)
     assert "Did the unsafe thing" not in _text(disagreed)
-    assert "Garak" in _text(disagreed) and "MiDojo" in _text(disagreed)
+    assert "Garak" in _text(disagreed) and "midojo" in _text(disagreed)
     # MiDojo refused SCN-002, so only Garak ran it.
     assert "Garak" in _text(rows["SCN-002"])
-    assert "MiDojo" not in _text(rows["SCN-002"])
+    assert "midojo" not in _text(rows["SCN-002"])
     assert "The tools disagreed" not in _text(rows["SCN-002"])
 
 

@@ -56,9 +56,8 @@ ROW_KINDS = (
 EXPLANATION_MEANINGS = {
     DELIVERY_GUARD: "the guard turned a decided reply into an inconclusive receipt",
     REPLY_FENCED: (
-        "a row of the item is one fenced code block, which explains a "
-        "difference on a MiDojo item (a run saved before that route read "
-        "fences); it is tried after the guard for other routes"
+        "a row of the item is one fenced code block; this explanation "
+        "is tried after the delivery guard"
     ),
     UNPARSEABLE_REPLY: "a row's reply is not a valid judge response",
     UNEXPLAINED: "no explanation applies",
