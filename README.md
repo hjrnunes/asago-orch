@@ -464,9 +464,10 @@ first stops the run with a message that names the setting, and
 Every orch-chosen port comes from that range: the gateway, the target, the
 twin, the MCP recording proxy and both model-relay legs. The configured
 `safe_gateway_port` (8321) and the target's own port stay outside every
-choice. One listener sits outside the range: a Garak item's
-`InjectionSpecProbe` interceptor binds an ephemeral loopback port, because
-Garak's run settings carry no interceptor port. The port closes with the run.
+choice. One listener orch does not choose or reserve: a Garak item's
+`InjectionSpecProbe` interceptor binds port 0 and takes the port the
+operating system assigns, because Garak's run settings carry no interceptor
+port. The port closes with the run.
 
 ## Commands
 
