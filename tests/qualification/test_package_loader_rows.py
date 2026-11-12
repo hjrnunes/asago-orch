@@ -269,7 +269,7 @@ def test_loader_row_walks_the_secret_metadata_and_usage_policy(
             )
 
     # The same walk covers authoring; the secret check runs before the closed
-    # v5 authoring-field check, so the message names the secret-bearing field.
+    # authoring-field check, so the message names the secret-bearing field.
     with pytest.raises(
         ArtifactPackageError,
         match="^manifest authoring contains secret-bearing metadata$",

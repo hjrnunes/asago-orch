@@ -142,7 +142,7 @@ def test_a_slot_that_names_a_controller_is_refused(tmp_path: Path) -> None:
     spec = yaml.safe_load(
         (data / "targets" / DECLARED / "runtime-spec.yaml").read_text(encoding="utf-8")
     )
-    # The pre-v3 single-writer spelling, which no spec states anymore.
+    # The single-writer spelling, which no spec states anymore.
     slot = spec["seed_slots"][0]
     slot.pop("writable_by")
     slot["controller"] = "third_party"

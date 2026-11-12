@@ -439,14 +439,12 @@ verdict, judge verdict or violation class from it, and its model attempt
 reads `failed`. A completed run reads as it always has. `counts` tallies the
 scenarios per agreement. No reader picks a winner when tools disagree.
 
-**The stimulus digest** (`run/stimulus_digest.py`, version 4) identifies what
+**The stimulus digest** (`run/stimulus_digest.py`, version 1) identifies what
 a tool sent: the first attempt's user turns (each turn's last user-role
 request `content`, in order) and every planted payload it emitted in a tool
-result on the response-injection path. Version 1 covered the user turns only;
-version 2 added the planted payloads; version 3 reads the seed slot an
-injection outcome names; version 4 digests the last user message of each
-turn, so Garak's cumulative prompt and MiDojo's new-message-only request of
-the same turns give the same digest. Receipts do not change.
+result on the response-injection path. It digests the last user message of
+each turn, so Garak's cumulative prompt and MiDojo's new-message-only request
+of the same turns give the same digest. Receipts do not change.
 
 - With nothing planted, the digest is the SHA-256 of the turns' canonical
   JSON. That holds for a receipt with no `episode`
@@ -642,10 +640,9 @@ tools that reached a verdict, when the verdicts' digest versions agree.
 
 The digest version and the payload coverage are separate: the version names
 the rule, the coverage whether the receipt let the rule see every payload.
-Every result orch computes today is version 4, and a `results.json` row
-written earlier may name 1, 2 or 3; a comparison of results of different
-versions is `not_comparable`, and its document is still valid (the schema
-accepts any version from 1). A `results.json` row written before
+Every result orch computes today is version 1; a comparison of results of
+different versions is `not_comparable`, and its document is still valid (the
+schema accepts any version from 1). A `results.json` row written before
 the version reads with neither field.
 The `evaluate` stage carries the same comparison, computed by the same code
 over the evaluated packages that have execute items (the packages

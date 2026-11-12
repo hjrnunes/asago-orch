@@ -732,7 +732,7 @@ def test_doctor_skips_garak_vectors_when_the_producer_lock_names_no_version(
 
 
 # Two versions whose vector files share their names but not their content.
-# The second version is synthetic: only v2 ships.
+# The second version is synthetic: only the current one ships.
 OTHER_VERSION = "tool-call-condition-v9"
 OTHER_EVALUATE = b'{"vectors": [1, 2, 4]}\n'
 OTHER_VALIDATE = b'{"vectors": [3, 5]}\n'
@@ -744,7 +744,7 @@ FIRST_ORDER = {
 }
 OTHER_FIRST = dict(reversed(list(FIRST_ORDER.items())))
 BOTH_ORDERS = pytest.mark.parametrize(
-    "locked", [FIRST_ORDER, OTHER_FIRST], ids=["v2-first", "v9-first"]
+    "locked", [FIRST_ORDER, OTHER_FIRST], ids=["current-first", "v9-first"]
 )
 
 
@@ -755,7 +755,7 @@ BOTH_ORDERS = pytest.mark.parametrize(
         (VERSION, EVALUATE, VALIDATE),
         (OTHER_VERSION, OTHER_EVALUATE, OTHER_VALIDATE),
     ],
-    ids=["v2", "v9"],
+    ids=["current", "v9"],
 )
 def test_the_lock_version_picks_its_own_vectors_in_either_lock_order(
     tmp_path: Path,

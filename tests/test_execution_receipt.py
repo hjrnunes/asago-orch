@@ -975,7 +975,7 @@ def test_an_error_the_adapter_named_is_kept(tmp_path: Path) -> None:
 
 def test_read_execution_receipt_returns_the_written_document(tmp_path: Path) -> None:
     assert read_execution_receipt(tmp_path) is None
-    # A body the v2 schema refuses is still readable as stamped() left it.
+    # A body the schema refuses is still readable as stamped() left it.
     written = stamped(
         project(
             _frozen(detectors=[{"detector": 3, "results": {"matched_calls": "0"}}]),

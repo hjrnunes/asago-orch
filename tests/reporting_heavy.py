@@ -16,7 +16,7 @@ the same tree and adds what the real runs have:
   criteria; each has paragraph examples, an explanation and prerequisites;
 - an Attack Flow file per hazard with three conditions per scenario and, for an
   attack test, three attack steps before the unsafe action;
-- policy coverage v2 with 47 risks whose control lists run to 60 or 8 controls
+- policy coverage with 47 risks whose control lists run to 60 or 8 controls
   (the AP3 klarna coverage has up to 60 and 381 in all);
 - Garak bundles shaped like the consumer writes them (a tool call, a reply and
   a sequential reply).
@@ -609,7 +609,7 @@ def _risks() -> tuple[list[dict[str, Any]], dict[str, list[str]]]:
 
 
 def _write_coverage(generate: Path, ids: list[str]) -> None:
-    """Write policy coverage v2 shaped like an AP3 airbnb run's, for *ids*.
+    """Write policy coverage shaped like an AP3 airbnb run's, for *ids*.
 
     Nine harms (six from risk cards, three from the use case), ten hazards (the
     last leads to two harms) and 115 risks, 50 of which reach scenarios. The

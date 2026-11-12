@@ -98,8 +98,7 @@ class PackageView:
 
         checks = self.checks
         return (
-            isinstance(checks, dict)
-            and checks.get("interface") == AUTHORING_INTERFACE
+            isinstance(checks, dict) and checks.get("interface") == AUTHORING_INTERFACE
         ) or has_canonical_prerequisites(self.prerequisites)
 
     @property

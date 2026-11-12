@@ -679,7 +679,8 @@ def test_evaluate_reports_execution_not_attempted_and_grounding_not_observed(
     path = ledger.stage_output_dir("evaluate") / EVALUATE_FILENAME
     document = read_json(path)
 
-    # The document is evaluate v2 and reads back through its schema check.
+    # The document is the evaluate document and reads back through its schema
+    # check.
     assert document["schema"] == EVALUATE_SCHEMA
     assert load_evaluation(path) == document
     assert document["target"] == DECLARED
@@ -775,7 +776,7 @@ def test_the_evaluate_schema_checks_a_declared_runs_document(tmp_path: Path) -> 
     path = ledger.stage_output_dir("evaluate") / EVALUATE_FILENAME
     document = read_json(path)
 
-    # A run-level execution record is not part of evaluate v2.
+    # A run-level execution record is not part of the evaluate document.
     path.write_text(
         json.dumps({**document, "execution": {"status": "not_attempted"}}),
         encoding="utf-8",

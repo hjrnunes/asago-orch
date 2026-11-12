@@ -793,7 +793,7 @@ def test_a_third_tool_runs_beside_garak(
     }
     assert changed["garak"] != changed[FAKE_TOOL]
 
-    # Evaluate v2 carries every tool's execution and the same comparison.
+    # Evaluate carries every tool's execution and the same comparison.
     evaluation = load_evaluation(run / "stages" / "evaluate" / "output")
     assert evaluation["comparison"] == comparison
     assert {p["scenario_id"]: p["comparison"] for p in evaluation["packages"]} == (
@@ -802,7 +802,7 @@ def test_a_third_tool_runs_beside_garak(
     # evaluate.json is written with sorted keys, so the tools compare as a set.
     assert all(set(p["executions"]) == set(TOOLS) for p in evaluation["packages"])
 
-    # Score v3 lists the three tools (score writes its keys sorted) and the
+    # Score lists the three tools (score writes its keys sorted) and the
     # same comparisons.
     score = json.loads(
         (run / "stages/score/output" / SCORE_FILENAME).read_text(encoding="utf-8")

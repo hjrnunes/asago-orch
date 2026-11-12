@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "evaluate-v1.schema.json",
-  "title": "Asago orch evaluate v2",
-  "description": "What the evaluate stage writes to evaluate/output/evaluate.json: what a run found without gold. Each package carries every tool's execution and the tools' comparison; the run carries the tool comparison of its packages (tool-comparison-v1, as execute's comparison.json; v1 before it).",
+  "title": "Asago orch evaluate v1",
+  "description": "What the evaluate stage writes to evaluate/output/evaluate.json: what a run found without gold. Each package carries every tool's execution and the tools' comparison; the run carries the tool comparison of its packages (tool-comparison-v1, as execute's comparison.json).",
   "type": "object",
   "additionalProperties": false,
   "required": [

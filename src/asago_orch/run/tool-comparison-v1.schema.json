@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "tool-comparison-v1.schema.json",
-  "title": "Asago orch tool comparison v2",
+  "title": "Asago orch tool comparison v1",
   "description": "What execute writes to execute/output/comparison.json: per scenario, each tool's outcome, its stimulus digest with the digest's version and whether the planted payloads it covers are known, and whether the tools that reached a verdict agree, with why they are not comparable when they are not. Derived only from the per-tool result records, so any reader can recompute it.",
   "type": "object",
   "additionalProperties": false,

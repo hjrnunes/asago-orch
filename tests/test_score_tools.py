@@ -1,4 +1,4 @@
-"""Score reports execution per tool and the tools' comparison (score v3).
+"""Score reports execution per tool and the tools' comparison.
 
 The tools come from the execute stage score reads (its manifest, or the old
 layout's receipts), never from the run record's selection. There is no

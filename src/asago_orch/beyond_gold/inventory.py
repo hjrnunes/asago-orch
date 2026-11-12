@@ -104,10 +104,10 @@ class ScoredRun:
     ``results`` holds each scenario's per-tool results in the execute stage's
     tool order, and ``agreements`` each scenario's tool comparison, both
     recomputed from the receipts. ``tools`` are the execute stage's tools in
-    its order: the evaluate comparison's for a v2 run, else the result records'.
-    ``not_attempted`` holds, per scenario, each tool's ``not_attempted``
-    execution from an evaluate v2 row: the one execution not read from a
-    receipt, because the run attempted none.
+    its order: the evaluate comparison's for a run with one, else the result
+    records'. ``not_attempted`` holds, per scenario, each tool's
+    ``not_attempted`` execution from an evaluate row: the one execution not
+    read from a receipt, because the run attempted none.
     """
 
     run_dir: Path
@@ -384,7 +384,7 @@ def tool_execution(
 def _not_attempted_execution(
     execution: Mapping[str, Any], claim_level: Any
 ) -> dict[str, Any]:
-    """Return a tool's execution the run never attempted, from its v2 row."""
+    """Return a tool's execution the run never attempted, from its row."""
 
     return {
         "status": NOT_ATTEMPTED,
@@ -433,8 +433,8 @@ def _executions(
 
     Both are read from the receipts through the result records, never from a
     recorded evaluate row. Every tool of the execute stage is listed, as
-    evaluate v2 lists them: a tool with no result for the package reads
-    not_executed, or not_attempted when its evaluate v2 row says the run
+    evaluate lists them: a tool with no result for the package reads
+    not_executed, or not_attempted when its evaluate row says the run
     attempted none.
     """
 

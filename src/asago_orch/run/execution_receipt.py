@@ -10,9 +10,10 @@ consumer's ``asago_bundle_core`` ships. The mapping is pure: it never raises on
 a malformed receipt, and the schema, not the projection, decides whether the
 result is valid.
 
-The written document is version 2: a MiDojo episode's block is ``evaluation``
-and its client is the evaluation's ``driver``. Every writer here stamps the
-13c envelope (:func:`asago_bundle_core.receipt_contract.write_receipt`).
+The written document is ``execution-receipt-v1``: a MiDojo episode's block is
+``evaluation`` and its client is the evaluation's ``driver``. Every writer here
+stamps the 13c envelope
+(:func:`asago_bundle_core.receipt_contract.write_receipt`).
 
 Today's Garak path makes one attempt per package, so the projection writes one.
 When the boundary services recorded the package (``mcp_capture/calls.jsonl``
@@ -420,7 +421,7 @@ def project(
     revision from ``service_revisions[tool.tool_id]``. A failed run that names
     no incomplete reason takes the launcher's ``runtime_failure_reason``, else
     its ``runtime_failure``, else ``<status>_without_reason``. The projection
-    returns the body; :func:`stamped` adds the v2 envelope when the document is
+    returns the body; :func:`stamped` adds the envelope when the document is
     written.
     """
 
@@ -735,7 +736,7 @@ def load_execution_receipt(
 def write_execution_receipt(package_dir: Path, *, tool: ToolIdentity) -> Path | None:
     """Write ``execution-receipt.json`` from the package's ``receipt.json``.
 
-    The document is the projection for ``tool``, stamped with the v2 envelope.
+    The document is the projection for ``tool``, stamped with the envelope.
 
     Return the written path, or None when there is no readable receipt.
     """
