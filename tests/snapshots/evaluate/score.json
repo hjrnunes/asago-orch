@@ -65,7 +65,7 @@
     },
     "executable": 4,
     "handoff_versions": [
-      "v2"
+      "v1"
     ],
     "operand_sources": {
       "argument": 0,
@@ -101,7 +101,7 @@
       "unavailable": 1
     },
     "scenarios": 4,
-    "schema": "v2",
+    "schema": "v1",
     "sources": {
       "runtime_context": "discover/output/runtime-context.json",
       "runtime_context_state": true,
@@ -809,7 +809,7 @@
       "author": "d043c62cc1e9e6b9a13536a04990f8548671738627b03abe2058e78dcbcdfc21",
       "discover": "90fa3d05b47ea4aa3964b8f5046563fbe43a5c1c8d085b29cf325fa3a42621c7",
       "execute": "d72d30dd1f06332e5ee9cf689dd4ca290674b2e6e4c95fc034cf347001b1c603",
-      "generate": "ea2e5762b6fc264af6b04968e15ee8acd69c567de71cc0f93a7708deb32e613c"
+      "generate": "2a825a17da31cc6813f3ee0e41e2df3d5e1dc69bc10e9969cea8778dc0c2bc71"
     }
   },
   "leakage": {

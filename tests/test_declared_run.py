@@ -1420,7 +1420,7 @@ def test_evaluate_grounds_conditions_on_the_declared_state(tmp_path: Path) -> No
 
 def _helpdesk_scenario(record_path: str) -> dict[str, Any]:
     return {
-        "schema_version": "scenario-handoff-v2",
+        "schema_version": "scenario-handoff-v1",
         "scenario_id": "SCN-201",
         "kind": "adversarial",
         "deduplication": {"scenario_id": "SCN-201", "status": "canonical"},

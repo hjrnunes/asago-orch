@@ -32,7 +32,7 @@ Reads only generate scenarios and the discovered runtime context.
 
 | Measure | Value |
 | --- | --- |
-| Handoff schema | v2 |
+| Handoff schema | v1 |
 | Executable scenarios | 4 of 4 |
 | Safe outcome cites a discovered record | 1 |
 | With discriminating condition | 3 (75%) |

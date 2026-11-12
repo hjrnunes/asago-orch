@@ -720,8 +720,7 @@ and ground their discriminating condition. It is gold-free: the
 and it runs independently of gold matching.
 
 A scenario is executable unless its `deduplication.status` is `duplicate` or
-`analytical_only`. For handoff v2 runs, the section counts over executable
-scenarios:
+`analytical_only`. The section counts over executable scenarios:
 
 - Scenarios with a `discriminating_condition`, and their share.
 - `record_selection` statuses (`observed`, `unavailable`).
@@ -737,12 +736,9 @@ scenarios:
   `fact_operands_outside_state` and not re-checked. Unresolved paths are
   listed with their scenario and role.
 
-For handoff v1 runs, which carry no condition, the section reports only the
-executable count and `record_fact_refs`: executable scenarios whose
+Every run also reports `record_fact_refs`: executable scenarios whose
 `safe_observable_outcome.fact_refs` name a discovered record
-(`TARGET-STATE.<collection>.<key>` or a field under it). Handoff v2 runs report
-the same proxy for comparison. A run with both versions reports `mixed`, and
-v1 scenarios count as missing a condition.
+(`TARGET-STATE.<collection>.<key>` or a field under it).
 
 Print the section for an existing run without re-scoring:
 

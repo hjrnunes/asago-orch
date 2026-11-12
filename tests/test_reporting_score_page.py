@@ -506,7 +506,7 @@ def test_grounding_rows_without_a_condition_section_are_the_baseline_rows() -> N
 
 def test_grounding_rows_with_a_condition_section_add_the_condition_measures() -> None:
     report = {
-        "schema": "scenario-handoff-v2",
+        "schema": "scenario-handoff-v1",
         "scenarios": 4,
         "executable": 4,
         "record_fact_refs": 2,
