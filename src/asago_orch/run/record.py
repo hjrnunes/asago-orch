@@ -425,7 +425,9 @@ def read_run(path: Path) -> dict[str, Any]:
         raise RunRecordError("run document must be a JSON object")
     if document.get("schema_version") != RUN_SCHEMA_VERSION:
         raise RunRecordError(
-            f"unsupported run schema version: {document.get('schema_version')!r}"
+            f"{target}: unsupported run schema version "
+            f"{document.get('schema_version')!r}; this reader reads "
+            f"run schema version {RUN_SCHEMA_VERSION}"
         )
     return document
 
