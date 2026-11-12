@@ -1488,7 +1488,7 @@ def test_a_target_on_the_safe_gateway_port_is_refused(
 
 def test_rejects_an_unsupported_version(tmp_path: Path) -> None:
     with pytest.raises(ConfigError, match="unsupported configuration version"):
-        load_config(_write(tmp_path, MINIMAL.replace("version: 1", "version: 2")))
+        load_config(_write(tmp_path, MINIMAL.replace("version: 1", "version: 9")))
 
 
 def test_rejects_a_missing_producer(tmp_path: Path) -> None:
