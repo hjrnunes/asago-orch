@@ -38,6 +38,7 @@ from asago_orch.beyond_gold import write_beyond_gold
 from asago_orch.reporting import ReportInputs, render_reports
 from asago_orch.reporting.results import RESULTS_SCHEMA, load_results
 from asago_orch.run import RunRunner
+from asago_orch.run.execute_layout import make_manifest, write_manifest
 from asago_orch.run.report_results import build_report_results
 from asago_orch.run.score import SCORE_HTML, SCORE_MARKDOWN, make_score_runner
 from asago_orch.twin_pairing import PairingError
@@ -93,6 +94,24 @@ def _record(
     path.write_text(json.dumps(document), encoding="utf-8")
 
 
+def _migrate_execute(output: Path) -> None:
+    """Put the test writer's scenario directories under their named tool."""
+
+    scenarios = sorted(path.name for path in output.iterdir() if path.is_dir())
+    tool_dir = output / "garak"
+    tool_dir.mkdir(exist_ok=True)
+    for scenario_id in scenarios:
+        (output / scenario_id).rename(tool_dir / scenario_id)
+    write_manifest(
+        output,
+        make_manifest(
+            ("garak",),
+            scenarios,
+            {("garak", scenario_id): "run" for scenario_id in scenarios},
+        ),
+    )
+
+
 def _field(page: str, label: str) -> str | None:
     """Return the value the first header item or field of *label* shows."""
 
@@ -125,8 +144,10 @@ def _safe_and_twin(tmp_path: Path, use_case: str) -> tuple[Path, Path]:
     write_component_tree(runs / "safe")
     run_tree(runs, "safe", {"SCN-001": package()})
     _record(runs / "safe", use_case, revision=REVISION)
+    _migrate_execute(runs / "safe/stages/execute/output")
     run_tree(runs, "twin", {"SCN-001": VIOLATED}, twin=True)
     _record(runs / "twin", TWIN_OF[use_case], UNSAFE)
+    _migrate_execute(runs / "twin/stages/execute/output")
     return runs / "safe", runs / "twin"
 
 
@@ -181,6 +202,7 @@ def test_pages_name_the_use_case_from_run_json_whatever_the_results(
     write_component_tree(run)
     run_tree(tmp_path / "runs", "safe", {"SCN-001": package()})
     _record(run, use_case)
+    _migrate_execute(run / "stages/execute/output")
     path = tmp_path / "results.json"
     if results == "unreadable":
         path.write_text("{", encoding="utf-8")
@@ -237,6 +259,11 @@ def _score(tmp_path: Path, use_case: str) -> Path:
         use_case={"id": bundle.key},
         target={"id": bundle.target.key},
     )
+
+    def write_execute(output: Path) -> None:
+        _write_execute(output)
+        _migrate_execute(output)
+
     RunRunner(
         config,
         ledger,
@@ -245,7 +272,7 @@ def _score(tmp_path: Path, use_case: str) -> Path:
             "discover": _writer(_write_discover),
             "generate": _writer(_write_generate_with_coverage),
             "author": _writer(_write_author),
-            "execute": _writer(_write_execute),
+            "execute": _writer(write_execute),
             **_evaluation_stages(config, bundle),
             "score": make_score_runner(
                 config, bundle, command_runner=_fake_probe_runner([])
@@ -366,6 +393,7 @@ def _tree(
 
     run = run_tree(tmp_path / "runs", run_id, {"A": result}, target=target)
     _record(run, use_case, target)
+    _migrate_execute(run / "stages/execute/output")
     return run
 
 
