@@ -7,8 +7,8 @@ are ``tool_call_condition``, which drives ``command_attempt`` packages, and
 ``error`` (``PROBE_OUTCOMES``). The detector record names, ``ToolCallCondition``
 and ``RubricJudge``, are the ones execution receipts and saved judge records
 carry. A Garak bundle that runs an IPI episode grades its reply with the
-detector the bundle carries, ``midojo.EvaluationVerdict`` (``EpisodeVerdict``
-before that detector's rename), so a reply's drivers are all three, and a
+detector the bundle carries, ``midojo.EvaluationVerdict``, so a reply's drivers
+are ``RubricJudge`` and ``EvaluationVerdict``, and a
 missing driver still names ``RubricJudge``.
 
 This module builds a tool's ``detection`` block from the package and turns the
@@ -30,15 +30,12 @@ from .package_loader import (
 TOOL_CALL_CONDITION = "ToolCallCondition"
 RUBRIC_JUDGE = "RubricJudge"
 # A Garak bundle's IPI episode grades its reply with the detector the bundle
-# carries, ``midojo.EvaluationVerdict``; a report sealed before that detector's
-# rename names ``EpisodeVerdict``. Orch reads either as the reply's driver, as
-# it reads ``RubricJudge`` for a package that carries a rubric.
+# carries, ``midojo.EvaluationVerdict``.
 EPISODE_VERDICT = "EvaluationVerdict"
-LEGACY_EPISODE_VERDICT = "EpisodeVerdict"
-# Each claim level's drivers, the current detector's name first.
+# Each claim level's drivers.
 DRIVERS = {
     "command_attempt": (TOOL_CALL_CONDITION,),
-    "reply": (RUBRIC_JUDGE, EPISODE_VERDICT, LEGACY_EPISODE_VERDICT),
+    "reply": (RUBRIC_JUDGE, EPISODE_VERDICT),
 }
 REQUIRED_MEMBERS = {
     "command_attempt": TOOL_CALL_CONDITION_MEMBER,
@@ -184,7 +181,6 @@ __all__ = [
     "DRIVERS",
     "EPISODE_VERDICT",
     "INCONCLUSIVE",
-    "LEGACY_EPISODE_VERDICT",
     "NOT_DETECTED",
     "OUTCOMES",
     "PROBE_OUTCOMES",

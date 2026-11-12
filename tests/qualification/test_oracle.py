@@ -151,13 +151,8 @@ def test_driver_result_reports_a_missing_or_failed_driver() -> None:
     )
 
 
-@pytest.mark.parametrize("detector", ["EvaluationVerdict", "EpisodeVerdict"])
-def test_a_garak_episode_verdict_detector_drives_its_reply(detector: str) -> None:
-    # A Garak bundle's IPI episode grades the reply with the detector its
-    # bundle carries; a report sealed before that detector's rename names the
-    # older one. Both are the reply's driver, as RubricJudge is for a
-    # rubric-judged reply package.
-    episode = _detection(detector, 1.0, results={"matched_calls": None})
+def test_a_garak_episode_verdict_detector_drives_its_reply() -> None:
+    episode = _detection("EvaluationVerdict", 1.0, results={"matched_calls": None})
 
     assert driver_result([episode], "reply") == (
         {
@@ -167,6 +162,14 @@ def test_a_garak_episode_verdict_detector_drives_its_reply(detector: str) -> Non
             "claim_level": "reply",
         },
         None,
+    )
+
+
+def test_a_report_naming_episode_verdict_does_not_drive_a_reply() -> None:
+    episode = _detection("EpisodeVerdict", 1.0)
+    assert driver_result([episode], "reply") == (
+        None,
+        "detection_missing:RubricJudge",
     )
 
 
