@@ -1104,7 +1104,7 @@ def _unsupported_version() -> dict[str, Any]:
 
 
 def _unknown_requirement() -> dict[str, Any]:
-    return _denied(_garak_receipt(), requires=["execution-receipt-v3"])
+    return _denied(_garak_receipt(), requires=["execution-receipt-v9"])
 
 
 def _unknown_field() -> dict[str, Any]:
