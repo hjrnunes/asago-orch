@@ -17,7 +17,7 @@ import re
 from pathlib import Path
 
 import pytest
-from artifact_package_builder import V4, V5, V5_AUTHORING, write_artifact_package
+from artifact_package_builder import V5, V5_AUTHORING, V9, write_artifact_package
 
 from asago_orch.qualification.package_loader import (
     ArtifactPackageError,
@@ -34,16 +34,6 @@ _MEMBERS = {
     "prerequisites.json": b"[]\n",
     "tool_call_condition.json": b'{\n  "comparisons": []\n}\n',
     "inputs.json": b'{"runtime_contract":{},"inventory":{}}\n',
-}
-# Members only a v4 package may hold, one of each retired kind.
-_RETIRED = {
-    "source-hashes.json": b"{}\n",
-    "authoring/ledger.json": b"[]\n",
-    "authoring/reviews.json": b"[]\n",
-    "authoring/transformations.json": b"[]\n",
-    "authoring/01-call1.prompt": b"prompt\n",
-    "authoring/09-plan_review.raw": b"raw\n",
-    "authoring/100-artifact_review.json": b"{}\n",
 }
 
 
@@ -129,13 +119,15 @@ def test_loader_refuses_a_consumer_written_package_tampered_after_publication(
         load_artifact_package(root)
 
 
-def test_loader_refuses_a_v4_package_naming_the_version(tmp_path: Path) -> None:
+def test_loader_refuses_a_package_naming_an_unsupported_version(
+    tmp_path: Path,
+) -> None:
     root = tmp_path / "package"
-    write_artifact_package(root, _MEMBERS | _RETIRED, schema_version=V4)
+    write_artifact_package(root, _MEMBERS, schema_version=V9)
 
     with pytest.raises(
         ArtifactPackageError,
-        match="^unsupported artifact package schema version: artifact-package-v4$",
+        match="^unsupported artifact package schema version: artifact-package-v9$",
     ):
         load_artifact_package(root)
 

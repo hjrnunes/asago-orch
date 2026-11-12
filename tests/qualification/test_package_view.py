@@ -138,7 +138,6 @@ def test_runtime_contract_is_the_manifest_capabilities_when_no_member_declares_o
     ("checks", "prerequisites", "expected"),
     [
         ({"interface": "artifact-authoring-v2"}, [], True),
-        ({"interface": "artifact-authoring-v1"}, [CANONICAL], True),
         ({}, [{**CANONICAL, "source": "setup"}], False),
         ([], [], False),
     ],
