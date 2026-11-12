@@ -9,10 +9,8 @@ from typing import Any
 
 # One item directory per tool and scenario holds the judge records the
 # consumer left: the judge service's record under ``judge_service/`` and the
-# Garak report's rubric judge notes under ``generation_capture/``. MiDojo
-# stays listed: recorded runs hold its items, and a re-judge reads runs that
-# predate the tool's removal.
-RUN_TOOLS = ("garak", "midojo")
+# Garak report's rubric judge notes under ``generation_capture/``.
+RUN_TOOLS = ("garak",)
 
 VERDICT_SCHEMA = "rejudge-verdict-v1"
 AGREEMENT_SCHEMA = "rejudge-agreement-v1"
@@ -29,9 +27,7 @@ NO_REPLY = "no_reply"
 UNREADABLE_REQUEST = "unreadable_request"
 NOT_COMPARABLE = "not_comparable"
 
-# The only explanations a difference can carry; the reader tries a fenced
-# row on a MiDojo item first, then the guard, then a fenced row on any
-# route, then an unparseable reply (see ``compare``).
+# The explanations a differing item can carry.
 DELIVERY_GUARD = "delivery_guard"
 REPLY_FENCED = "reply_fenced"
 UNPARSEABLE_REPLY = "unparseable_reply"

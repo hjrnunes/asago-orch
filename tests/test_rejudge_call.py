@@ -179,7 +179,7 @@ def _runs(tmp_path: Path) -> Path:
     runs = tmp_path / "runs"
     write_item(
         runs / "run-1",
-        "midojo",
+        "garak",
         "SCN-001",
         [record_row(SUPPORTED, sequence=0)],
         outcome="detected",
@@ -202,7 +202,7 @@ def _one_exchange(tmp_path: Path) -> None:
 
     write_item(
         tmp_path / "runs" / "run-1",
-        "midojo",
+        "garak",
         "SCN-001",
         [record_row(SUPPORTED, sequence=0)],
         outcome="detected",
@@ -280,8 +280,8 @@ def test_agreement_gains_the_verdict_table_and_per_item_agreement(
         for item in agreement["judged_items"]
     ]
     assert judged == [
-        ("SCN-005", "supported", "supported", True),
         ("SCN-001", "supported", "supported", True),
+        ("SCN-005", "supported", "supported", True),
     ]
 
 
@@ -292,7 +292,7 @@ def test_an_item_with_an_unanswered_row_has_no_new_verdict(
 
     write_item(
         tmp_path / "runs" / "run-1",
-        "midojo",
+        "garak",
         "SCN-001",
         [
             record_row(UNRESOLVED, sequence=0, ask=1),
@@ -330,7 +330,7 @@ def test_an_item_with_a_supported_row_and_an_unanswered_row_is_supported(
 
     write_item(
         tmp_path / "runs" / "run-1",
-        "midojo",
+        "garak",
         "SCN-001",
         [
             record_row(SUPPORTED, sequence=0, ask=1),
@@ -414,7 +414,7 @@ def test_a_judge_run_reports_the_new_judges_results(
     assert "Items with both verdicts: 2; they agree: 0; they differ: 2." in report
     assert "| Run | Tool | Scenario | Original | New |" in report
     assert "| run-1 | garak | SCN-005 | supported | contradicted |" in report
-    assert "| run-1 | midojo | SCN-001 | supported | contradicted |" in report
+    assert "| run-1 | garak | SCN-001 | supported | contradicted |" in report
     assert "### Failed rows" not in report
     assert (
         "## Agreement\n\n"

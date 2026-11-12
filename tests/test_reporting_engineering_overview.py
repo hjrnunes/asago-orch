@@ -393,9 +393,9 @@ def test_each_tool_adapts_on_its_own_so_a_run_with_two_gets_a_funnel_per_tool(
 
     assert [(f.key, f.label) for f in funnels] == [
         ("attack-garak", "Attack tests · Garak"),
-        ("attack-midojo", "Attack tests · MiDojo"),
+        ("attack-midojo", "Attack tests · midojo"),
         ("everyday-garak", "Everyday checks · Garak"),
-        ("everyday-midojo", "Everyday checks · MiDojo"),
+        ("everyday-midojo", "Everyday checks · midojo"),
     ]
     # Garak adapted SCN-001 and refused SCN-002; MiDojo adapted both.
     assert _values(page, "attack-garak")["adapted.out"] == 1
@@ -984,7 +984,7 @@ def test_a_scenario_several_tools_prepared_has_one_filter_value_for_the_set(
     table = scenario_table(load_backbone(inputs), None)
 
     assert _rows(table)["SCN-001"]["tool"] == "garak+midojo"
-    assert "garak+midojo=Garak + MiDojo" in _filter_values(table)["tool"]
+    assert "garak+midojo=Garak + midojo" in _filter_values(table)["tool"]
 
 
 def test_the_execution_cell_says_what_the_run_found(tmp_path: Path) -> None:

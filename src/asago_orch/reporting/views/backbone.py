@@ -53,7 +53,7 @@ DEVELOPER = "developer"
 RESULTS_LABEL = "Results from the current orchestration (preliminary)"
 USE_CASE = "From your use case"
 USE_CASE_NODE = "from-use-case"
-TOOL_NAMES = {"garak": "Garak", "midojo": "MiDojo"}
+TOOL_NAMES = {"garak": "Garak"}
 # Scenario kind -> the label a reader sees and its chip tone.
 KINDS = {
     "adversarial": ("Attack test", "violet"),

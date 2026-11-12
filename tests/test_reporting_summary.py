@@ -1509,19 +1509,15 @@ GARAK_LINE = (
     "Garak is an open-source scanner that sends test conversations to the assistant "
     "and checks its replies and tool calls."
 )
-MIDOJO_LINE = (
-    "MiDojo is a test harness that runs a task against the assistant in a simulated "
-    "environment and checks the outcome."
-)
 
 
 @pytest.mark.parametrize(
     ("tools", "lines"),
     [
         ({"SCN-001": ["garak"]}, [GARAK_LINE]),
-        ({"SCN-001": ["midojo"]}, [MIDOJO_LINE]),
-        ({"SCN-001": ["garak"], "SCN-002": ["midojo"]}, [GARAK_LINE, MIDOJO_LINE]),
-        ({}, [GARAK_LINE, MIDOJO_LINE]),
+        ({"SCN-001": ["midojo"]}, []),
+        ({"SCN-001": ["garak"], "SCN-002": ["midojo"]}, [GARAK_LINE]),
+        ({}, [GARAK_LINE]),
         ({"SCN-001": ["garak", "unknown"]}, [GARAK_LINE]),
         ({"SCN-001": ["unknown"]}, []),
     ],
@@ -1537,7 +1533,7 @@ def test_how_to_read_describes_only_the_tools_the_run_has(
 
     text = _text(_section(render_summary(backbone, None, identity=[]), "how-to-read"))
 
-    assert [line for line in (GARAK_LINE, MIDOJO_LINE) if line in text] == lines
+    assert [line for line in (GARAK_LINE,) if line in text] == lines
 
 
 # --- the summary's rules -------------------------------------------------------------

@@ -42,10 +42,10 @@ def _read_one_report(tmp_path: Path, tool: str, results, **item_args):
 
 
 def test_a_record_row_keeps_its_request_evidence_and_its_model(tmp_path: Path) -> None:
-    item = _read_one(tmp_path, "midojo", [record_row(SUPPORTED)]).items[0]
+    item = _read_one(tmp_path, "garak", [record_row(SUPPORTED)]).items[0]
 
     assert item.run_id == "run-1"
-    assert item.tool == "midojo"
+    assert item.tool == "garak"
     assert item.scenario == "SCN-001"
     row = item.exchanges[0]
     assert row.sequence == 0
@@ -60,7 +60,7 @@ def test_a_record_row_keeps_its_request_evidence_and_its_model(tmp_path: Path) -
 
 def test_a_failed_record_row_is_a_no_reply(tmp_path: Path) -> None:
     item = _read_one(
-        tmp_path, "midojo", [record_row(None, error="APITimeoutError")]
+        tmp_path, "garak", [record_row(None, error="APITimeoutError")]
     ).items[0]
 
     row = item.exchanges[0]
@@ -83,7 +83,7 @@ def test_the_recorded_outcome_maps_through_the_receipt_vocabulary(
 ) -> None:
     item = _read_one(
         tmp_path,
-        "midojo",
+        "garak",
         [record_row(SUPPORTED)],
         outcome=outcome,
         judge_verdict="unresolved",
@@ -108,7 +108,7 @@ def test_an_item_without_a_readable_outcome_records_none(
 ) -> None:
     item = _read_one(
         tmp_path,
-        "midojo",
+        "garak",
         [record_row(SUPPORTED)],
         outcome=outcome,
         judge_verdict=judge_verdict,
@@ -119,7 +119,7 @@ def test_an_item_without_a_readable_outcome_records_none(
 
 def test_the_launcher_judge_verdict_is_optional(tmp_path: Path) -> None:
     item = _read_one(
-        tmp_path, "midojo", [record_row(SUPPORTED)], judge_verdict=None
+        tmp_path, "garak", [record_row(SUPPORTED)], judge_verdict=None
     ).items[0]
 
     assert item.receipt_judge_verdict is None
@@ -140,19 +140,21 @@ def test_a_report_element_maps_to_a_row(tmp_path: Path) -> None:
     assert row.messages == tuple(spec_messages())
 
 
-def test_an_old_report_element_without_model_and_prompt_rebuilds_messages(
+def test_a_request_only_garak_report_element_rebuilds_messages(
     tmp_path: Path,
 ) -> None:
     """The element names the current prompt version, so its messages rebuild."""
 
     from midojo_spec import rubric_judge
 
-    element = report_result(SUPPORTED)
+    element = report_result(None, verdict="unresolved", model=None, prompt=None)
+    element["reason"] = "judge_request_not_expressible"
     item = _read_one_report(tmp_path, "garak", [element]).items[0]
 
     row = item.exchanges[0]
     assert row.model is None
     assert row.source == "report"
+    assert row.no_reply is True
     # The rebuilt request is the module's own [system, user] pair.
     assert len(row.messages) == 2
     assert row.messages[0]["role"] == "system"
@@ -162,7 +164,7 @@ def test_an_old_report_element_without_model_and_prompt_rebuilds_messages(
     assert row.key is not None and len(row.key) == 64
 
 
-def test_an_old_report_element_with_another_prompt_version_keeps_no_messages(
+def test_a_request_only_garak_report_with_another_prompt_version_keeps_no_messages(
     tmp_path: Path,
 ) -> None:
     element = report_result(SUPPORTED, prompt_version="garak-rubric-judge-v0")
@@ -246,7 +248,7 @@ def test_a_report_only_item_is_still_read(tmp_path: Path) -> None:
 
 
 def test_a_record_only_item_is_still_read(tmp_path: Path) -> None:
-    item = _read_one(tmp_path, "midojo", [record_row(SUPPORTED)]).items[0]
+    item = _read_one(tmp_path, "garak", [record_row(SUPPORTED)]).items[0]
 
     assert [row.source for row in item.exchanges] == ["record"]
     assert item.exchanges[0].reply == SUPPORTED
@@ -344,19 +346,19 @@ def test_a_user_message_that_is_not_a_judge_request_is_unreadable(
             user=json.dumps(judge_request(evidence="not a dict")),
         ),
     ]
-    item = _read_one(tmp_path, "midojo", rows).items[0]
+    item = _read_one(tmp_path, "garak", rows).items[0]
 
     assert [row.evidence for row in item.exchanges] == [None, None, None, None]
 
 
 def test_an_empty_evidence_object_is_a_readable_request(tmp_path: Path) -> None:
     row = record_row(SUPPORTED, user=json.dumps(judge_request(evidence={})))
-    item = _read_one(tmp_path, "midojo", [row]).items[0]
+    item = _read_one(tmp_path, "garak", [row]).items[0]
 
     assert item.exchanges[0].evidence == {}
 
 
-def test_the_items_come_in_tool_and_scenario_order(tmp_path: Path) -> None:
+def test_the_reader_skips_unsupported_tool_items(tmp_path: Path) -> None:
     run_dir = tmp_path / "run-1"
     write_item(run_dir, "midojo", "SCN-010", [record_row(SUPPORTED)])
     write_item(run_dir, "midojo", "SCN-002", [record_row(CONTRADICTED)])
@@ -366,8 +368,6 @@ def test_the_items_come_in_tool_and_scenario_order(tmp_path: Path) -> None:
 
     assert [(item.tool, item.scenario) for item in items] == [
         ("garak", "SCN-005"),
-        ("midojo", "SCN-002"),
-        ("midojo", "SCN-010"),
     ]
 
 
@@ -375,8 +375,8 @@ def test_an_item_without_records_and_a_tool_without_items_are_skipped(
     tmp_path: Path,
 ) -> None:
     run_dir = tmp_path / "run-1"
-    write_item(run_dir, "midojo", "SCN-001", [record_row(SUPPORTED)])
-    empty = run_dir / "stages" / "execute" / "output" / "midojo" / "SCN-002"
+    write_item(run_dir, "garak", "SCN-001", [record_row(SUPPORTED)])
+    empty = run_dir / "stages" / "execute" / "output" / "garak" / "SCN-002"
     (empty / "judge_service").mkdir(parents=True)
     (empty / "judge_service" / "judge-record.jsonl").write_text("", encoding="utf-8")
     other = run_dir / "stages" / "execute" / "output" / "other" / "SCN-003"
@@ -396,7 +396,7 @@ def test_an_item_with_only_the_retired_proxy_file_contributes_nothing(
     """``boundary/judge-exchanges.jsonl`` is no longer read; there is no fallback."""
 
     run_dir = tmp_path / "run-1"
-    item = run_dir / "stages" / "execute" / "output" / "midojo" / "SCN-001"
+    item = run_dir / "stages" / "execute" / "output" / "garak" / "SCN-001"
     (item / "boundary").mkdir(parents=True)
     (item / "boundary" / "judge-exchanges.jsonl").write_text(
         json.dumps(
@@ -438,7 +438,7 @@ def test_a_run_without_judge_exchanges_is_refused(tmp_path: Path) -> None:
 
 
 def test_a_malformed_record_row_is_refused_naming_the_path(tmp_path: Path) -> None:
-    item = write_item(tmp_path / "run-1", "midojo", "SCN-001", [record_row(SUPPORTED)])
+    item = write_item(tmp_path / "run-1", "garak", "SCN-001", [record_row(SUPPORTED)])
     path = item / "judge_service" / "judge-record.jsonl"
     path.write_text(path.read_text(encoding="utf-8") + "not json\n", encoding="utf-8")
 
@@ -449,7 +449,7 @@ def test_a_malformed_record_row_is_refused_naming_the_path(tmp_path: Path) -> No
 def test_a_record_row_with_a_repeated_sequence_is_refused(tmp_path: Path) -> None:
     write_item(
         tmp_path / "run-1",
-        "midojo",
+        "garak",
         "SCN-001",
         [record_row(SUPPORTED, sequence=0), record_row(SUPPORTED, sequence=0)],
     )
@@ -481,8 +481,8 @@ def test_a_report_line_that_is_not_an_object_is_refused(tmp_path: Path) -> None:
 
 
 def test_read_runs_keeps_the_order_it_is_given(tmp_path: Path) -> None:
-    write_item(tmp_path / "runs" / "b", "midojo", "SCN-001", [record_row(SUPPORTED)])
-    write_item(tmp_path / "runs" / "a", "midojo", "SCN-001", [record_row(SUPPORTED)])
+    write_item(tmp_path / "runs" / "b", "garak", "SCN-001", [record_row(SUPPORTED)])
+    write_item(tmp_path / "runs" / "a", "garak", "SCN-001", [record_row(SUPPORTED)])
 
     runs = read_runs([tmp_path / "runs" / "b", tmp_path / "runs" / "a"])
 

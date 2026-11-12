@@ -25,14 +25,14 @@ def _comparison(tmp_path: Path):
     runs = tmp_path / "runs"
     write_item(
         runs / "run-1",
-        "midojo",
+        "garak",
         "SCN-001",
         [record_row(SUPPORTED, sequence=0)],
         outcome="detected",
     )
     write_item(
         runs / "run-1",
-        "midojo",
+        "garak",
         "SCN-002",
         [record_row(SUPPORTED, sequence=0)],
         outcome="inconclusive",
@@ -98,7 +98,7 @@ def test_fenced_replies_carry_the_flag_and_both_routes_read_the_fence(
     )
     write_item(
         runs / "run-1",
-        "midojo",
+        "garak",
         "SCN-002",
         [record_row(fenced(SUPPORTED), sequence=0)],
         outcome="detected",
@@ -106,7 +106,7 @@ def test_fenced_replies_carry_the_flag_and_both_routes_read_the_fence(
     )
     write_item(
         runs / "run-1",
-        "midojo",
+        "garak",
         "SCN-003",
         [record_row(SUPPORTED, sequence=0)],
         outcome="detected",
@@ -205,7 +205,7 @@ def test_an_unexplained_difference_is_named_in_its_own_section(
     runs = tmp_path / "runs"
     write_item(
         runs / "run-1",
-        "midojo",
+        "garak",
         "SCN-001",
         [record_row(SUPPORTED, sequence=0)],
         outcome="not_detected",
@@ -280,7 +280,7 @@ def test_the_failures_are_counted_most_frequent_first_and_escaped(
     runs = tmp_path / "runs"
     write_item(
         runs / "run-1",
-        "midojo",
+        "garak",
         "SCN-001",
         [record_row(SUPPORTED, sequence=number) for number in range(0, 4)],
         outcome="detected",
@@ -327,7 +327,7 @@ def test_at_most_ten_failure_messages_are_listed(tmp_path: Path) -> None:
     runs = tmp_path / "runs"
     write_item(
         runs / "run-1",
-        "midojo",
+        "garak",
         "SCN-001",
         [record_row(SUPPORTED, sequence=number) for number in range(0, 11)],
         outcome="detected",
@@ -361,7 +361,7 @@ def test_fifty_differing_items_are_listed_and_the_rest_point_at_agreement_json(
     for number in range(52):
         write_item(
             runs / "run-1",
-            "midojo",
+            "garak",
             f"SCN-{number:03d}",
             [record_row(SUPPORTED, sequence=0)],
             outcome="detected",

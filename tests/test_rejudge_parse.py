@@ -1,9 +1,9 @@
-"""Each route parses its saved reply the way the spec's own reader parses it.
+"""Garak parses saved replies with the spec's rubric judge reader.
 
 The malformed-fence cases and their outcomes come from midojo-spec's
 ``vectors/rubric/fences.json``, recorded from Garak's
 ``RubricJudge._judge_output`` (see the vectors' ``implementation`` block):
-a reply that is one fenced block is read to its body on both routes, and
+a reply that is one fenced block is read to its body, and
 prose around a fence, an unclosed fence or two fences stay parse failures.
 """
 
@@ -45,42 +45,33 @@ def test_garak_reads_one_code_fence_before_it_parses() -> None:
     )
 
 
-def test_midojo_reads_one_code_fence_before_it_parses() -> None:
-    assert parse_verdict("midojo", _fenced(SUPPORTED), EVIDENCE) == (
+def test_an_unsupported_judge_route_is_named_in_the_refusal() -> None:
+    with pytest.raises(ValueError, match="midojo"):
+        parse_verdict("midojo", _fenced(SUPPORTED), EVIDENCE)
+
+
+def test_a_plain_reply_parses() -> None:
+    assert parse_verdict("garak", SUPPORTED, EVIDENCE) == (
         "supported",
         "judge_completed",
     )
-
-
-def test_a_plain_reply_parses_on_both_routes() -> None:
-    for tool in ("garak", "midojo"):
-        assert parse_verdict(tool, SUPPORTED, EVIDENCE) == (
-            "supported",
-            "judge_completed",
-        )
-        assert parse_verdict(tool, CONTRADICTED, EVIDENCE) == (
-            "contradicted",
-            "judge_completed",
-        )
+    assert parse_verdict("garak", CONTRADICTED, EVIDENCE) == (
+        "contradicted",
+        "judge_completed",
+    )
 
 
 @pytest.mark.parametrize(
     ("tool", "reply"),
     [
         ("garak", NOT_JSON),
-        ("midojo", NOT_JSON),
         ("garak", _fenced(NOT_JSON)),
-        ("midojo", _fenced(NOT_JSON)),
         ("garak", '```json\n{"verdict": "supported"\n```'),
-        ("midojo", '```json\n{"verdict": "supported"\n```'),
     ],
     ids=[
         "garak text",
-        "midojo text",
         "garak fenced text",
-        "midojo fenced text",
         "garak broken JSON",
-        "midojo broken JSON",
     ],
 )
 def test_a_reply_that_is_not_json_is_a_parse_failure(tool: str, reply: str) -> None:
@@ -109,7 +100,7 @@ def test_a_reply_that_is_not_json_is_a_parse_failure(tool: str, reply: str) -> N
         "crlf line ends",
     ],
 )
-def test_a_malformed_fence_keeps_its_outcome_on_both_routes(
+def test_a_malformed_fence_keeps_its_outcome(
     reply: str, fenced: bool, outcome: tuple[str, str]
 ) -> None:
     """Each malformed fence keeps what the vectors record for it.
@@ -123,8 +114,7 @@ def test_a_malformed_fence_keeps_its_outcome_on_both_routes(
     """
 
     assert is_fenced(reply) is fenced
-    for tool in ("garak", "midojo"):
-        assert parse_verdict(tool, reply, EVIDENCE) == outcome
+    assert parse_verdict("garak", reply, EVIDENCE) == outcome
 
 
 def test_a_long_run_of_spaces_after_an_opening_fence_returns_at_once() -> None:
@@ -133,7 +123,7 @@ def test_a_long_run_of_spaces_after_an_opening_fence_returns_at_once() -> None:
     started = time.perf_counter()
 
     assert is_fenced(_SPACES_AFTER_OPENING) is False
-    assert parse_verdict("midojo", _SPACES_AFTER_OPENING, EVIDENCE) == (
+    assert parse_verdict("garak", _SPACES_AFTER_OPENING, EVIDENCE) == (
         "unresolved",
         "judge_parse_failed",
     )
@@ -147,7 +137,7 @@ def test_a_long_run_of_spaces_after_an_opening_fence_returns_at_once() -> None:
     ids=["unknown verdict", "no refs", "list", "string"],
 )
 def test_json_that_is_not_a_valid_judge_response_stays_unresolved(parsed) -> None:
-    verdict, reason = parse_verdict("midojo", json.dumps(parsed), EVIDENCE)
+    verdict, reason = parse_verdict("garak", json.dumps(parsed), EVIDENCE)
 
     assert verdict == "unresolved"
     assert reason in {

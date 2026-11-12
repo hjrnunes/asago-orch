@@ -202,9 +202,9 @@ def _report_key(element: dict[str, Any], request: Any) -> str | None:
 
     The row's ``key`` and the digest the record rows match on are the same
     value: the sha256 of the user message the model read, which a
-    ``midojo.judge-exchange.v1`` row holds as ``request_sha256``. A newer
-    report carries the messages under ``prompt``; an older one leaves only
-    the request, whose serialised form is the text Garak sent.
+    ``midojo.judge-exchange.v1`` row holds as ``request_sha256``. Garak's
+    rubric judge report can hold a request-only row when it could not express
+    a judge request; the serialised request is the text Garak would send.
     """
 
     prompt = element.get("prompt")
@@ -221,10 +221,10 @@ def _report_messages(
 ) -> tuple[dict[str, Any], ...]:
     """Return the messages the element was sent, or () when they cannot be known.
 
-    A newer report carries them under ``prompt``. An older one can rebuild
-    them from its request only when the element's ``prompt_version`` is the
-    module's current one, because the system prompt belongs to the version;
-    otherwise the row keeps no messages, and a later judge is not sent it.
+    A report with ``prompt`` carries the messages directly. Garak's
+    request-only row can rebuild them when its ``prompt_version`` equals the
+    rubric judge's current version; otherwise the row keeps no messages,
+    and a later judge is not sent it.
     """
 
     prompt = element.get("prompt")

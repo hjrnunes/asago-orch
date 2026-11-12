@@ -1,6 +1,6 @@
 """Send each saved judge request to a new judge, within the caps and the cache.
 
-The original judge request is Garak's and MiDojo's, and every field in it is a
+The saved judge request is Garak's, and every field in it is a
 constant of the judge client: temperature 0, a 512-token cap, JSON mode and no
 thinking. A model profile's temperature and token settings describe the
 target, so this module never reads them. It builds the body with

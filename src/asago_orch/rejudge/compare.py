@@ -131,7 +131,7 @@ def _compare_item(item: Item) -> ItemResult:
     equal = comparable and item.receipt_verdict == verdict
     explanation = None
     if comparable and not equal:
-        explanation = _explain(item.tool, item.receipt_verdict, verdict, rows)
+        explanation = _explain(item.receipt_verdict, verdict, rows)
     return ItemResult(
         item=item,
         rows=rows,
@@ -154,22 +154,16 @@ def _row_result(item: Item, exchange: Exchange) -> RowResult:
 
 
 def _explain(
-    tool: str,
     recorded: str | None,
     verdict: str | None,
     rows: tuple[RowResult, ...],
 ) -> str:
     """Return the first explanation that applies to a differing item.
 
-    A fenced row explains a difference on a MiDojo item first, because that
-    route did not read fences when such a run was saved. Otherwise the guard
-    comes next, and then a fenced row on any route, so a Garak item whose
-    guard turned a decided reply into an inconclusive receipt keeps that
-    explanation even when its reply is fenced.
+    A guard that turned a decided reply inconclusive wins over a fence.
+    Otherwise a fenced row explains a difference before an unparseable reply.
     """
 
-    if tool == "midojo" and any(row.fenced for row in rows):
-        return REPLY_FENCED
     if recorded == UNRESOLVED and verdict in (SUPPORTED, CONTRADICTED):
         return DELIVERY_GUARD
     if any(row.fenced for row in rows):
