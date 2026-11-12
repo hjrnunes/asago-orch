@@ -26,7 +26,7 @@ def _runs(tmp_path: Path) -> Path:
     runs = tmp_path / "runs"
     write_item(
         runs / "run-1",
-        "midojo",
+        "garak",
         "SCN-001",
         [record_row(SUPPORTED, sequence=0)],
         outcome="detected",
@@ -119,7 +119,7 @@ def test_rejudge_exits_1_when_a_difference_is_unexplained(tmp_path: Path) -> Non
     runs = tmp_path / "runs"
     write_item(
         runs / "run-1",
-        "midojo",
+        "garak",
         "SCN-001",
         [record_row(SUPPORTED, sequence=0)],
         outcome="not_detected",

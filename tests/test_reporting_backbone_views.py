@@ -635,5 +635,5 @@ def test_an_unknown_audience_is_refused(view) -> None:
 
 def test_tool_names_follow_the_summary_vocabulary() -> None:
     assert tool_name("garak") == "Garak"
-    assert tool_name("midojo") == "MiDojo"
+    assert tool_name("midojo") == "midojo"
     assert tool_name("promptfoo") == "promptfoo"
