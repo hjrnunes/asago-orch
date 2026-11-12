@@ -72,7 +72,6 @@ from asago_orch.qualification.tool_entry import (
 )
 from asago_orch.run.adapt import (
     BUNDLE_MANIFEST,
-    EPISODE_MANIFEST,
     EXIT_CAPABILITY_GAP,
     GAP_FILENAME,
     INJECTION_SPEC_MANIFEST,
@@ -128,9 +127,8 @@ TARGET_GATEWAY_TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")
 TARGET_GATEWAY_PROVIDER_TYPE = "remote::vllm"
 TARGET_GATEWAY_TOKEN_PARAM = "max_tokens"
 # The files a compiled template holds: a tool bundle's manifest, or the
-# package document under the name an earlier MiDojo adapter's compile wrote,
-# or the one it wrote before the rename.
-TEMPLATE_MANIFESTS = (BUNDLE_MANIFEST, INJECTION_SPEC_MANIFEST, EPISODE_MANIFEST)
+# package document a MiDojo adapter's compile wrote.
+TEMPLATE_MANIFESTS = (BUNDLE_MANIFEST, INJECTION_SPEC_MANIFEST)
 # The failure reason of an item that never started because its tool's
 # model-request budget was spent.
 MODEL_CAP_REASON = "model_request_cap"

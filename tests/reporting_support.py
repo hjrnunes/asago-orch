@@ -820,29 +820,23 @@ def midojo_bundle_files(
     *,
     reply: bool,
     sequential: bool = False,
-    legacy: bool = False,
-    name: str = "episode.json",
 ) -> dict[str, Any]:
     """Return the parsed files of a compiled MiDojo episode (synthetic).
 
     The shape follows the consumer's ``asago-bundle-midojo`` compile
     (``injection_spec_compile.py`` and ``injection_spec.py``): the package
-    document is the package envelope (``asago-midojo-package-v1``) and names
-    the package, its claim level and delivery, the MiDojo revision it needs,
-    and each seed item's placement; its ``episode`` is MiDojo's v1 document,
-    holding the user turns, the injection plan (one ``tool_output``
-    instruction per seed item, into the carrier's structured result through a
-    record selector), the security check, no environment, the ``unmanaged``
-    runtime, an empty verifiers list, the host interception and the allowed
-    tools with their write dispositions. ``legacy`` writes the v0 wrapper
-    (``midojo-episode-v2``) the consumer wrote before the envelope, which kept
-    the verifiers, the interception and the tools at the top level. ``name``
-    keys the document: ``injection-spec.json`` as the compile writes it now,
-    ``episode.json`` as a package compiled before the rename keeps it. A
-    reply's check is MiDojo's builtin ``reply_judge`` (the judge's question as
-    its claim, a rubric with the episode's turns and the judged ones); a tool
-    call's is MiDojo's builtin ``tool_call_condition`` (the condition object
-    itself). A sequential episode sends two turns.
+    document is the package envelope (``asago-midojo-package-v1``) in
+    ``injection-spec.json`` and names the package, its claim level and
+    delivery, the MiDojo revision it needs, and each seed item's placement;
+    its ``episode`` is MiDojo's v1 document, holding the user turns, the
+    injection plan (one ``tool_output`` instruction per seed item, into the
+    carrier's structured result through a record selector), the security
+    check, no environment, the ``unmanaged`` runtime, an empty verifiers
+    list, the host interception and the allowed tools with their write
+    dispositions. A reply's check is MiDojo's builtin ``reply_judge`` (the
+    judge's question as its claim, a rubric with the episode's turns and the
+    judged ones); a tool call's is MiDojo's builtin ``tool_call_condition``
+    (the condition object itself). A sequential episode sends two turns.
     """
 
     turns = (
@@ -940,20 +934,12 @@ def midojo_bundle_files(
         "user_task_id": None,
         "injection_task_id": None,
     }
-    if legacy:
-        document = {
-            **package,
-            "schema_version": "midojo-episode-v2",
-            **scope,
-            "episode": episode,
-        }
-    else:
-        document = {
-            **package,
-            "schema_version": "asago-midojo-package-v1",
-            "episode": {"schema_version": "midojo-episode-v1", **episode, **scope},
-        }
-    return {name: document}
+    document = {
+        **package,
+        "schema_version": "asago-midojo-package-v1",
+        "episode": {"schema_version": "midojo-injection-spec-v1", **episode, **scope},
+    }
+    return {"injection-spec.json": document}
 
 
 def _write_adapt(output: Path, ids: list[str], with_midojo: bool = False) -> None:
