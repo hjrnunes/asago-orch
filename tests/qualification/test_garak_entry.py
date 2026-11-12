@@ -365,6 +365,58 @@ def test_parse_passes_the_revisions_and_the_records(
     ]
 
 
+def _parsed_with_report(
+    tmp_path: Path, notes: dict[str, Any], receipt: dict[str, Any]
+) -> dict[str, Any]:
+    """Parse a prepared bundle whose report's final attempt holds ``notes``."""
+
+    entry = _bundled(tmp_path, _Runner(receipt=json.dumps(receipt)))
+    reports = entry.bundle_dir / "reports"
+    reports.mkdir()
+    (reports / "SCN-001.report.jsonl").write_text(
+        json.dumps({"entry_type": "attempt", "status": 2, "notes": notes}) + "\n",
+        encoding="utf-8",
+    )
+    records = tmp_path / "records"
+    records.mkdir()
+    return entry.parse(tmp_path / "out.json", records=records)
+
+
+def test_a_report_sealing_evaluation_trace_is_read_for_the_checks(
+    tmp_path: Path,
+) -> None:
+    document = _parsed_with_report(
+        tmp_path, {"evaluation_trace": {"snapshot": {}}}, _receipt()
+    )
+
+    assert document["execution_status"] == "completed"
+    assert document["incomplete_reason"] is None
+
+
+def test_a_report_sealing_only_episode_trace_fails_the_receipt(
+    tmp_path: Path,
+) -> None:
+    document = _parsed_with_report(
+        tmp_path, {"episode_trace": {"snapshot": {}}}, _receipt()
+    )
+
+    assert document["execution_status"] == "failed"
+    assert document["incomplete_reason"] == (
+        "the report seals its trace under episode_trace; "
+        "the pinned probe writes evaluation_trace"
+    )
+
+
+def test_a_report_sealing_no_trace_records_nothing_and_passes(
+    tmp_path: Path,
+) -> None:
+    document = _parsed_with_report(tmp_path, {}, _receipt())
+
+    assert document["execution_status"] == "completed"
+    assert document["incomplete_reason"] is None
+    assert not (tmp_path / "records" / "boundary" / "delivery-checks.json").exists()
+
+
 def _receipt(**changes: Any) -> dict[str, Any]:
     attempt: dict[str, Any] = {
         "generation": {"response_status": "completed", "error_type": None},
@@ -913,11 +965,10 @@ def _template_with_judge_turns(
     return template
 
 
-@pytest.mark.parametrize("key", ["injection_spec", "episode"])
 def test_a_template_compiled_for_other_judged_turns_is_refused_before_garak_starts(
-    tmp_path: Path, key: str
+    tmp_path: Path,
 ) -> None:
-    template = _template_with_judge_turns(tmp_path, "all", key=key)
+    template = _template_with_judge_turns(tmp_path, "all")
     runner = _Runner()
     entry = replace(_entry(tmp_path, runner), template=template, judge_turns="final")
 
@@ -925,6 +976,22 @@ def test_a_template_compiled_for_other_judged_turns_is_refused_before_garak_star
         entry.prepare(Path("/pkg"), port=9001, run={})
 
     # Neither the adapter's instantiate nor Garak ran.
+    assert runner.calls == []
+
+
+def test_a_template_whose_episode_carries_no_injection_spec_is_refused(
+    tmp_path: Path,
+) -> None:
+    # A source entry from before the rename holds its spec under ``episode``.
+    template = _template_with_judge_turns(tmp_path, "all", key="episode")
+    runner = _Runner()
+    entry = replace(_entry(tmp_path, runner), template=template, judge_turns="final")
+
+    with pytest.raises(
+        AdapterFailed, match="episode 0 holds no injection_spec mapping"
+    ):
+        entry.prepare(Path("/pkg"), port=9001, run={})
+
     assert runner.calls == []
 
 
