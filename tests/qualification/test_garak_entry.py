@@ -1079,7 +1079,7 @@ def test_a_command_template_takes_any_judged_turns(tmp_path: Path) -> None:
     assert [argv[1] for argv, _ in runner.calls] == ["instantiate"]
 
 
-def test_a_template_without_a_requires_list_is_an_adapter_failure(
+def test_a_template_without_a_values_required_list_is_an_adapter_failure(
     tmp_path: Path,
 ) -> None:
     template = tmp_path / "SCN-1"
@@ -1095,7 +1095,7 @@ def test_a_template_without_a_requires_list_is_an_adapter_failure(
         template=template,
     )
 
-    with pytest.raises(AdapterFailed, match="names no requires list"):
+    with pytest.raises(AdapterFailed, match="names no values_required list"):
         entry.requires(Path("/pkg"))
 
 
