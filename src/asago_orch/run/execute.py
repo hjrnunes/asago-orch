@@ -128,8 +128,8 @@ TARGET_GATEWAY_TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")
 TARGET_GATEWAY_PROVIDER_TYPE = "remote::vllm"
 TARGET_GATEWAY_TOKEN_PARAM = "max_tokens"
 # The files a compiled template holds: a tool bundle's manifest, or the
-# package document under the name its compile writes now or the one it wrote
-# before the rename.
+# package document under the name an earlier MiDojo adapter's compile wrote,
+# or the one it wrote before the rename.
 TEMPLATE_MANIFESTS = (BUNDLE_MANIFEST, INJECTION_SPEC_MANIFEST, EPISODE_MANIFEST)
 # The failure reason of an item that never started because its tool's
 # model-request budget was spent.
@@ -1339,8 +1339,8 @@ def _slot_source(tool: Tool, plan: _ItemPlan) -> str | None:
     """Return what holds an item's ``{tool_python}`` command, or None.
 
     With adapt, the template's ``tool-bundle`` commands decide, by the rule
-    ``fill_tool_python`` applies; a MiDojo episode always runs in MiDojo's
-    interpreter. Without adapt the launcher compiles each
+    ``fill_tool_python`` applies; a compiled episode document always runs in
+    its tool's interpreter. Without adapt the launcher compiles each
     template, so the tool's registration says whether that command runs the
     slot; a tool with no entry is left to the launcher's own error.
     """
@@ -1352,7 +1352,7 @@ def _slot_source(tool: Tool, plan: _ItemPlan) -> str | None:
             return None
         return "the command its adapter compiles" if needed else None
     if compiled_document_path(plan.template) is not None:
-        # MiDojo's episode runner runs in MiDojo's interpreter.
+        # A compiled episode document runs in its tool's interpreter.
         return f"the episode runner of {plan.template}"
     try:
         manifest = read_manifest(plan.template)

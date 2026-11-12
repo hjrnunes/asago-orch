@@ -8,15 +8,16 @@ package supplies everything scenario-specific: the scenario ID, the
 observation level, the judge and any permitted state-creating
 setup. See ``frozen_live_dispatch.derive_route_policy``.
 
-A reply MiDojo item's grading asks the consumer's judge service: the
-launcher starts it on loopback once the boundary relays run, pointed at the
-judge relay leg with its placeholder key, gives the episode runner its URL and
-token in the environment alone, and stops it when the item ends
-(``judge_service.JudgeService``). So does a
-Garak reply item whose executed bundle declares the consumer's IPI episode
+A reply item's grading asks the consumer's judge service when its executed
+bundle declares the consumer's IPI episode
 template (``garak-ipi-episode``): that bundle runs a MiDojo episode, which
-asks the service. The service is the Garak adapter's, whatever tool runs the
-item, and it records each model request it makes in its own JSONL file beside
+asks the service. The
+launcher starts it on loopback once the boundary relays run, pointed at the
+judge relay leg with its placeholder key, gives the run its URL and
+token in the environment alone, and stops it when the item ends
+(``judge_service.JudgeService``). The service is the Garak adapter's,
+whatever tool runs the item, and it records each model request it makes in
+its own JSONL file beside
 its log. The bundle's manifest decides, not the package's delivery,
 because the adapt stage compiles the template the item runs. A judge orch
 approved separately from the target (``--judge-profile`` with
@@ -25,8 +26,8 @@ profile's model; without the three flags the target's profile judges, as it
 always has. A service that does not listen leaves the item incomplete
 without running it (``judge_service_unavailable``,
 :func:`_judge_service_unavailable`). The item's
-run-phase timeout allows three asks of the service per grading, MiDojo's
-most (``judge_service.judge_wait_seconds``). The shared model relay meter
+run-phase timeout allows three asks of the service per grading
+(``judge_service.judge_wait_seconds``). The shared model relay meter
 enforces the run's model request cap on both legs.
 
 Preflight-only mode and live execution share a pure pre-service validator for
@@ -144,13 +145,10 @@ PARSED_RECEIPT = "adapter-receipt.json"
 RECORDED_RECEIPT = "adapter-receipt-recorded.json"
 # The reason of a run whose concrete bundle names another package's digest.
 BUNDLE_DIGEST_MISMATCH = "bundle_package_digest_mismatch"
-# The incomplete reason of a reply MiDojo item whose judge service never listened.
+# The incomplete reason of a reply item whose judge service never listened.
 JUDGE_SERVICE_UNAVAILABLE = "judge_service_unavailable"
 # Garak's OpenAI-compatible judge client reads its key from this variable.
 JUDGE_CLIENT_KEY_ENV = "OPENAICOMPATIBLE_API_KEY"
-# How many ports the run reserves for a tool's host interceptor, in the order
-# the tool binds them: the first that stays free, then its retries.
-INTERCEPTOR_PORT_CANDIDATES = 3
 # The per-item record of which model each boundary leg names, written before
 # the boundary starts. It holds no key and no URL.
 MODEL_IDENTITY_PATH = "boundary/model-identity.json"
@@ -166,8 +164,8 @@ def _judge_wait(tool: str, route: Any, *, episode: bool = False) -> float:
     """Return how long the item's run may wait for the judge service; 0 without one.
 
     The run is allowed three asks of the service per grading, each waiting
-    up to the episode's ``timeout_seconds`` (``judge_service.judge_wait_seconds``,
-    which says when MiDojo asks each time).
+    up to the episode's ``timeout_seconds``
+    (``judge_service.judge_wait_seconds``).
     """
 
     if not judges_through_service(tool, route.observation_level, episode=episode):
@@ -733,8 +731,8 @@ def _check_seed_step(
 
     Orch seeds no target: a target's endpoint block names no seed step, so the
     target starts plain. A planted item's tool places its seed through
-    MiDojo's host interceptor (Garak runs that interceptor in its probe), as
-    does a MiDojo item's, so those need no seed step; a package carrying a
+    MiDojo's host interceptor (Garak runs that interceptor in its probe), so
+    it needs no seed step; a package carrying a
     seed that no tool places has no way in.
     """
 
@@ -1069,8 +1067,6 @@ class _LiveRunCapture:
     generated = False
     # Counts the judge completions the relay forwarded; None leaves the tool's count.
     judge_requests: Callable[[], int] | None = None
-    # The judge service a reply MiDojo item's grading asks; None otherwise.
-    judge_service: JudgeEndpoint | None = None
     # Whether the executed bundle is the consumer's IPI episode, whose episode
     # asks the judge service; None falls back to the package's delivery, the
     # surrogate a caller that cannot compile the template gets.
@@ -1078,9 +1074,6 @@ class _LiveRunCapture:
     # A loopback port the tool serves on, when the launcher fixed one; None
     # reserves a free port when the entry asks for ``service_port``.
     service_port: int | None = None
-    # The ports a MiDojo item's host interceptor may bind, in order, once the
-    # entry asks for ``interceptor_ports``; None reserves them on first use.
-    interceptor_ports: list[int] | None = None
 
     def __init__(
         self,
@@ -1099,7 +1092,6 @@ class _LiveRunCapture:
         # Drops the MCP proxy's records so far: those of the setup calls.
         self.discard_tool_calls = discard_tool_calls
         self.judge_requests = judge_requests
-        self.judge_service = judge_service
         self.boundary = boundary
         self.package = validation.package
         self.package_dir = Path(args.package)
@@ -1221,7 +1213,6 @@ class _LiveRunCapture:
                 judge_runtime_facts=_judge_facts(request.detection),
                 judge_turns=self.route.judge_turns,
                 service_port=lambda: self._service_port(used),
-                interceptor_ports=lambda: self._interceptor_ports(used),
             ),
         )
 
@@ -1229,8 +1220,8 @@ class _LiveRunCapture:
         """Return the one port an item's service binds: the first free choice, kept.
 
         ``values_for`` reads a value again for every caller that wants it, so
-        the choice is cached like ``_interceptor_ports``: every reader sees
-        one port, and a second read reserves nothing and reports nothing new.
+        the choice is cached: every reader sees one port, and a second read
+        reserves nothing and reports nothing new.
         """
 
         if self.service_port is None:
@@ -1238,22 +1229,6 @@ class _LiveRunCapture:
                 excluded={port for port in used if port is not None}
             )
         return self.service_port
-
-    def _interceptor_ports(self, used: set[int]) -> list[int]:
-        """Return the ports a MiDojo item's host interceptor may bind, in order.
-
-        Each comes from the range in force, less every port the run already
-        uses and the candidates before it. The runner binds the first that
-        stays free; the others are its retry candidates.
-        """
-
-        if self.interceptor_ports is None:
-            taken = {port for port in used if port is not None}
-            chosen: list[int] = []
-            for _ in range(INTERCEPTOR_PORT_CANDIDATES):
-                chosen.append(select_free_port(excluded={*taken, *chosen}))
-            self.interceptor_ports = chosen
-        return list(self.interceptor_ports)
 
     def _environment(self) -> dict[str, str]:
         key = _gateway_credentials(self.boundary, self.profile)["OPENAI_API_KEY"]
@@ -1356,16 +1331,10 @@ class _LiveRunCapture:
     ) -> None:
         """Count at the relay's judge leg the judge requests the receipt leaves null.
 
-        MiDojo's receipt carries no judge request count, so a reply receipt's
+        A reply episode's receipt carries no judge request count, so its
         ``judge.request_count`` is null; the judge completions the relay
         forwarded are the run's, and the receipt's. A receipt that carries its
-        own count (Garak's, from its report notes) keeps it. The judge service
-        also counts the model requests it sent, in each answer's
-        ``details.request_count`` in the sealed grade; when the grade holds
-        that count, the capture index records it beside the relay's
-        (``judge_request_counts``), so a difference shows. The relay's count
-        stays the receipt's either way: it also sees a request whose answer
-        MiDojo never recorded.
+        own count (Garak's, from its report notes) keeps it.
         """
 
         if self.judge_requests is None:
@@ -1374,21 +1343,14 @@ class _LiveRunCapture:
         first = attempts[0] if isinstance(attempts, list) and attempts else None
         judge = first.get("judge") if isinstance(first, dict) else None
         if isinstance(judge, dict) and judge.get("request_count") is None:
-            relay = evidence["judge_request_count"] = self.judge_requests()
-            service = getattr(self.entry, "judge_service_request_count", None)
-            if service is not None and self.judge_service is not None:
-                self.generation_capture["judge_request_counts"] = {
-                    "judge_relay": relay,
-                    "judge_service": service(),
-                }
+            evidence["judge_request_count"] = self.judge_requests()
 
     def _check_bundle_digest(self, bundle: Path) -> None:
         """Fail the run before the tool starts when the bundle is another package's.
 
-        The ``package_digest`` the concrete bundle names (its
-        ``tool-bundle`` manifest, or a MiDojo injection spec's
-        ``injection-spec.json``, through the entry's ``bundled_package_digest``)
-        must be the digest of
+        The ``package_digest`` the concrete bundle names — its ``tool-bundle``
+        manifest, or the compiled document an entry reads through its
+        ``bundled_package_digest`` — must be the digest of
         the package the launcher loaded and verified; a template compiled
         from another package, or from an older copy of this one, fails with
         ``bundle_package_digest_mismatch``. The capture index keeps
@@ -1438,8 +1400,8 @@ class _LiveRunCapture:
         """Write ``execution-receipt.json`` for the finished package.
 
         After the boundary services wrote their records, the entry parses the
-        tool's output again with them (MiDojo's, whose adapter parses once,
-        checks its first receipt against them); the launcher's receipt
+        tool's output again with them, checking its first receipt against
+        them; the launcher's receipt
         supplies the execution status. A package whose run never reached the
         tool is projected from the launcher's receipt.
         """
@@ -1624,7 +1586,7 @@ def _service_revisions(args: argparse.Namespace, request: Any) -> dict[str, Any]
 def _judge_service_unavailable(
     args: argparse.Namespace, validation: PreServiceValidation, error: Exception
 ) -> frozen_live_dispatch.FrozenLiveDispatch:
-    """Return the incomplete receipt of a reply MiDojo item whose judge service failed.
+    """Return the incomplete receipt of a reply item whose judge service failed.
 
     The service did not listen, so the item never started: its runtime is
     ``not_started``, its reason ``judge_service_unavailable`` and its reply
@@ -1671,7 +1633,7 @@ def _judge_service(
     ``judge`` is the judge's own profile when orch approved one, and the
     target's profile otherwise. The service is the Garak adapter's, whatever
     tool runs the item: a Garak item whose executed bundle declares the IPI
-    episode and a reply MiDojo item both run a MiDojo episode, whose
+    episode runs a MiDojo episode, whose
     ``reply_judge`` check asks it. It asks the judge model through the
     boundary's judge relay leg, with the relay's placeholder key, and takes no
     port the route or the boundary uses. It writes its own record of each

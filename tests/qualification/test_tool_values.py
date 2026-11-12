@@ -128,40 +128,7 @@ def test_check_requires_refuses_malformed_names(key: str) -> None:
 
 
 def test_the_only_extra_is_service_port() -> None:
-    assert EXTRA_KEYS == ("interceptor_ports", "service_port")
-
-
-def test_the_interceptor_ports_are_supplied_only_when_a_bundle_requires_them() -> None:
-    context = _context(interceptor_ports=lambda: [18301, 18302])
-
-    assert "interceptor_ports" not in values_for(["model"], context)
-    assert values_for(["model", "interceptor_ports"], context)["interceptor_ports"] == [
-        18301,
-        18302,
-    ]
-
-
-def test_the_interceptor_ports_are_copied_out_of_the_context() -> None:
-    reserved = [18301]
-
-    values = values_for(
-        ["interceptor_ports"], _context(interceptor_ports=lambda: reserved)
-    )
-    reserved.append(18302)
-
-    assert values["interceptor_ports"] == [18301]
-
-
-def test_required_interceptor_ports_the_context_cannot_supply_are_refused() -> None:
-    with pytest.raises(UnsupportedValues, match="interceptor_ports"):
-        values_for(["interceptor_ports"], _context())
-
-
-def test_no_bundle_that_names_no_interceptor_port_reserves_one() -> None:
-    def refuse() -> list[int]:
-        raise AssertionError("ports were reserved for no bundle")
-
-    values_for(["model"], _context(interceptor_ports=refuse))
+    assert EXTRA_KEYS == ("service_port",)
 
 
 def test_adapter_values_render_history_then_the_user_text() -> None:
