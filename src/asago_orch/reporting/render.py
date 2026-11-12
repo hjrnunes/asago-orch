@@ -136,8 +136,7 @@ def read_run_record(path: Path | None, warnings: list[str]) -> Mapping[str, Any]
 def header_identity(run: Mapping[str, Any] | None) -> Sequence[tuple[str, str]]:
     """Return the header's label and value pairs the run record gives.
 
-    The use case and the target are the ids the record names; a record from
-    before use cases names only ``target.id``, which reads as both.
+    The use case and the target are the ids the record names.
     """
 
     if run is None:

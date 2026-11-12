@@ -216,8 +216,7 @@ def test_both_flags_together_are_refused(config: Path, capsys) -> None:
             "klarna-disputes",
             "klarna",
         ),
-        # A record from before use cases names only the bundle key.
-        ({"target": {"id": "klarna"}}, "klarna", "klarna"),
+        ({"target": {"id": "klarna"}}, None, "klarna"),
         ({"target": None}, None, None),
         ({"use_case": None, "target": {"id": "klarna"}}, None, "klarna"),
     ],

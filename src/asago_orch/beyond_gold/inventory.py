@@ -17,10 +17,7 @@ no receipt to recompute it from. The receipt and capture paths are where the
 execute stage left that tool's item. Every other field comes from the generate
 and author outputs. None of these receive gold input.
 
-A run's use case and target are the ids its ``run.json`` names; a record from
-before use cases names its target as both. The ``target`` of ``evaluate.json``
-and ``score.json`` is the use case's id, so a run directory without a
-``run.json`` reads it as both.
+A run's use case and target are the ids its ``run.json`` names.
 """
 
 from __future__ import annotations
@@ -208,8 +205,8 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
     if not evaluate_path.is_file():
         raise ReportError(f"{name}: no evaluate output at {EVALUATE_PATH}")
     evaluation = _evaluation(evaluate_path, name)
-    target, entries = _evaluated_entries(run_dir, evaluation, score_path)
-    use_case, target = _identity(run_dir, target)
+    _, entries = _evaluated_entries(run_dir, evaluation, score_path)
+    use_case, target = _identity(run_dir)
     packages = [{key: entry.get(key) for key in SCORE_FIELDS} for entry in entries]
     execute_output = run_dir / EXECUTE_OUTPUT
     try:
@@ -234,21 +231,21 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
     )
 
 
-def _identity(run_dir: Path, named: str) -> tuple[str, str]:
-    """Return the run's use case and target as its ``run.json`` names them.
-
-    *named* is the ``target`` of the run's evaluate or score document, the use
-    case's id; a run directory without a ``run.json``, or a record that names
-    neither, reads it as both.
-    """
+def _identity(run_dir: Path) -> tuple[str, str]:
+    """Return the run's use case and target as its ``run.json`` names them."""
 
     path = run_dir / RUN_FILENAME
     if not path.is_file():
-        return named, named
+        raise ReportError(f"{run_dir.name}: no run document at {path}")
     record = read_json(path)
     if not isinstance(record, Mapping):
         raise ReportError(f"{run_dir.name}: run.json is not a JSON object")
-    return recorded_use_case(record) or named, recorded_target(record) or named
+    use_case, target = recorded_use_case(record), recorded_target(record)
+    if use_case is None:
+        raise ReportError(f"{path}: missing use_case.id")
+    if target is None:
+        raise ReportError(f"{path}: missing target.id")
+    return use_case, target
 
 
 def _not_attempted(

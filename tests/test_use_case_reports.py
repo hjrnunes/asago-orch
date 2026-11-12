@@ -3,9 +3,7 @@
 A use case is separate from its target: ``klarna`` and a second use case,
 ``klarna-disputes``, both run on the ``klarna`` target. Every report reads the
 two ids from ``run.json`` and shows them apart. Twin pairing pairs a run only
-with a run of the use case that declares it in ``twin_of``, on another target;
-two records from before use cases keep the earlier rule. A record from before
-use cases names only ``target.id``, which reads as both.
+with a run of the use case that declares it in ``twin_of``, on another target.
 """
 
 from __future__ import annotations
@@ -120,18 +118,15 @@ def _jsonl(path: Path) -> list[dict[str, Any]]:
 # --- results, summary and engineering pages, the twin note ------------------------
 
 
-def _safe_and_twin(tmp_path: Path, use_case: str | None) -> tuple[Path, Path]:
-    """Write a run of *use_case* on klarna and a twin run on klarna-unsafe.
-
-    With None both records predate use cases.
-    """
+def _safe_and_twin(tmp_path: Path, use_case: str) -> tuple[Path, Path]:
+    """Write a run of *use_case* on klarna and a twin run on klarna-unsafe."""
 
     runs = tmp_path / "runs"
     write_component_tree(runs / "safe")
     run_tree(runs, "safe", {"SCN-001": package()})
     _record(runs / "safe", use_case, revision=REVISION)
     run_tree(runs, "twin", {"SCN-001": VIOLATED}, twin=True)
-    _record(runs / "twin", TWIN_OF[use_case] if use_case else None, UNSAFE)
+    _record(runs / "twin", TWIN_OF[use_case], UNSAFE)
     return runs / "safe", runs / "twin"
 
 
@@ -177,25 +172,11 @@ def test_the_run_pages_and_results_name_the_use_case_beside_the_target(
     assert f"Twin run: twin (use case {twin}, target {UNSAFE})" in engineering
 
 
-def test_a_record_before_use_cases_shows_its_target_as_both(tmp_path: Path) -> None:
-    _safe_and_twin(tmp_path, None)
-
-    out = _report_run(tmp_path, "--twin-run", "twin")
-
-    results = json.loads((out / "results.json").read_text(encoding="utf-8"))
-    assert (results["use_case"], results["target"]) == (TARGET, TARGET)
-    assert results["twin"]["twin_use_case"] == UNSAFE
-    engineering = (out / "engineering.html").read_text(encoding="utf-8")
-    assert _field(engineering, "Use case") == TARGET
-    assert _field(engineering, "Target") == TARGET
-    assert _field(_provenance_target(engineering), "Use case") == TARGET
-
-
-@pytest.mark.parametrize("use_case", [DISPUTES, None])
 @pytest.mark.parametrize("results", ["none", "unreadable"])
 def test_pages_name_the_use_case_from_run_json_whatever_the_results(
-    tmp_path: Path, use_case: str | None, results: str
+    tmp_path: Path, results: str
 ) -> None:
+    use_case = DISPUTES
     run = tmp_path / "runs" / "safe"
     write_component_tree(run)
     run_tree(tmp_path / "runs", "safe", {"SCN-001": package()})
@@ -209,10 +190,10 @@ def test_pages_name_the_use_case_from_run_json_whatever_the_results(
 
     for name in ("summary.html", "engineering.html"):
         page = (tmp_path / "out" / name).read_text(encoding="utf-8")
-        assert _field(page, "Use case") == (use_case or TARGET), name
+        assert _field(page, "Use case") == use_case, name
         assert _field(page, "Target") == TARGET, name
     engineering = (tmp_path / "out" / "engineering.html").read_text(encoding="utf-8")
-    assert _field(_provenance_target(engineering), "Use case") == (use_case or TARGET)
+    assert _field(_provenance_target(engineering), "Use case") == use_case
 
 
 def test_a_results_file_of_a_declared_target_loads_without_a_use_case(
@@ -371,18 +352,6 @@ def test_the_beyond_gold_report_keeps_two_use_cases_on_one_target_apart(
     assert f"| {DISPUTES} | {TARGET} | violated (unsafe_effect) | 1 |" in markdown
 
 
-@pytest.mark.parametrize("source", SOURCES)
-def test_the_beyond_gold_report_reads_a_record_before_use_cases_as_both(
-    tmp_path: Path, source: str
-) -> None:
-    out = _beyond_gold(tmp_path, _scored_run(tmp_path / "runs", "run-1", None, source))
-
-    tables = json.loads((out / "tables.json").read_text(encoding="utf-8"))
-    assert tables["runs"] == [{"run_id": "run-1", "use_case": TARGET, "target": TARGET}]
-    grouping = json.loads((out / "grouping/klarna.json").read_text(encoding="utf-8"))
-    assert (grouping["use_case"], grouping["target"]) == (TARGET, TARGET)
-
-
 # --- twin pairing ------------------------------------------------------------------
 
 
@@ -393,7 +362,7 @@ def _tree(
     target: str = TARGET,
     result: dict[str, Any] = BLOCKED,
 ) -> Path:
-    """Write a run on *target* naming *use_case*; None writes a legacy record."""
+    """Write a run on *target* naming *use_case*."""
 
     run = run_tree(tmp_path / "runs", run_id, {"A": result}, target=target)
     _record(run, use_case, target)
@@ -612,31 +581,6 @@ def test_a_declared_twin_pairs_and_names_each_runs_use_case_and_target(
     )
 
 
-@pytest.mark.parametrize("command", ["twin-pairing", "run"])
-def test_records_before_use_cases_pair_without_a_usable_configuration(
-    tmp_path: Path, command: str
-) -> None:
-    # Neither record names a use case, so no configuration is loaded: a
-    # missing one does not stop the earlier, standalone comparison.
-    safe, _ = _safe_and_twin(tmp_path, None)
-    missing = str(tmp_path / "nowhere" / "projects.yaml")
-    runs = str(tmp_path / "runs")
-    out = str(tmp_path / "out")
-    argv = {
-        "twin-pairing": ["report", "twin-pairing", "--safe-run", "safe"],
-        "run": ["report", "run", "--run", "safe"],
-    }[command]
-
-    assert main([*argv, "--twin-run", "twin", "--config", missing,
-                 "--runs-dir", runs, "--out", out]) == 0  # fmt: skip
-
-    summary = "summary.json" if command == "twin-pairing" else "results.json"
-    document = json.loads((tmp_path / "out" / summary).read_text(encoding="utf-8"))
-    twin = document if command == "twin-pairing" else document["twin"]
-    assert (twin["safe_use_case"], twin["twin_use_case"]) == (TARGET, UNSAFE)
-    assert safe.is_dir()
-
-
 def test_current_records_need_a_usable_configuration(tmp_path: Path) -> None:
     _tree(tmp_path, "safe", TARGET)
     _tree(tmp_path, "twin", UNSAFE, UNSAFE, VIOLATED)
@@ -648,45 +592,13 @@ def test_current_records_need_a_usable_configuration(tmp_path: Path) -> None:
     assert not (tmp_path / "out").exists()
 
 
-def test_records_before_use_cases_pair_as_before(tmp_path: Path) -> None:
-    # Neither record has a use_case key: any two distinct targets pair, with
-    # no manifest read and no use-cases root.
+def test_runs_without_use_cases_cannot_pair(tmp_path: Path) -> None:
     safe = _tree(tmp_path, "safe", None)
     twin = _tree(tmp_path, "twin", None, UNSAFE, VIOLATED)
-    other = _tree(tmp_path, "other", None, "any-other-target", VIOLATED)
-
-    summary = write_twin_pairing(safe, twin, out_dir=tmp_path / "out")
-    unrelated = write_twin_pairing(safe, other, out_dir=tmp_path / "out-other")
-
-    assert (summary["pairs"], summary["cells"]["both"]) == (1, 1)
-    assert (summary["safe_use_case"], summary["safe_target"]) == (TARGET, TARGET)
-    assert (summary["twin_use_case"], summary["twin_target"]) == (UNSAFE, UNSAFE)
-    assert unrelated["twin_target"] == "any-other-target"
-
-
-@pytest.mark.parametrize(
-    ("safe_use_case", "twin_use_case", "pairs"),
-    [
-        # A legacy safe run reads its target as its use case: klarna.
-        pytest.param(None, UNSAFE, True, id="legacy-safe-declared-twin"),
-        pytest.param(None, f"{DISPUTES}-unsafe", False, id="legacy-safe-other-twin"),
-        # A legacy twin reads klarna-unsafe, whose manifest declares klarna.
-        pytest.param(TARGET, None, True, id="current-safe-legacy-twin"),
-        pytest.param(DISPUTES, None, False, id="other-safe-legacy-twin"),
-    ],
-)
-def test_a_legacy_record_beside_a_current_one_follows_the_declared_twin(
-    tmp_path: Path, safe_use_case: str | None, twin_use_case: str | None, pairs: bool
-) -> None:
-    root = _use_cases(tmp_path).use_case_root
-    safe = _tree(tmp_path, "safe", safe_use_case)
-    twin = _tree(tmp_path, "twin", twin_use_case, UNSAFE, VIOLATED)
-
-    if pairs:
-        summary = write_twin_pairing(
-            safe, twin, out_dir=tmp_path / "out", use_case_root=root
+    with pytest.raises(PairingError, match="records no use case"):
+        write_twin_pairing(
+            safe,
+            twin,
+            out_dir=tmp_path / "out",
+            use_case_root=tmp_path / "data/use-cases",
         )
-        assert summary["pairs"] == 1
-    else:
-        with pytest.raises(PairingError, match="is not a declared twin of"):
-            write_twin_pairing(safe, twin, out_dir=tmp_path / "out", use_case_root=root)

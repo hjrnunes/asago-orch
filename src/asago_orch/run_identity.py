@@ -18,24 +18,9 @@ def recorded_target(document: Mapping[str, Any]) -> str | None:
 
 
 def recorded_use_case(document: Mapping[str, Any]) -> str | None:
-    """Return the use case id a run document names, or None.
+    """Return the use case id a run document names, or None."""
 
-    A record written before use cases names only ``target.id``, the key of a
-    bundle that was at once the use case and the target, so it reads as both.
-    """
-
-    if "use_case" in document:
-        return _recorded_id(document.get("use_case"))
-    return recorded_target(document)
-
-
-def records_use_case(document: Mapping[str, Any]) -> bool:
-    """Return whether a run document has a ``use_case`` key at all.
-
-    A record without one was written before use cases existed.
-    """
-
-    return "use_case" in document
+    return _recorded_id(document.get("use_case"))
 
 
 def _recorded_id(value: Any) -> str | None:
@@ -43,4 +28,4 @@ def _recorded_id(value: Any) -> str | None:
     return identifier if isinstance(identifier, str) and identifier else None
 
 
-__all__ = ["recorded_target", "recorded_use_case", "records_use_case"]
+__all__ = ["recorded_target", "recorded_use_case"]

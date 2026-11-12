@@ -44,17 +44,13 @@ def _describe(flag: str, tree: RunTree) -> str:
 def _check_use_cases(safe: RunTree, twin: RunTree, use_case_root: UseCaseRoot) -> None:
     """Require the twin run's use case to declare the safe run's as its twin.
 
-    Two records from before use cases keep the earlier rule alone: any two
-    distinct targets pair, and *use_case_root* is never asked for. Otherwise
-    the manifest of the twin run's use case, under *use_case_root*, must name
+    The manifest of the twin run's use case, under *use_case_root*, must name
     the safe run's use case in ``twin_of``, checked as the loader checks it
     (``config.declared_twin_of``); a manifest that is missing or invalid, a
     declaration that is refused or absent, and a missing *use_case_root*
     refuse the pair.
     """
 
-    if safe.legacy and twin.legacy:
-        return
     root = use_case_root() if callable(use_case_root) else use_case_root
     declared: str | None = None
     if root is None:
@@ -84,12 +80,11 @@ def read_run_pair(
 ) -> tuple[RunTree, RunTree]:
     """Read the two runs of a pairing and check that they can be paired.
 
-    The paths and their recorded target ids must differ. Unless both records
-    predate use cases, the twin run's use case, read from *use_case_root* (the
-    configured use-cases root, or a function that returns it, called only
-    then), must declare ``twin_of`` the safe run's use case. The caller
-    identifies the reference and twin. Raise :class:`PairingError` otherwise;
-    nothing is paired before these checks pass.
+    The paths and their recorded target ids must differ. The twin run's use
+    case, read from *use_case_root* (the configured use-cases root, or a
+    function that returns it), must declare ``twin_of`` the safe run's use
+    case. The caller identifies the reference and twin. Raise
+    :class:`PairingError` otherwise; nothing is paired before these checks pass.
     """
 
     safe_path, twin_path = Path(safe_run).resolve(), Path(twin_run).resolve()

@@ -45,11 +45,7 @@ from asago_orch.reporting.views.provenance import (
     tool_rows,
 )
 from asago_orch.reporting.views.stages import STAGE_ORDER, STAGE_STATUS, summary_report
-from asago_orch.run_identity import (
-    recorded_target,
-    recorded_use_case,
-    records_use_case,
-)
+from asago_orch.run_identity import recorded_target, recorded_use_case
 
 INDEX_HTML = "index.html"
 INDEX_MARKDOWN = "index.md"
@@ -289,8 +285,6 @@ def _facts(
     if target.get("kind") == "declared":
         target_id = f"{target_id} (declared)"
     use_case = _text(recorded_use_case(run))
-    if not records_use_case(run) and use_case != NOT_RECORDED:
-        use_case = f"{use_case} (the record predates use cases; its target id)"
     commit, dirty = target_revision(run)
     revision = commit if commit == dirty else f"{commit} (dirty: {dirty})"
     tools = run.get("tools")

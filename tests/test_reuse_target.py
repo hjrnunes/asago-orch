@@ -132,7 +132,7 @@ def _refuse(
 
 
 def _drop_use_case(pipeline: ScoredPipeline) -> None:
-    """Rewrite the source record as a run from before use cases wrote it."""
+    """Remove the source's use case to check reuse refuses it."""
 
     path = pipeline.runs / "src" / "run.json"
     document = json.loads(path.read_text(encoding="utf-8"))
@@ -274,21 +274,19 @@ def test_a_source_without_a_readable_stage_record_counts_as_a_reader(
     )
 
 
-def test_a_record_from_before_use_cases_reads_its_target_as_the_use_case(
+def test_a_source_without_a_use_case_cannot_be_reused(
     scored: ScoredPipeline,
 ) -> None:
     _drop_use_case(scored)
 
-    assert scored.run_for(TARGET, "accepted", "--from", "score", "--reuse", "src") == 0
-    scored.calls.clear()
     _refuse(
         scored,
-        f"its use case is '{TARGET}' and this run's is '{SIBLING}'",
+        "it records no use case",
         "--from",
         "score",
         "--reuse",
         "src",
-        use_case=SIBLING,
+        use_case=TARGET,
     )
 
 

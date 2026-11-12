@@ -64,8 +64,7 @@ def build_report_results(
     """Return the results document of the run in *run_dir*.
 
     ``use_case`` and ``target`` are the ids of the use case and the target
-    ``run.json`` names; a record from before use cases names its target as
-    both. ``target_kind``
+    ``run.json`` names. ``target_kind`` is
     its kind, read as the reuse check reads it: a record that names a target
     without a kind names a live one, and both are None without a target. A
     record naming a kind other than ``live`` or ``declared`` raises
@@ -76,7 +75,7 @@ def build_report_results(
     for each scenario, and is None without one. The two runs are checked as
     the twin-pairing report checks them (distinct paths, two targets, and a
     twin use case that declares the safe one in ``twin_of`` under
-    *use_case_root*, unless both records predate use cases); a pair that
+    *use_case_root*); a pair that
     fails raises
     :class:`asago_orch.twin_pairing.PairingError`.
     """

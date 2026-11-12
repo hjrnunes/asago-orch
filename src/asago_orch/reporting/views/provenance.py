@@ -132,8 +132,7 @@ def _facts(run: Mapping[str, Any]) -> Markup:
 def _target(run: Mapping[str, Any]) -> Markup:
     """Return the use case and the target's checkout revision, then its digests.
 
-    The use case is the one the record names; a record from before use cases
-    names only ``target.id``, which reads as both. A record from before the
+    The use case is the one the record names. A record from before the
     revision was recorded has no ``revision`` key and shows "not recorded"; a
     null revision is a target without a git checkout.
     """
