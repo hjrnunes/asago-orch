@@ -90,7 +90,9 @@ def test_loader_admits_the_package_the_consumer_writes(tmp_path: Path) -> None:
     assert package.members == _MEMBERS
 
 
-def test_loader_admits_a_v5_package_the_consumer_writes(tmp_path: Path) -> None:
+def test_loader_admits_the_consumer_written_manifest_the_loader_pins(
+    tmp_path: Path,
+) -> None:
     from asago_package.package_io import PACKAGE_SCHEMA_VERSION
 
     if PACKAGE_SCHEMA_VERSION != V5:

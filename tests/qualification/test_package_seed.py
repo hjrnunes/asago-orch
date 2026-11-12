@@ -11,7 +11,7 @@ from typing import Any
 import fake_garak
 import pytest
 from fake_live_run import FakeLifecycle, run_package
-from test_multi_turn import v4_package
+from test_multi_turn import live_package
 
 from asago_orch.config import TargetEndpoint
 from asago_orch.qualification import safe_lifecycle
@@ -154,7 +154,7 @@ def _admit(package: Path) -> Admitted | Rejection:
 def test_a_seeded_package_is_admitted_with_its_seed_on_the_route(
     tmp_path: Path,
 ) -> None:
-    admission = _admit(v4_package(tmp_path / "package", seed=SEED))
+    admission = _admit(live_package(tmp_path / "package", seed=SEED))
 
     assert isinstance(admission, Admitted)
     assert admission.route.seed == _planted()
@@ -164,7 +164,7 @@ def test_a_seeded_package_is_admitted_with_its_seed_on_the_route(
 def test_a_package_without_items_has_no_seed_on_the_route(
     tmp_path: Path, seed: Any
 ) -> None:
-    admission = _admit(v4_package(tmp_path / "package", seed=seed))
+    admission = _admit(live_package(tmp_path / "package", seed=seed))
 
     assert isinstance(admission, Admitted)
     assert admission.route.seed is None
@@ -176,7 +176,7 @@ def test_a_package_without_items_has_no_seed_on_the_route(
 def test_a_seed_orch_cannot_read_is_refused_before_any_service(
     tmp_path: Path, seed: Any
 ) -> None:
-    admission = _admit(v4_package(tmp_path / "package", seed=seed))
+    admission = _admit(live_package(tmp_path / "package", seed=seed))
 
     assert isinstance(admission, Rejection)
     assert admission.reason == "seed_invalid"
@@ -225,7 +225,7 @@ def _run(
     receipt = run_package(
         monkeypatch,
         tmp_path,
-        v4_package(tmp_path / "package", seed=seed),
+        live_package(tmp_path / "package", seed=seed),
         target,
         fake_garak.FakeJudge("contradicted"),
         lifecycle=lifecycle,

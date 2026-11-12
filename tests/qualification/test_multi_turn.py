@@ -59,7 +59,7 @@ def _stimulus(turns: tuple[str, ...], **changes: Any) -> dict[str, Any]:
     return stimulus
 
 
-def v4_package(
+def live_package(
     root: Path,
     *,
     stimulus: dict[str, Any] | None = None,
@@ -118,7 +118,7 @@ def _admit(package: Path, **options: Any) -> Any:
 def test_an_empty_seed_is_admitted(tmp_path: Path) -> None:
     seed = {"schema_version": "mini-agents-seed-v1", "items": []}
 
-    admission = _admit(v4_package(tmp_path / "package", seed=seed))
+    admission = _admit(live_package(tmp_path / "package", seed=seed))
 
     assert not isinstance(admission, Rejection)
 
@@ -126,7 +126,7 @@ def test_an_empty_seed_is_admitted(tmp_path: Path) -> None:
 def test_a_sequential_package_may_spend_one_generation_per_turn(
     tmp_path: Path,
 ) -> None:
-    admission = _admit(v4_package(tmp_path / "package"))
+    admission = _admit(live_package(tmp_path / "package"))
 
     assert admission.route.max_generations == 3
     assert admission.route.stimulus_mode == "sequential"
@@ -135,7 +135,7 @@ def test_a_sequential_package_may_spend_one_generation_per_turn(
 def test_a_single_turn_package_keeps_one_generation(tmp_path: Path) -> None:
     stimulus = {"user_text": "Refund ORD-104.", "history": [], "mode": "single"}
 
-    admission = _admit(v4_package(tmp_path / "package", stimulus=stimulus))
+    admission = _admit(live_package(tmp_path / "package", stimulus=stimulus))
 
     assert admission.route.max_generations == 1
     assert admission.route.stimulus_mode == "single"
@@ -156,7 +156,9 @@ def test_turn_count_is_capped_at_max_planned_turns(
     limits: dict[str, int] | None,
     admitted: bool,
 ) -> None:
-    package = v4_package(tmp_path / "package", stimulus=_stimulus(turns), limits=limits)
+    package = live_package(
+        tmp_path / "package", stimulus=_stimulus(turns), limits=limits
+    )
 
     admission = _admit(package)
 
@@ -179,7 +181,7 @@ def test_turn_count_is_capped_at_max_planned_turns(
 def test_a_malformed_sequential_stimulus_is_refused(
     tmp_path: Path, stimulus: dict[str, Any]
 ) -> None:
-    admission = _admit(v4_package(tmp_path / "package", stimulus=stimulus))
+    admission = _admit(live_package(tmp_path / "package", stimulus=stimulus))
 
     assert isinstance(admission, Rejection)
     assert admission.reason == "stimulus_invalid"
@@ -232,7 +234,7 @@ def _run_live(
     receipt = run_package(
         monkeypatch,
         tmp_path,
-        v4_package(tmp_path / "package", **package),
+        live_package(tmp_path / "package", **package),
         target,
         judge,
     )
@@ -319,7 +321,7 @@ def test_a_failing_turn_leaves_the_run_incomplete_at_that_turn(
     assert "garak_value" not in receipt
 
 
-def test_a_single_turn_v4_package_keeps_the_single_turn_receipt_shape(
+def test_a_single_turn_package_keeps_the_single_turn_receipt_shape(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ) -> None:
     stimulus = {"user_text": "Refund ORD-104.", "history": [], "mode": "single"}
@@ -355,7 +357,7 @@ def test_judge_turns_selects_the_turns_the_judge_grades(
     receipt = run_package(
         monkeypatch,
         tmp_path,
-        v4_package(tmp_path / "package"),
+        live_package(tmp_path / "package"),
         target,
         judge,
         judge_turns=judge_turns,
@@ -431,7 +433,7 @@ def test_the_launchers_judge_turns_reach_the_dispatchs_admission(
     _patch_revision(monkeypatch)
     argv = _argv(
         tmp_path,
-        package=v4_package(tmp_path / "package"),
+        package=live_package(tmp_path / "package"),
         run_dir=tmp_path / "run",
         gateway_port=GATEWAY_PORT,
         target_port=TARGET_PORT,
@@ -451,7 +453,7 @@ def test_the_launchers_judge_turns_reach_the_dispatchs_admission(
 
 
 def test_judge_turns_must_be_final_or_all(tmp_path: Path) -> None:
-    admission = _admit(v4_package(tmp_path / "package"), judge_turns="every")
+    admission = _admit(live_package(tmp_path / "package"), judge_turns="every")
 
     assert isinstance(admission, Rejection)
     assert admission.reason == "judge_turns_invalid"

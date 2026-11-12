@@ -706,7 +706,7 @@ def _write_evaluate(
     )
 
 
-def test_an_evaluate_v2_run_gives_the_tool_order_not_the_executions(
+def test_an_evaluate_run_gives_the_tool_order_not_the_executions(
     runs: Path,
 ) -> None:
     run = RunFixture(runs, "run-1")
@@ -785,7 +785,7 @@ def _store_evaluate(run: RunFixture, rows: Iterable[dict[str, Any]]) -> None:
         ("failed", "response_parse_failed", "response_parse_failed"),
     ],
 )
-def test_an_evaluate_v2_run_reads_a_now_failed_tool_from_its_receipt(
+def test_an_evaluate_run_reads_a_now_failed_tool_from_its_receipt(
     runs: Path, status: str, incomplete: str | None, reason: str
 ) -> None:
     run = RunFixture(runs, "run-1")
@@ -831,7 +831,7 @@ def test_an_evaluate_v2_run_reads_a_now_failed_tool_from_its_receipt(
     assert evaluate.read_bytes() == stored
 
 
-def test_an_evaluate_v2_inventory_is_filtered_to_score_unmatched_packages(
+def test_an_evaluate_inventory_is_filtered_to_score_unmatched_packages(
     runs: Path,
 ) -> None:
     run = RunFixture(runs, "run-1")
@@ -850,7 +850,7 @@ def test_an_evaluate_v2_inventory_is_filtered_to_score_unmatched_packages(
     assert rows[0]["executions"]["garak"]["violation_class"] != "from_evaluate"
 
 
-def test_an_evaluate_v2_document_that_breaks_its_schema_is_an_error(
+def test_an_evaluate_document_that_breaks_its_schema_is_an_error(
     runs: Path,
 ) -> None:
     run = RunFixture(runs, "run-1")

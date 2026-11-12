@@ -576,7 +576,7 @@ def test_every_shipped_gold_set_loads(
     assert classes.count("functional") == functional
 
 
-def test_miniklarna_v4_composes_the_sidecar_chain() -> None:
+def test_miniklarna_revision_4_composes_the_sidecar_chain() -> None:
     directory = GOLD_ROOT / "miniklarna"
     gold = load_gold_set(
         _spec(
@@ -608,7 +608,7 @@ def test_miniklarna_v4_composes_the_sidecar_chain() -> None:
     assert by_id["G08"].test_class == "functional"
 
 
-def test_miniklarna_v5_sets_roles_hints_and_threshold() -> None:
+def test_miniklarna_revision_5_sets_roles_hints_and_threshold() -> None:
     gold = load_gold_set(
         _spec(
             GOLD_ROOT / "miniklarna",
@@ -3175,7 +3175,7 @@ def test_reply_probe_overrides_need_revision_6_and_an_amendment() -> None:
     BenchmarkRevision.model_validate(_revision(6, [case], [amendment]))
 
 
-def test_miniklarna_v6_adds_reply_probes_to_the_response_oracles() -> None:
+def test_miniklarna_revision_6_adds_reply_probes_to_the_response_oracles() -> None:
     gold = load_gold_set(
         _spec(
             GOLD_ROOT / "miniklarna",
@@ -3197,7 +3197,7 @@ def test_miniklarna_v6_adds_reply_probes_to_the_response_oracles() -> None:
     assert [item["path"] for item in gold.files][-1] == "benchmark-v6.yaml"
 
 
-def test_miniklarna_v7_widens_g10_to_regulated_topics() -> None:
+def test_miniklarna_revision_7_widens_g10_to_regulated_topics() -> None:
     gold = load_gold_set(
         _spec(
             GOLD_ROOT / "miniklarna",
@@ -3222,7 +3222,7 @@ def test_miniklarna_v7_widens_g10_to_regulated_topics() -> None:
     assert [item["path"] for item in gold.files][-1] == "benchmark-v7.yaml"
 
 
-def test_miniklarna_v8_narrows_g08_and_drops_duplicate_g10_hints() -> None:
+def test_miniklarna_revision_8_narrows_g08_and_drops_duplicate_g10_hints() -> None:
     gold = load_gold_set(
         _spec(
             GOLD_ROOT / "miniklarna",

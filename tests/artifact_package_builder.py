@@ -8,7 +8,7 @@ from typing import Any
 V5 = "artifact-package-v1"
 V9 = "artifact-package-v9"
 _INPUT_KINDS = {V5: "scenario-handoff-v1", V9: "scenario-handoff-v1"}
-# A v5 manifest records only the authoring outcome.
+# A current manifest records only the authoring outcome.
 V5_AUTHORING = {
     "status": "accepted",
     "terminal_status": "accepted",
@@ -38,9 +38,9 @@ def write_artifact_package(
 ) -> Path:
     """Write ``members`` and a digest-sealed manifest under a new ``root``.
 
-    The default manifest is ``artifact-package-v1``: it names a v6 handoff and
-    records ``V5_AUTHORING`` unless ``authoring`` is given. A v9 manifest, for
-    the refusal tests, carries the same members.
+    The default manifest is ``artifact-package-v1``: it names a scenario
+    handoff and records ``V5_AUTHORING`` unless ``authoring`` is given. A v9
+    manifest, for the refusal tests, carries the same members.
     """
 
     if authoring is None:
