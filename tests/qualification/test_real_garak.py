@@ -21,8 +21,7 @@ interpreter, and the consumer's ``parse`` reads a copy into a receipt.
 The target sits behind orch's MCP recording proxy, as a live item's does, so
 the run's ``mcp_capture/calls.jsonl`` is the proxy's own record of the calls
 the interceptor forwarded. The parse with the run's records runs the delivery
-checks both entries share and writes their record, and the same package's
-MiDojo item gives the comparison's other side.
+checks in ``qualification.delivery_checks`` and writes their record.
 """
 
 from __future__ import annotations

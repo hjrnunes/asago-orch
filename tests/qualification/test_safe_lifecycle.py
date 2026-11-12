@@ -502,7 +502,8 @@ def test_no_service_inherits_a_midojo_session_or_the_real_mcp_url(
             port_probe=lambda _port: True,
         )
 
-    # A target and its gateway run plain: MiDojo's runner alone holds a session.
+    # A target and its gateway run plain: only the probe's in-process control
+    # plane holds a session.
     assert set(TOOL_SESSION_ENV) == {
         "MIDOJO_SESSION_TOKEN",
         "MIDOJO_URL",

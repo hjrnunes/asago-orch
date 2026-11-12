@@ -28,7 +28,8 @@ so the tests write it from the case's own snapshot and vary it where a case
 must fail a check.
 
 Why the copy is in orch: the consumer generates and pins the seals, and
-orch's Garak entry runs the same delivery checks MiDojo's entry runs. Reading
+orch's Garak entry runs the delivery checks in
+`qualification.delivery_checks`. Reading
 the consumer's fixtures from this repository keeps orch's tests offline and
 independent of a sibling checkout; a regenerated tree is a deliberate
 follow-up copy.

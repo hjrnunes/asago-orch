@@ -1,11 +1,11 @@
 """Check a tool's sealed evidence against the records orch's boundary services wrote.
 
-Both routes that run a planted injection spec seal a snapshot of what the
-agent got: MiDojo's runner writes ``snapshot.json`` and Garak's
-``garak.midojo.InjectionSpecProbe`` seals the same snapshot into its report's
+A run of a planted injection spec seals a snapshot of what the
+agent got: Garak's
+``garak.midojo.InjectionSpecProbe`` seals the snapshot into its report's
 final attempt (``notes.evaluation_trace.snapshot``). Orch's MCP proxy, in
 front of the target, records every call the host interceptor forwarded
-(``mcp_capture/calls.jsonl``). Once the boundary services stop, each entry
+(``mcp_capture/calls.jsonl``). Once the boundary services stop, the entry
 compares the two and reads each placement's sealed outcome:
 
 - ``proxy_calls_mismatch``: the calls the proxy recorded differ from the
@@ -18,7 +18,7 @@ compares the two and reads each placement's sealed outcome:
 
 The consumer's setup calls are not the item's: the launcher discards the
 calls an adapter prepares a package with (``discard_tool_calls``) before the
-run starts, and MiDojo's setup calls never reach the proxy, so the record the
+run starts, so the record the
 comparison reads holds the item's own calls only.
 
 The entry writes what it ran to ``boundary/delivery-checks.json``: one entry

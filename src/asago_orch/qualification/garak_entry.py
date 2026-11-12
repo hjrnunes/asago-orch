@@ -15,8 +15,8 @@ the preparation and that document, and one record more: after the boundary
 services wrote theirs, the entry reads the report's final attempt for the
 snapshot the probe sealed into it (``notes.evaluation_trace``, or
 ``notes.episode_trace``) and the bundle's episode source
-(``ipi-episodes.json``) to run the delivery checks it shares with MiDojo's
-entry (``qualification.delivery_checks``), which write
+(``ipi-episodes.json``) to run the delivery checks in
+``qualification.delivery_checks``, which write
 ``boundary/delivery-checks.json``. It reads no other Garak format: the
 report is JSONL, and the entry reads the sealed trace's snapshot and
 nothing else in it.
@@ -227,9 +227,10 @@ class GarakEntry(BundleEntry):
 
         A planted package compiles into the probe's episode source against the
         target's tools and runtime spec, so the compile takes the target the
-        same way MiDojo's does. Called only right before the compile runs: the
+        way the injection-spec library's compile does. Called only right
+        before the compile runs: the
         files go to ``work/compile-inputs``, beside the template it writes. The
-        judged turns join the options, as they do in MiDojo's compile.
+        judged turns join the options, as they do in that compile.
         """
 
         if self.target_config is None or self.target_declarations is None:
@@ -339,7 +340,7 @@ class GarakEntry(BundleEntry):
         recorded that differ from the snapshot's forwarded calls fail the
         receipt with ``proxy_calls_mismatch``, and a placement that reached
         no carrier result the agent read fails it with
-        ``injection_not_applied``. Both entries go to
+        ``injection_not_applied``. The checks' record goes to
         ``boundary/delivery-checks.json``. A run that sealed no trace (a
         package without a planted item) records nothing and passes.
         """

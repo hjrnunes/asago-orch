@@ -1122,7 +1122,8 @@ def test_a_midojo_item_carries_no_other_tools_setting_or_flag(tmp_path: Path) ->
 
 
 def test_a_midojo_item_judges_the_final_turn_by_default(tmp_path: Path) -> None:
-    # A MiDojo item, like a Garak one, judges the final turn unless told otherwise.
+    # A second tool's item, like a Garak one, judges the final turn unless
+    # told otherwise; ``midojo`` stands in for any tool id here.
     config = _config(tmp_path, settings=_settings_with())
     runner = make_execute_runner(config, config.use_case(TARGET))
     settings = runner.settings(config.stage("execute"))
