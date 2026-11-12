@@ -21,13 +21,16 @@ a run that names one with ``--tool`` is refused when it is planned
 a runtime yet compiles nothing for it: every package becomes a
 ``capability_gap`` item whose record orch writes from the package's manifest.
 
-The compile writes one resolved injection spec (``injection-spec.json``,
-alone: the consumer's package envelope, ``asago-midojo-package-v1``, whose
-``episode`` is the injection spec document; a package compiled before the
-rename holds the same document in ``episode.json``; a reply's check is
-MiDojo's built-in ``reply_judge``, which asks the consumer's judge service)
-and fixes in it the turns a reply's judge grades: the stage passes execute's
-``judge_turns`` (``--judge-turns final|all``) and fingerprints it.
+A planted package's Garak compile writes a tool bundle (``bundle.json``)
+whose one source entry (``ipi-episodes.json``) holds the consumer's package
+envelope (``asago-midojo-package-v1``, whose ``episode`` is the injection
+spec document) under its ``injection_spec`` member, and fixes in it the turns
+a reply's judge grades: the stage passes execute's ``judge_turns``
+(``--judge-turns final|all``) and fingerprints it. A package that an earlier
+MiDojo adapter compiled instead holds one resolved injection spec
+(``injection-spec.json``, alone, or ``episode.json`` before the rename;
+a reply's check is MiDojo's built-in ``reply_judge``, which asks the
+consumer's judge service), which execute still reads.
 """
 
 from __future__ import annotations
@@ -73,8 +76,8 @@ SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-adapt-summary-v1"
 GAP_FILENAME = "capability-gap.json"
 BUNDLE_MANIFEST = "bundle.json"
-# The file the consumer's compile writes, and the one a package compiled
-# before the rename holds: both carry the package document.
+# The file an earlier MiDojo adapter's compile wrote, and the one a package
+# compiled before the rename holds: both carry the package document.
 INJECTION_SPEC_MANIFEST = INJECTION_SPEC_FILE
 EPISODE_MANIFEST = EPISODE_FILE
 STIMULUS_MEMBER = "stimulus.json"
@@ -471,10 +474,10 @@ def _template_problem(out: Path) -> str | None:
     A tool bundle's ``bundle.json`` must name only templates the adapter
     wrote. A package document must be one the runner reads
     (``episode_envelope_problem``: the consumer's envelope or the v0 wrapper,
-    each naming no verifier): the runner registers no verifier code. The
-    compile writes ``injection-spec.json``; a package compiled before the
-    rename holds the document in ``episode.json``, which is read when the new
-    name is absent.
+    each naming no verifier): the runner registers no verifier code. An
+    earlier MiDojo adapter's compile wrote ``injection-spec.json``; a package
+    compiled before the rename holds the document in ``episode.json``, which
+    is read when the new name is absent.
     """
 
     compiled = compiled_document_path(out)

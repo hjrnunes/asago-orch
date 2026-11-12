@@ -184,9 +184,10 @@ differs (`package_digest_mismatch`, before any service starts), and
 `package_digest_verified: true`. A manifest that names no digest adds no flag;
 the package loader then rejects the package. After the entry builds the
 bundle, and before the tool runs, the launcher compares the `package_digest`
-the bundle names (`bundle.json`, required by `tool-bundle`, or a MiDojo
-injection spec's `injection-spec.json`, or a pre-rename `episode.json`,
-through the entry's `bundled_package_digest`) with
+the entry reports through its `bundled_package_digest` — the concrete
+bundle's `bundle.json` (required by `tool-bundle`) names it for every tool
+bundle, and a package that an earlier MiDojo adapter compiled names it in its
+`injection-spec.json`, or in a pre-rename `episode.json` — with
 the package's digest. A bundle compiled from another package, or from an earlier
 copy of this one, fails the run with
 `runtime_failure_reason: bundle_package_digest_mismatch`, which the execution
@@ -949,10 +950,9 @@ entry answers it from the template's `bundle.json`. The conformance helper
 rejects an entry whose answer is not a list of distinct names. The ten base
 values (gateway URL, MCP proxy URL, allowed tools, model, rendered messages,
 `user_turn_<n>`, judge relay URL and model, runtime facts, `judge_turns`) are
-always written. Two extras are written only when a tool requires them:
-`service_port`, a loopback port the tool serves on, and
-`interceptor_ports`, the free-port-range candidates an item's
-interceptor may bind. The launcher refuses any other name.
+always written. One extra is written only when a tool requires it:
+`service_port`, a loopback port the tool serves on. The launcher refuses any
+other name.
 `tests/qualification/tool_entry_conformance.py`
 holds the conformance checks that every entry must pass.
 
@@ -1263,18 +1263,22 @@ reply's `reply_judge` asks.
   `setup-garak.sh` installs `midojo` and `midojo-sdk` from that checkout
   before it installs Garak with its `midojo` extra, refusing to run while
   the checkout is missing or is not at the pin.
-- **Package document.** The consumer's compile writes
-  `injection-spec.json`, the `asago-midojo-package-v1` envelope whose
-  `episode` member is MiDojo's `midojo-injection-spec-v1` document: the
-  user turns, an injection plan of one `tool_output` instruction per seed
-  item into the carrier's structured result, the security check, no
-  environment and the `unmanaged` runtime. A package compiled before the
-  rename holds the same document in `episode.json`, and one compiled before
-  the envelope wrote MiDojo's v0 wrapper (`midojo-episode-v2`) with
-  `verifiers`, `interception` and `tools` at the top level.
-  `qualification/midojo_package.py` holds the file-name and envelope rules
-  every reader shares: try `injection-spec.json` first, fall back to
-  `episode.json`, accept both versions and refuse any other by name.
+- **Package document.** The consumer's Garak compile builds the
+  `asago-midojo-package-v1` envelope in memory
+  (`asago_injection_spec.injection_spec_document`) and writes it as the one
+  source entry of `ipi-episodes.json`: the entry's `injection_spec` member
+  is the envelope's `episode`, MiDojo's `midojo-injection-spec-v1`
+  document — the user turns, an injection plan of one `tool_output`
+  instruction per seed item into the carrier's structured result, the
+  security check, no environment and the `unmanaged` runtime. A package that
+  an earlier MiDojo adapter compiled holds the envelope in
+  `injection-spec.json`, or in `episode.json` before the rename, and one
+  compiled before the envelope wrote MiDojo's v0 wrapper
+  (`midojo-episode-v2`) with `verifiers`, `interception` and `tools` at the
+  top level. `qualification/midojo_package.py` holds the file-name and
+  envelope rules every reader of those recorded documents shares: try
+  `injection-spec.json` first, fall back to `episode.json`, accept both
+  versions and refuse any other by name.
 - **Judge service.** A reply item's `reply_judge` asks the consumer's judge
   service (`asago-bundle-garak judge-serve`) as the probe grades. The
   launcher starts it for a reply Garak item whose executed bundle declares

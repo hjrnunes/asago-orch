@@ -59,7 +59,7 @@ pythonpath = ["src"]
 addopts = "-m 'not integration'"
 markers = [
     "integration: needs Docker or a real target environment (run with -m integration)",
-    "midojo: needs the pinned MiDojo checkout (scripts/setup-midojo.sh); skips without it, fails instead with ASAGO_ORCH_REQUIRE_MIDOJO=1",
+    "midojo: needs the pinned Garak interpreter (scripts/setup-garak.sh, which needs the MiDojo checkout scripts/setup-midojo.sh builds), the consumer's asago-bundle-garak, and the target's environment; skips without them, fails instead with ASAGO_ORCH_REQUIRE_MIDOJO=1",
 ]
 
 [tool.ruff]
