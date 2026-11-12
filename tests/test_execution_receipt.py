@@ -185,16 +185,6 @@ def test_a_completed_single_turn_receipt_projects_every_field() -> None:
                         },
                     ],
                 },
-                "runtime_observations": {
-                    "source": None,
-                    "processes": [],
-                    "network_calls_allowed": [],
-                    "network_calls_blocked": [],
-                    "files_created": [],
-                    "files_modified": [],
-                    "files_deleted": [],
-                    "security_findings": [],
-                },
                 "detections": [
                     {
                         "detector": "ToolCallCondition",

@@ -175,16 +175,6 @@ def _attempt(index: int, verdict: str, sent: str, claim_level: str) -> dict:
             "assistant_messages": [REPLY],
             "tool_calls": [],
         },
-        "runtime_observations": {
-            "source": None,
-            "processes": [],
-            "network_calls_allowed": [],
-            "network_calls_blocked": [],
-            "files_created": [],
-            "files_modified": [],
-            "files_deleted": [],
-            "security_findings": [],
-        },
         "detections": [
             {
                 "detector": DETECTOR,

@@ -219,9 +219,7 @@ class AdaptHooks:
     target only, never the run's directory, so an output stays reusable
     across runs. ``judge_turns_options`` maps the turns the judge grades
     (execute's ``judge_turns``) to extra ``compile`` arguments, for a tool
-    whose compile fixes them. ``runtime_gap`` maps a runtime and the target to
-    why the tool cannot run the target's items of that runtime (None when it
-    can): every such item is a capability gap, recorded without a compile.
+    whose compile fixes them.
     """
 
     needs_target: bool = False
@@ -229,7 +227,6 @@ class AdaptHooks:
     stage_compile_inputs: Callable[[Target | None, Path], None] | None = None
     fingerprint_inputs: Callable[[Target | None], Mapping[str, str]] | None = None
     judge_turns_options: Callable[[str], tuple[str, ...]] | None = None
-    runtime_gap: Callable[[str, Target], str | None] | None = None
 
 
 _DEFAULT_ADAPT = AdaptHooks()

@@ -252,7 +252,9 @@ def test_the_built_receipts_fit_the_receipt_contract() -> None:
 def _legacy(document: dict[str, Any]) -> dict[str, Any]:
     """Return the receipt as version 1 wrote it.
 
-    Its block is ``episode`` and its outcome key is ``probe_key``.
+    Its block is ``episode``, its outcome key is ``probe_key``, and its
+    attempts carry the ``runtime_observations`` member version 2 dropped:
+    a v1 receipt without it fails its own contract.
     """
 
     legacy = copy.deepcopy(document)
@@ -263,6 +265,20 @@ def _legacy(document: dict[str, Any]) -> dict[str, Any]:
             json.dumps(evaluation)
             .replace('"slot_key"', '"probe_key"')
             .replace('"driver"', '"route"')
+        )
+    for attempt in legacy["attempts"]:
+        attempt.setdefault(
+            "runtime_observations",
+            {
+                "source": None,
+                "processes": [],
+                "network_calls_allowed": [],
+                "network_calls_blocked": [],
+                "files_created": [],
+                "files_modified": [],
+                "files_deleted": [],
+                "security_findings": [],
+            },
         )
     return legacy
 
