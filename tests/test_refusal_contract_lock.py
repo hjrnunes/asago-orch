@@ -49,18 +49,17 @@ def _digests(files: dict[str, bytes]) -> dict[str, str]:
     return {name: _sha(data) for name, data in files.items()}
 
 
-def _config(tmp_path: Path, *, interpreter: str | None = "python") -> Path:
+def _config(tmp_path: Path) -> Path:
     """Return a config whose kit contract has a consumer mirror.
 
-    ``interpreter`` None leaves the repositories empty: doctor then reports
-    them as problems, which a test of the contract findings alone ignores.
+    Each repository exists with an interpreter file, so the contract
+    findings are the only problems doctor can report.
     """
 
-    if interpreter is not None:
-        for key in ("producer", "consumer", "target"):
-            path = tmp_path / key
-            path.mkdir(exist_ok=True)
-            (path / "python").write_text("", encoding="utf-8")
+    for key in ("producer", "consumer", "target"):
+        repository = tmp_path / key
+        repository.mkdir(exist_ok=True)
+        (repository / "python").write_text("", encoding="utf-8")
     document = {
         "version": 1,
         **CONFIG_KEYS,
@@ -68,7 +67,7 @@ def _config(tmp_path: Path, *, interpreter: str | None = "python") -> Path:
             key: {
                 "package": key,
                 "path": str(tmp_path / key),
-                "interpreter": interpreter or str(tmp_path / key / "python"),
+                "interpreter": str(tmp_path / key / "python"),
             }
             for key in ("producer", "consumer", "target")
         },
@@ -138,10 +137,8 @@ def test_doctor_reports_no_version_finding_when_the_locks_agree(
     _kit(tmp_path / "producer/data/kit", FILES, AUTHORITY_VERSION)
     _kit(tmp_path / "consumer/vendored/kit", FILES, AUTHORITY_VERSION)
 
-    assert _doctor(_config(tmp_path, interpreter=None), tmp_path) == 1
+    assert _doctor(_config(tmp_path), tmp_path) == 0
 
     output = capsys.readouterr().out
-    # The repositories report problems of their own, but the contract is ok
-    # and no version finding appears.
     assert "contract kit: ok (2 files; producer authority, consumer mirror)" in output
     assert "lock schema_version" not in output
