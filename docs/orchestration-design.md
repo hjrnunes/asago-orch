@@ -466,10 +466,9 @@ declared, not scanned), `runtime_context`: `declared` when discover writes
 it from the declared state (not captured), `null` without state, and
 `state_sha256`, the state file's digest or `null`; a record
 without `kind` names a live target, whose runtime context is captured. `run`
-and `plan` print the declared target, and the run reports label it. A record written before
-use cases has no `use_case` key, and readers take its `target.id`, the key of
-a bundle that was both, as the use case and the target. Old records are never
-rewritten.
+and `plan` print the declared target, and the run reports label it. A run
+started without a use case records `target: null` and no `use_case` key, and a
+reader takes the use case only from `use_case`, never from `target.id`.
 
 ## Run records and immutability
 
@@ -1017,7 +1016,7 @@ keys:
 
 | Key | Content |
 | --- | --- |
-| `schema`, `run_id`, `use_case`, `target`, `target_kind`, `tools` | Identity. `use_case` and `target` are the use-case id and the target id `run.json` names (a record from before use cases names only `target.id`, which reads as both) and `target_kind` its kind, `live` or `declared` (a record that names no kind names a live target, as the reuse check reads it); both are `null` when `run.json` names no target, and only then. A run record naming another kind is refused, and so is a results file whose kind is another word or whose target and kind are not both named or both `null`. `tools` lists the tools the run selected in recorded order, then any more that ran. |
+| `schema`, `run_id`, `use_case`, `target`, `target_kind`, `tools` | Identity. `use_case` and `target` are the use-case id and the target id `run.json` names (a record that names a target and no use case reads no use case) and `target_kind` its kind, `live` or `declared` (a live target's record carries no kind, so a record that names none names a live target, as the reuse check reads it); both are `null` when `run.json` names no target, and only then. A run record naming another kind is refused, and so is a results file whose kind is another word or whose target and kind are not both named or both `null`. `tools` lists the tools the run selected in recorded order, then any more that ran. |
 | `scenarios` | One entry per scenario in the execute output: `comparison` (the tools' agreement, computed from the per-tool result records; a stored `comparison.json` is not read), for a `not_comparable` one `comparison_cause` (`digest_versions`, `payloads_unknown`, `slots_unknown` or `different_input`), and `executions`, one entry per tool by tool id. An execution has `status` (`executed`, `capability_gap`, `failed`, `not_executed`), `outcome` (the comparison's word), `verdict` (the first attempt's), `reason` (why a tool did not run, or why its run failed: a run that did not complete is `failed`, not `executed`), `attempt_count`, `stimulus_digest` with its `stimulus_digest_version` and `payload_coverage` (`known` or `unknown`; a file written before them has neither), and, for an executed package, `execution_status` and `receipt_sha256` (which a run that started and did not complete keeps too), `violation_class`, `judge_verdict`, `watched_operations` (the frozen receipt's `observation.observed_operations`: what the launcher route watched, not what the assistant did), `attempted_operations` (its `observation.attempted_operations`: the watched operations the assistant called; each is `null` when the receipt records no list), and `attempts` (the outcome and violation class of each attempt) when the package ran more than once. The reports render every tool's execution and the comparison from it, and never take one tool's verdict as the scenario's (see below). |
 | `twin` | `null`, or `{twin_run, safe_use_case, safe_target, twin_use_case, twin_target, pairs}` where the ids are each run's as `run.json` names them and each scenario's entry maps tool id to that tool's pairing cell, reasons, and the twin's outcome, violation class, and execution status. |
 | `recovery` | `run.json` `observations.authored_test_recovery` (counts only), or `null`. |
@@ -1095,8 +1094,7 @@ index that cannot be read or written adds `run.json not read: ...`,
 `warnings` and never changes the outcome.
 
 Each page's header, and the provenance's Target block, name the run's use
-case and target as `run.json` names them (a record from before use cases
-names only `target.id`, which reads as both), whatever the results file: a
+case and target as `run.json` names them, whatever the results file: a
 page with no or an unreadable results file still names both. The twin pairing in the validation section names the
 twin run with its use case and target. `score.html` and `score.md` name the
 use case and the target the run record names; `score.json`'s own `target` is

@@ -506,9 +506,8 @@ Run only `execute`, reusing verified earlier outputs:
 `uv run asago-orch run --target klarna --from execute --to execute --reuse <run-id>`.
 Pass the same use case as the reused run; `run` refuses a source that
 records another use case, or none, and names both. Reusing a stage that read
-the target (`discover`, `execute`) also requires the same target. A run
-recorded before use cases existed reads its `target.id` as both its use case
-and its target. The source's author stage must be reusable (see Run records).
+the target (`discover`, `execute`) also requires the same target. The source's
+author stage must be reusable (see Run records).
 A run saved before the `adapt` stage resumes with `--from adapt --reuse
 <run-id>`; `--from execute` fails and names that command, and `execute` runs
 again against the target. A run that already has `adapt` output but predates
@@ -588,11 +587,9 @@ runs. The report requires two distinct recorded target ids, so two runs of
 two use cases on one target are never paired, and the twin run's use case
 must declare the safe run's use case in its `use-case.yaml` `twin_of`
 (`klarna-unsafe` declares `twin_of: klarna`, and likewise for `airbnb-unsafe`
-and `occiai-unsafe`), read under the use-cases root of `--config`. Two records
-from before use cases (no `use_case` in `run.json`) pair on distinct targets
-alone, and the configuration is not loaded for them. It names each run's use case beside its target (a record from before
-use cases names its target id as both), reads no gold or
-score output, never writes under `runs/`, and reports a package-digest
+and `occiai-unsafe`), read under the use-cases root of `--config`. A run record
+that names no use case cannot be paired. It names each run's use case beside
+its target, reads no gold or score output, never writes under `runs/`, and reports a package-digest
 mismatch when the two sides did not execute the same authored package. See
 [Twin targets](docs/qualification.md#twin-targets).
 
@@ -618,8 +615,8 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   reason, detector outcome, violation class, judge verdict, attempts, and the
   operations the route watched and the assistant attempted) and how the tools
   compare, the twin pairing per tool (with each run's use case and target),
-  and the recovery counts. Each page's header names the use case beside the target,
-  and a record from before use cases shows its target id as both. The pages render it and compute nothing
+  and the recovery counts. Each page's header names the use case beside the target
+  as `run.json` names them, and leaves out an id the record does not name. The pages render it and compute nothing
   from it. A test that ran more than once shows its worst attempt on both
   pages; the engineering page lists every attempt. Neither page takes one
   tool's verdict as a test's: the summary names the tools that ran each test
