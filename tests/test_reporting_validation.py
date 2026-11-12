@@ -448,7 +448,7 @@ def test_a_receipt_whose_attempts_differ_from_the_watched_set_shows_both(
 
     root = tmp_path / "run-1"
     backbone, run = _tree(root)
-    frozen = root / "stages" / "execute" / "output" / "SCN-001" / "receipt.json"
+    frozen = root / "stages/execute/output/garak/SCN-001/receipt.json"
     frozen.write_text(
         json.dumps(
             {
