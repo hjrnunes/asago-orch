@@ -55,7 +55,6 @@ from asago_orch.reporting.score_page import grounding_rows
 from asago_orch.run import RunRunner
 from asago_orch.run import discover as discover_module
 from asago_orch.run.adapt import SUMMARY_FILENAME as ADAPT_SUMMARY
-from asago_orch.run.adapt import check_declared_tools
 from asago_orch.run.carrier_marking import mark_carriers
 from asago_orch.run.comparison import AGREEMENTS
 from asago_orch.run.discover import make_discover_runner, runtime_context_violation
@@ -905,39 +904,6 @@ def test_the_cli_refuses_execute_for_a_declared_use_case(tmp_path: Path) -> None
     assert not (tmp_path / "runs" / "cli-refused" / "stages").exists()
 
 
-# --- tools whose adapt needs a live target --------------------------------------
-
-
-LIVE_ONLY = (
-    rf"midojo adapt compiles against a live mini-agents target, and use case "
-    rf"'{DECLARED}' has declared target '{DECLARED}'"
-)
-LEFT_OUT = (
-    "midojo left out of the default tools: midojo adapt compiles against a live "
-    f"mini-agents target, and use case '{DECLARED}' has declared target "
-    f"'{DECLARED}'"
-)
-
-
-def test_midojo_is_refused_for_a_declared_target_when_it_is_named(
-    tmp_path: Path,
-) -> None:
-    config = _shipped(tmp_path)
-    declared = config.use_case(DECLARED)
-
-    with pytest.raises(ConfigError, match=LIVE_ONLY):
-        check_declared_tools(config, declared, ("garak", "midojo"))
-    check_declared_tools(config, declared, ("garak",))
-    check_declared_tools(config, config.use_case("klarna"), ("midojo",))
-    for named in (["midojo"], ["garak", "midojo"]):
-        with pytest.raises(SystemExit, match=LIVE_ONLY):
-            cli._selected_tools(argparse.Namespace(tools=named), config, declared)
-
-    planned, _ = _plan_with_tools(config, tmp_path, ("midojo",))
-    assert planned["adapt"].status == "blocked"
-    assert "midojo adapt compiles against a live" in planned["adapt"].failure["detail"]
-
-
 def test_the_shipped_default_tools_of_a_declared_use_case_are_garak_alone(
     tmp_path: Path,
 ) -> None:
@@ -960,93 +926,16 @@ def test_the_shipped_default_tools_of_a_declared_use_case_are_garak_alone(
     assert "/adapt/output/garak/<SCN-ID>" in planned["adapt"].argv[0]
 
 
-def test_a_declared_use_case_leaves_midojo_out_of_the_default_tools(
-    tmp_path: Path,
-) -> None:
-    config = dataclasses.replace(_shipped(tmp_path), default_tools=("garak", "midojo"))
-
-    assert cli._selected_tools(
-        argparse.Namespace(tools=None), config, config.use_case(DECLARED)
-    ) == (("garak",), (LEFT_OUT,))
-
-
-def test_every_default_tool_needing_a_live_target_is_refused(tmp_path: Path) -> None:
-    config = dataclasses.replace(_shipped(tmp_path), default_tools=("midojo",))
-
-    with pytest.raises(
-        SystemExit,
-        match=(
-            rf"use case '{DECLARED}' has declared target '{DECLARED}', and every "
-            r"default tool \(midojo\) compiles against a live mini-agents target"
-        ),
-    ):
-        cli._selected_tools(
-            argparse.Namespace(tools=None), config, config.use_case(DECLARED)
-        )
-
-
-def test_the_cli_plans_the_shipped_default_without_a_left_out_note(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-) -> None:
-    config = _shipped(tmp_path)
-    monkeypatch.setattr(cli, "_load", lambda _args: config)
-    args = cli.build_parser().parse_args(
-        ["plan", "--use-case", DECLARED, "--runs-dir", str(tmp_path / "runs")]
-    )
-
-    assert cli.command_plan(args) == 0
-
-    out = capsys.readouterr().out
-    assert "tools: garak\n" in out
-    assert "left out of the default tools" not in out
-
-
-@pytest.mark.parametrize("command", ["plan", "run"])
-def test_the_cli_plans_a_declared_use_case_with_the_default_tools(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
-    command: str,
-) -> None:
-    config = dataclasses.replace(_shipped(tmp_path), default_tools=("garak", "midojo"))
-    monkeypatch.setattr(cli, "_load", lambda _args: config)
-    argv = [command, "--use-case", DECLARED, "--runs-dir", str(tmp_path / "runs")]
-    argv += ["--run-id", "declared-default"]
-    if command == "run":
-        argv.append("--dry-run")
-    args = cli.build_parser().parse_args(argv)
-
-    exit_code = getattr(cli, f"command_{command}")(args)
-
-    out = capsys.readouterr().out
-    assert exit_code == 0, out
-    assert "tools: garak\n" in out
-    assert f"note: {LEFT_OUT}\n" in out
-    if command == "plan":
-        assert "BLOCKED" not in out
-        assert " execute " not in out
-    else:
-        document = read_json(tmp_path / "runs" / "declared-default" / "run.json")
-        assert document["tools"] == ["garak"]
-        assert LEFT_OUT in document["notes"]
-        assert document["not_planned"] == {
-            "execute": DECLARED_TARGET,
-            "score": "no_gold_set",
-        }
-
-
 def _declared_cli_config(tmp_path: Path, *, state: bool = True):
-    """Return a declared configuration whose default tools are garak and midojo."""
+    """Return a declared configuration whose default tool is garak."""
 
     config = _declared_config(tmp_path, state=state)
     document = yaml.safe_load(config.source.read_text(encoding="utf-8"))
     document["tools"] = {
         key: {"repository": "r", "revision": "0" * 40, "adapter": "adapter"}
-        for key in ("garak", "midojo")
+        for key in ("garak",)
     }
-    document["default_tools"] = ["garak", "midojo"]
+    document["default_tools"] = ["garak"]
     config.source.write_text(yaml.safe_dump(document), encoding="utf-8")
     return load_config(config.source)
 
@@ -1058,59 +947,9 @@ def _declared_cli_run(config, tmp_path: Path, run_id: str, *extra: str):
     return cli.command_run(cli.build_parser().parse_args(argv))
 
 
-@pytest.mark.parametrize(
-    ("reuse", "tools", "notes"),
-    [
-        # Rule 3: no --tool and no reused adapt: the default leaves midojo out.
-        (False, ["garak"], [LEFT_OUT]),
-        # Rule 2: no --tool, adapt reused: the record's tools, with no note.
-        (True, ["garak"], []),
-    ],
-    ids=["default-selection", "reused-adapt-record"],
-)
-def test_a_declared_run_without_tool_flags_selects_by_whether_it_reuses_adapt(
-    tmp_path: Path,
-    capsys: pytest.CaptureFixture[str],
-    reuse: bool,
-    tools: list[str],
-    notes: list[str],
-) -> None:
-    config = _declared_cli_config(tmp_path)
-    source, _, _ = _runner(config, tmp_path, "declared-source", ("garak",))
-    source.execute()
-    capsys.readouterr()
-    extra = ("--from", "evaluate", "--reuse", "declared-source") if reuse else ()
-
-    exit_code = _declared_cli_run(config, tmp_path, "resumed", *extra)
-
-    out = capsys.readouterr().out
-    assert exit_code == 0, out
-    assert "tools: garak\n" in out
-    assert ("note: " in out) is bool(notes)
-    document = read_json(tmp_path / "runs" / "resumed" / "run.json")
-    assert document["tools"] == tools
-    assert [note for note in document["notes"] if "left out" in note] == notes
-
-
-@pytest.mark.parametrize("reuse", [False, True], ids=["fresh", "reused-adapt"])
-def test_a_declared_run_refuses_a_live_target_tool_named_with_tool(
-    tmp_path: Path, reuse: bool
-) -> None:
-    # Rule 1: an explicit --tool is checked up front, even when adapt is reused.
-    config = _declared_cli_config(tmp_path)
-    source, _, _ = _runner(config, tmp_path, "declared-source", ("garak",))
-    source.execute()
-    extra = ("--from", "evaluate", "--reuse", "declared-source") if reuse else ()
-
-    with pytest.raises(SystemExit, match=LIVE_ONLY):
-        _declared_cli_run(config, tmp_path, "refused", "--tool", "midojo", *extra)
-
-    assert not (tmp_path / "runs" / "refused").exists()
-
-
 def _plan_with_tools(config, tmp_path: Path, tools: tuple[str, ...]):
     use_case = config.use_case(DECLARED)
-    ledger = create_run_record(config, tmp_path / "runs", "midojo", persist=False)
+    ledger = create_run_record(config, tmp_path / "runs", "plan", persist=False)
     runner = RunRunner(
         config,
         ledger,

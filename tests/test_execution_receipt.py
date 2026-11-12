@@ -18,7 +18,6 @@ from asago_contracts_core import ENVELOPE_FIELD
 from jsonschema import Draft202012Validator
 
 from asago_orch.qualification.boundary.records import write_jsonl
-from asago_orch.qualification.midojo_entry import MidojoEntry
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.run.execution_receipt import (
     EVALUATION_FIELD,
@@ -30,9 +29,7 @@ from asago_orch.run.execution_receipt import (
     WRITER,
     WRITER_VERSION,
     ExecutionReceiptRefused,
-    attempts,
     compose,
-    first_attempt,
     is_evidence_integrity_failure,
     load_execution_receipt,
     project,
@@ -1029,22 +1026,6 @@ def test_project_names_the_tool_it_is_given() -> None:
     assert _errors(document) == []
 
 
-def test_a_midojo_item_projects_a_midojo_receipt_with_one_attempt() -> None:
-    frozen = _frozen()
-    frozen["service_revisions"] = {"garak": "g" * 40, "midojo": "m" * 40}
-
-    document = project(frozen, package_id="SCN-004", tool=MidojoEntry.identity)
-
-    assert document["tool"] == {
-        "id": "midojo",
-        "revision": "m" * 40,
-        "adapter_revision": None,
-    }
-    assert len(attempts(document)) == 1
-    assert first_attempt(document) == document["attempts"][0]
-    assert _errors(document) == []
-
-
 def test_project_requires_the_tool() -> None:
     with pytest.raises(TypeError):
         project(_frozen(), package_id="SCN-001")  # type: ignore[call-arg]
@@ -1066,8 +1047,8 @@ def test_loading_another_tools_receipt_is_an_error(tmp_path: Path) -> None:
         json.dumps(written), encoding="utf-8"
     )
 
-    with pytest.raises(ValueError, match="receipt is for garak, not midojo"):
-        load_execution_receipt(tmp_path, tool=ToolIdentity("midojo"))
+    with pytest.raises(ValueError, match="receipt is for garak, not fake"):
+        load_execution_receipt(tmp_path, tool=_FAKE)
     assert load_execution_receipt(tmp_path, tool=ToolIdentity("garak")) == written
 
 

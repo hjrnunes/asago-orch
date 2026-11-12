@@ -81,8 +81,7 @@ class BoundaryServices:
     target's approved model (none for the default Gemma target) and the
     judge profile's model.
 
-    ``target_url`` None starts no MCP recording proxy (an openshell MiDojo
-    item, whose target runs in the sandbox) and writes no
+    ``target_url`` None starts no MCP recording proxy and writes no
     ``mcp_capture/calls.jsonl``. Set ``served_request_count`` when the
     gateway runs elsewhere: the accounting record then counts what it
     returns instead of the host gateway's log.

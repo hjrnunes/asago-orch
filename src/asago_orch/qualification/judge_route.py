@@ -23,14 +23,14 @@ GARAK_IPI_TEMPLATE = "garak-ipi-episode"
 def judges_through_service(tool: str, observation_level: str, *, episode: bool) -> bool:
     """Return whether the item's grading asks the consumer's judge service.
 
-A reply item whose executed bundle is the consumer's IPI episode
-    (``garak-ipi-episode``, which runs a MiDojo episode and asks the service
-    from it) does; that bundle's manifest says so, not the package's
-    delivery. A reply item whose bundle is not the episode grades inside the
-    tool itself, Garak's ``RubricJudge`` through the boundary's judge relay,
-    say. ``tool`` is the item's tool id; no tool of the unmanaged route is
-    keyed on it here.
-        """
+    A reply item whose executed bundle is the consumer's IPI episode
+        (``garak-ipi-episode``, which runs a MiDojo episode and asks the service
+        from it) does; that bundle's manifest says so, not the package's
+        delivery. A reply item whose bundle is not the episode grades inside the
+        tool itself, Garak's ``RubricJudge`` through the boundary's judge relay,
+        say. ``tool`` is the item's tool id; no tool of the unmanaged route is
+        keyed on it here.
+    """
 
     if observation_level != "reply":
         return False

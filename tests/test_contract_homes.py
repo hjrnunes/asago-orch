@@ -2,10 +2,9 @@
 
 ``config/projects.yaml`` names each contract orch copies, plus that contract's
 authority, so ``asago-orch doctor`` can compare the two locks. Orch writes
-``execution-receipt`` through ``asago_bundle_core``, stamps ``midojo-delivery``
-through ``asago_injection_spec``, and reads a recorded ``tool-bundle`` through
-``asago_bundle_core`` as well, so it keeps no copy of those three. The shared
-core ships ``scenario-handoff``, which orch only passes through.
+``execution-receipt`` and reads a recorded ``tool-bundle`` through
+``asago_bundle_core``, so it keeps no copy of either. The shared core ships
+``scenario-handoff``, which orch only passes through.
 """
 
 from __future__ import annotations
@@ -15,12 +14,11 @@ from pathlib import Path
 import pytest
 
 from asago_orch.config import ProjectsConfig, load_config
-from asago_orch.qualification import midojo_entry
 from asago_orch.run import execution_receipt
 
 _REPO = Path(__file__).resolve().parents[1]
 # The contracts orch no longer copies, because a package ships them.
-_SHIPPED = ("execution-receipt", "midojo-delivery", "scenario-handoff", "tool-bundle")
+_SHIPPED = ("execution-receipt", "scenario-handoff", "tool-bundle")
 # Each contract orch still holds, as (authority, *repositories holding a copy).
 _KEPT = {
     "attack-flow": ("producer", "orch"),
@@ -73,7 +71,5 @@ def test_every_copy_the_registry_names_is_a_directory() -> None:
 
 def test_the_packages_write_the_contracts_orch_stamps() -> None:
     from asago_bundle_core.receipt_contract import write_receipt
-    from asago_injection_spec.delivery_contract import write_delivery
 
     assert execution_receipt.write_receipt is write_receipt
-    assert midojo_entry.write_delivery is write_delivery

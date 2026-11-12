@@ -733,9 +733,7 @@ def test_an_environment_without_a_judge_service_names_neither_judge_variable(
     assert "JUDGE_TOKEN" not in environment
 
 
-def test_a_remote_environment_carries_the_interceptor_service_alone(
-    tmp_path: Path,
-) -> None:
+def test_the_environment_drops_an_inherited_interceptor_pair(tmp_path: Path) -> None:
     """Garak's MiDojo probe reads the pair from its process environment."""
 
     entry = _entry(tmp_path, _Runner())

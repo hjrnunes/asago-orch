@@ -22,11 +22,13 @@ from consumer_preparation import (
     consumer_paths,
     run_prepare_script,
 )
-from fake_midojo import episode_document, write_episode
 
 from asago_orch.config import load_config
-from asago_orch.qualification.bundle_entry import PREPARE_SCRIPT, AdapterFailed
-from asago_orch.qualification.midojo_entry import MidojoEntry
+from asago_orch.qualification.bundle_entry import (
+    PREPARE_SCRIPT,
+    AdapterFailed,
+    BundleEntry,
+)
 from asago_orch.qualification.preparation import (
     PreparationUnreadable,
     preparation_from,
@@ -144,11 +146,17 @@ class _Runner:
         )
 
 
-def _midojo(tmp_path: Path, runner: _Runner) -> MidojoEntry:
-    return MidojoEntry(
-        adapter=Path("/consumer/.venv/bin/asago-bundle-midojo"),
-        tool_python=Path("/midojo/.venv/bin/python"),
-        tool_revision="m" * 40,
+class _PlainEntry(BundleEntry):
+    """A bundle entry with no tool-specific behaviour, for the shared path."""
+
+    adapter_name = "asago-bundle-plain"
+
+
+def _entry(tmp_path: Path, runner: _Runner) -> BundleEntry:
+    return _PlainEntry(
+        adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
+        tool_python=Path("/garak/.venv/bin/python"),
+        tool_revision="g" * 40,
         adapter_revision="a1",
         work=tmp_path,
         runner=runner,
@@ -165,7 +173,7 @@ def test_the_consumer_prepares_in_its_interpreter_against_the_target_port(
 ) -> None:
     runner = _Runner()
 
-    preparation = _midojo(tmp_path, runner).prepare(
+    preparation = _entry(tmp_path, runner).prepare(
         Path("/pkg"), port=8888, target_call=target_call
     )
 
@@ -190,7 +198,7 @@ def test_the_consumer_prepares_in_its_interpreter_against_the_target_port(
 def test_an_incomplete_preparation_comes_back_from_exit_4(tmp_path: Path) -> None:
     runner = _Runner(4, json.dumps(INCOMPLETE))
 
-    preparation = _midojo(tmp_path, runner).prepare(Path("/pkg"), port=8888)
+    preparation = _entry(tmp_path, runner).prepare(Path("/pkg"), port=8888)
 
     assert preparation.incomplete
     assert preparation.reason == "setup_failed"
@@ -198,35 +206,10 @@ def test_an_incomplete_preparation_comes_back_from_exit_4(tmp_path: Path) -> Non
 
 def test_a_preparation_that_cannot_run_is_an_adapter_failure(tmp_path: Path) -> None:
     with pytest.raises(AdapterFailed, match="prepare exited 1: prepare said no"):
-        _midojo(tmp_path, _Runner(1, "")).prepare(Path("/pkg"), port=8888)
-    unknown = replace(_midojo(tmp_path, _Runner()), consumer_python=None)
+        _entry(tmp_path, _Runner(1, "")).prepare(Path("/pkg"), port=8888)
+    unknown = replace(_entry(tmp_path, _Runner()), consumer_python=None)
     with pytest.raises(AdapterFailed, match="consumer's interpreter is unknown"):
         unknown.prepare(Path("/pkg"), port=8888)
-
-
-def test_the_midojo_build_runs_no_instantiate(tmp_path: Path) -> None:
-    runner = _Runner()
-    template = write_episode(tmp_path / "template", episode_document())
-    entry = replace(_midojo(tmp_path, runner), template=template, target_config=None)
-
-    entry.build(
-        Path("/pkg"),
-        {
-            "gateway_url": "g",
-            "mcp_url": "m",
-            "model": "m",
-            "judge_url": "j",
-            "judge_model": "j",
-            "service_port": 1,
-            "interceptor_ports": [18301, 18302, 18303],
-        },
-    )
-
-    # The episode is fixed at compile: no adapter command fills it, so the
-    # build needs no target config; the launcher refuses an unauthorised
-    # target before the item starts.
-    assert runner.calls == []
-    assert (tmp_path / "bundle" / "episode" / "episode.json").is_file()
 
 
 # --- consumer_prepare.py over the consumer's own code ----------------------------

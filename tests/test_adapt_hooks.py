@@ -19,7 +19,6 @@ from asago_orch.config import (
     Tool,
 )
 from asago_orch.qualification import tool_entry
-from asago_orch.qualification.midojo_entry import stage_midojo_compile_inputs
 from asago_orch.qualification.target_inputs import stage_compile_inputs
 from asago_orch.qualification.tool_entry import adapt_hooks
 from asago_orch.run import adapt as adapt_module
@@ -32,12 +31,6 @@ FAKE = Tool(
     revision="0" * 40,
     adapter="asago-bundle-fake",
     entry="fake_entry_module",
-)
-MIDOJO = Tool(
-    key="midojo",
-    repository="https://example.invalid/midojo.git",
-    revision="0" * 40,
-    adapter="asago-bundle-midojo",
 )
 TARGET_FILES = {
     "target.yaml": b"schema_version: target-v2\nauthorized_as: mock\n",
@@ -236,43 +229,12 @@ def test_the_garak_staging_copies_the_three_files_byte_for_byte(
     )
 
 
-def test_the_midojo_hooks_need_a_target_and_pass_the_staged_config() -> None:
-    hooks = adapt_hooks("midojo")
-    directory = Path("/run/stages/adapt/compile-inputs/midojo/SCN-1")
-
-    assert hooks.needs_target is True
-    assert hooks.compile_options is not None
-    assert hooks.compile_options(_target("airbnb"), directory) == (
-        "--target",
-        str(directory / "target.yaml"),
-    )
-    assert hooks.stage_compile_inputs is stage_midojo_compile_inputs
-
-
-def test_the_midojo_staging_copies_the_three_files_byte_for_byte(
+def test_the_garak_fingerprint_is_the_target_config_and_its_declarations(
     tmp_path: Path,
 ) -> None:
-    target = _target("klarna", _write_target(tmp_path / "declared"))
-    directory = tmp_path / "compile-inputs" / "midojo" / "SCN-1"
-
-    assert stage_midojo_compile_inputs(target, directory) is None  # type: ignore[func-returns-value]
-
-    assert {path.name: path.read_bytes() for path in directory.iterdir()} == (
-        TARGET_FILES
-    )
-
-
-def _midojo_config(tmp_path: Path):
     config = adapt_config(tmp_path)
-    return dataclasses.replace(config, tools={**config.tools, "midojo": MIDOJO})
-
-
-def test_the_midojo_fingerprint_is_the_target_config_and_its_declarations(
-    tmp_path: Path,
-) -> None:
-    config = _midojo_config(tmp_path)
     root = _write_target(tmp_path / "declared")
-    runner = make_adapt_runner(config, _use_case("klarna", root), tools=("midojo",))
+    runner = make_adapt_runner(config, _use_case("klarna", root), tools=("garak",))
 
     inputs = runner.fingerprint_inputs(config.stage("adapt"))
 
@@ -282,7 +244,7 @@ def test_the_midojo_fingerprint_is_the_target_config_and_its_declarations(
     assert inputs["target_config_sha256"] == digest["target.yaml"]
     assert inputs["tools-list.json_sha256"] == digest["tools-list.json"]
     assert inputs["runtime-spec.yaml_sha256"] == digest["runtime-spec.yaml"]
-    assert "midojo_base_sha256" not in inputs
+    assert "garak_base_sha256" not in inputs
 
 
 @pytest.mark.parametrize(
@@ -291,10 +253,10 @@ def test_the_midojo_fingerprint_is_the_target_config_and_its_declarations(
 def test_an_unreadable_target_file_is_a_config_error(
     tmp_path: Path, missing: str
 ) -> None:
-    config = _midojo_config(tmp_path)
+    config = adapt_config(tmp_path)
     root = _write_target(tmp_path / "declared")
     (root / missing).unlink()
-    runner = make_adapt_runner(config, _use_case("klarna", root), tools=("midojo",))
+    runner = make_adapt_runner(config, _use_case("klarna", root), tools=("garak",))
 
     with pytest.raises(ConfigError, match="cannot read the target config"):
         runner.fingerprint_inputs(config.stage("adapt"))
@@ -310,6 +272,4 @@ def test_adapt_imports_no_entry_module() -> None:
         elif isinstance(node, ast.Import):
             imported.extend(alias.name for alias in node.names)
 
-    assert not [
-        name for name in imported if name.endswith(("midojo_entry", "garak_entry"))
-    ]
+    assert not [name for name in imported if name.endswith("garak_entry")]

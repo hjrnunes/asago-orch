@@ -196,8 +196,6 @@ class EntryContext:
     target_declarations: tuple[Path, Path] | None = None
     # The turns of a sequential stimulus the judge grades: ``final`` or ``all``.
     judge_turns: str = "final"
-    # Where the tool runs the target: ``unmanaged`` (orch hosts it) or ``openshell``.
-    runtime: str = "unmanaged"
     # The judge service a reply item's grading asks, when the launcher runs one.
     judge_service: JudgeEndpoint | None = None
 
@@ -219,27 +217,19 @@ class AdaptHooks:
     the compile runs, and may raise ``OSError``. ``fingerprint_inputs`` maps
     the target to extra entries of the adapt stage's fingerprint; it sees the
     target only, never the run's directory, so an output stays reusable
-    across runs. ``runtime_options``
-    maps the tool's configured runtime (``tools.<id>.runtime``) to extra
-    ``compile`` arguments; a tool without it runs only the default runtime.
-    ``judge_turns_options`` maps the turns the judge grades (execute's
-    ``judge_turns``) to extra ``compile`` arguments, for a tool whose compile
-    fixes them. ``runtime_gap`` maps a runtime and the target to why the
-    tool cannot run the target's items of that runtime (None when it can):
-    every such item is a capability gap, recorded without a compile.
-    ``openshell_hosts_target`` says an openshell item sandboxes the tool's
-    agent alone: orch still starts the target and the MCP recording proxy on
-    the host. Without it, the tool runs the target in the sandbox.
+    across runs. ``judge_turns_options`` maps the turns the judge grades
+    (execute's ``judge_turns``) to extra ``compile`` arguments, for a tool
+    whose compile fixes them. ``runtime_gap`` maps a runtime and the target to
+    why the tool cannot run the target's items of that runtime (None when it
+    can): every such item is a capability gap, recorded without a compile.
     """
 
     needs_target: bool = False
     compile_options: Callable[[Target | None, Path], tuple[str, ...]] | None = None
     stage_compile_inputs: Callable[[Target | None, Path], None] | None = None
     fingerprint_inputs: Callable[[Target | None], Mapping[str, str]] | None = None
-    runtime_options: Callable[[str], tuple[str, ...]] | None = None
     judge_turns_options: Callable[[str], tuple[str, ...]] | None = None
     runtime_gap: Callable[[str, Target], str | None] | None = None
-    openshell_hosts_target: bool = False
 
 
 _DEFAULT_ADAPT = AdaptHooks()
@@ -260,7 +250,6 @@ _NEEDS_INTERPRETER: set[str] = set()
 # Tool id -> the module that registers it on import, loaded on first use.
 _BUILTIN: dict[str, str] = {
     "garak": "asago_orch.qualification.garak_entry",
-    "midojo": "asago_orch.qualification.midojo_entry",
 }
 
 

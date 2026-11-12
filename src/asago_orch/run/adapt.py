@@ -18,9 +18,8 @@ cannot run for it: the default tools of a declared target's run leave such a
 tool out, with a note saying why (:func:`select_run_tools`), and a run that
 names one with ``--tool`` is refused when it is planned
 (:func:`check_declared_tools`), before any stage runs. A tool that cannot run
-a runtime yet (MiDojo's ``openshell``) compiles nothing for it: every package
-becomes a ``capability_gap`` item whose record orch writes from the
-package's manifest.
+a runtime yet compiles nothing for it: every package becomes a
+``capability_gap`` item whose record orch writes from the package's manifest.
 
 MiDojo's compile writes one resolved injection spec (``injection-spec.json``,
 alone: the consumer's package envelope, ``asago-midojo-package-v1``, whose
@@ -349,8 +348,6 @@ class AdaptRunner(StageDefaults):
                     compile_inputs_dir(out),
                 ),
             )
-        if hooks.runtime_options is not None:
-            argv = (*argv, *hooks.runtime_options(self.config.tools[tool].runtime))
         if hooks.judge_turns_options is not None:
             argv = (
                 *argv,

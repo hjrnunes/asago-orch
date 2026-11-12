@@ -4,8 +4,7 @@ The launcher checks a reply run's tool calls against the tools the package
 exposed; an agent that calls another tool fails the generation. That failure
 must reach ``receipt.json`` (``runtime_failure_reason``), the composed
 ``execution-receipt.json`` (``incomplete_reason``), execute's summary (a
-failed item) and the comparison, for a Garak item and a MiDojo one alike. A
-MiDojo episode whose receipt fails without a reason is named the same way.
+failed item) and the comparison.
 """
 
 from __future__ import annotations
@@ -23,11 +22,6 @@ from fake_live_run import execute_package
 from stage_doubles import FunctionStage
 from test_execute import TARGET as USE_CASE
 from test_execute import _author, _config, _ledger
-from test_midojo_judge_turns import (
-    JudgingMidojoAdapter,
-    item_record,
-    run_midojo_package,
-)
 from test_multi_turn import _stimulus, v4_package
 
 from asago_orch.qualification import run_fresh_package_live
@@ -140,66 +134,3 @@ def test_a_tool_outside_the_allowlist_fails_with_its_name_in_every_record(
     (scenario,) = read_comparison(output)["scenarios"]
     assert scenario["results"]["garak"]["outcome"] == "failed"
     assert scenario["results"]["garak"]["reason"] == TOOL_OUTSIDE_ALLOWLIST
-
-
-def _call_outside_the_allowlist(document: dict[str, Any]) -> dict[str, Any]:
-    (attempt,) = document["attempts"]
-    (call,) = attempt["observation"]["tool_calls"]
-    call["name"] = OUTSIDE
-    return document
-
-
-def test_a_midojo_agent_calling_outside_the_allowlist_names_the_failure(
-    tmp_path: Path,
-) -> None:
-    adapter = JudgingMidojoAdapter(change=_call_outside_the_allowlist)
-
-    receipt, run_dir = run_midojo_package(tmp_path, adapter)
-
-    composed = json.loads((run_dir / "execution-receipt.json").read_text())
-    assert receipt["status"] == "failed"
-    assert receipt["runtime_failure_reason"] == TOOL_OUTSIDE_ALLOWLIST
-    # MiDojo finished its episode and its judge graded it; the guard failed it.
-    assert composed["attempts"][0]["judge"]["verdict"] == "supported"
-    assert (composed["execution_status"], composed["incomplete_reason"]) == (
-        "failed",
-        TOOL_OUTSIDE_ALLOWLIST,
-    )
-    record = item_record(run_dir)
-    assert (record["execution_status"], record["incomplete_reason"]) == (
-        "failed",
-        TOOL_OUTSIDE_ALLOWLIST,
-    )
-
-
-@pytest.mark.parametrize("keep_attempt", [True, False])
-def test_a_midojo_episode_failed_without_a_reason_still_names_one(
-    tmp_path: Path, keep_attempt: bool
-) -> None:
-    def failed_without_reason(document: dict[str, Any]) -> dict[str, Any]:
-        document.update(execution_status="failed", incomplete_reason=None)
-        if not keep_attempt:
-            document["attempts"] = []
-        return document
-
-    receipt, run_dir = run_midojo_package(
-        tmp_path, JudgingMidojoAdapter(change=failed_without_reason)
-    )
-
-    composed = json.loads((run_dir / "execution-receipt.json").read_text())
-    assert receipt["status"] == "failed"
-    assert receipt["runtime_failure"] == "generation_failed:ToolRunFailed"
-    # The episode named no reason. One that left no attempt is refused by the
-    # completion guard, which names the status; one with an attempt fails in
-    # the evidence stage, which names the tool run.
-    reason = (
-        "generation_failed:ToolRunFailed"
-        if keep_attempt
-        else "midojo_not_completed:failed"
-    )
-    assert receipt["runtime_failure_reason"] == reason
-    assert (composed["execution_status"], composed["incomplete_reason"]) == (
-        "failed",
-        reason,
-    )
-    assert item_record(run_dir)["incomplete_reason"] == reason

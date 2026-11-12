@@ -7,11 +7,11 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
-from asago_injection_spec.sealed import JUDGE_VERDICTS
-
 # One item directory per tool and scenario holds the judge records the
 # consumer left: the judge service's record under ``judge_service/`` and the
-# Garak report's rubric judge notes under ``generation_capture/``.
+# Garak report's rubric judge notes under ``generation_capture/``. MiDojo
+# stays listed: recorded runs hold its items, and a re-judge reads runs that
+# predate the tool's removal.
 RUN_TOOLS = ("garak", "midojo")
 
 VERDICT_SCHEMA = "rejudge-verdict-v1"
@@ -37,6 +37,13 @@ REPLY_FENCED = "reply_fenced"
 UNPARSEABLE_REPLY = "unparseable_reply"
 UNEXPLAINED = "unexplained"
 EXPLANATIONS = (DELIVERY_GUARD, REPLY_FENCED, UNPARSEABLE_REPLY)
+
+# A receipt outcome read as the judge vocabulary the consumer's seal uses.
+_JUDGE_VERDICTS = {
+    "detected": SUPPORTED,
+    "not_detected": CONTRADICTED,
+    "inconclusive": UNRESOLVED,
+}
 
 
 class RejudgeError(Exception):
@@ -121,11 +128,11 @@ class VerdictRow:
 
 
 def judge_verdict(outcome: str | None) -> str | None:
-    """Map a receipt outcome through the consumer's judge vocabulary."""
+    """Map a receipt outcome through the judge vocabulary the seal uses."""
 
     if outcome is None:
         return None
-    return JUDGE_VERDICTS.get(outcome)
+    return _JUDGE_VERDICTS.get(outcome)
 
 
 def item_verdict(verdicts: Iterable[str | None]) -> str | None:

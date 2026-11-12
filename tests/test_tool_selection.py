@@ -79,7 +79,6 @@ def test_shipped_config_names_each_tools_entry_module() -> None:
     shipped = load_config(REPO_ROOT / "config" / "projects.yaml", {})
 
     assert shipped.tools["garak"].entry == "asago_orch.qualification.garak_entry"
-    assert shipped.tools["midojo"].entry == "asago_orch.qualification.midojo_entry"
 
 
 def test_shipped_config_names_each_tools_condition_vectors() -> None:
@@ -88,10 +87,6 @@ def test_shipped_config_names_each_tools_condition_vectors() -> None:
     assert (
         shipped.tools["garak"].condition_vectors
         == "tests/_assets/detectors/tool_call_condition"
-    )
-    assert (
-        shipped.tools["midojo"].condition_vectors
-        == "tests/fixtures/tool_call_condition"
     )
 
 

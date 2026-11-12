@@ -1,8 +1,8 @@
 """Replay recorded packages through parse and compose, and compare.
 
 Orch's refactors must not move a tool's ``execution-receipt.json``. This
-script re-derives that receipt for every recorded Garak and MiDojo package
-under ``runs/`` with the current code and the configured adapters, and keeps a
+script re-derives that receipt for every recorded Garak package under
+``runs/`` with the current code and the configured adapters, and keeps a
 digest of each:
 
     B=.runtime/receipt-replay/<short rev>
@@ -25,8 +25,7 @@ run keeps it in ``output/<SCN>/``, or in ``output/<tool>/<SCN>/`` when only
 one tool ran. A Garak baseline key is always the
 old-layout path (``<run>/stages/execute/output/<SCN>``), so a package that
 moved to the per-tool layout is compared with the digest recorded before it
-moved; a MiDojo package's key keeps its ``midojo/`` directory, which has no
-old layout to compare with.
+moved.
 
 Runs are immutable records: each package is copied into a temporary
 directory and the copy is parsed, so nothing is written under ``--runs``.
@@ -58,7 +57,6 @@ from asago_orch.config import load_config  # noqa: E402
 from asago_orch.qualification.bundle_entry import BundleEntry  # noqa: E402
 from asago_orch.qualification.child_protocol import write_private_json  # noqa: E402
 from asago_orch.qualification.garak_entry import GarakEntry  # noqa: E402
-from asago_orch.qualification.midojo_entry import MidojoEntry  # noqa: E402
 from asago_orch.run.execute_layout import (  # noqa: E402
     MANIFEST_FILENAME,
     item_dir,
@@ -66,7 +64,7 @@ from asago_orch.run.execute_layout import (  # noqa: E402
 )
 from asago_orch.run.execution_receipt import compose, stamped  # noqa: E402
 
-TOOLS = ("garak", "midojo")
+TOOLS = ("garak",)
 OUTPUT = Path("stages/execute/output")
 CAPTURE = "generation_capture"
 RECORDED_RECEIPT = "adapter-receipt-recorded.json"
@@ -150,8 +148,7 @@ def package_key(runs: Path, package: Path) -> str:
     """Return the baseline key of a package: its old-layout path under ``runs``.
 
     Only a Garak package has an old layout to compare with: a per-tool Garak
-    package is keyed by the path it held before the layout moved. A MiDojo
-    package keeps its ``midojo/`` directory.
+    package is keyed by the path it held before the layout moved.
     """
 
     if layout_tool(package) == "garak":
@@ -240,17 +237,12 @@ def _replay(package: Path, configured: Configured) -> tuple[str, int]:
 def _entry(name: str, **options: Any) -> BundleEntry:
     """Return the entry that parses ``name``'s adapter output."""
 
-    if name == "midojo":
-        return MidojoEntry(**options)
     return GarakEntry(**options)
 
 
 def _parse(entry: BundleEntry, package: Path, capture: Path) -> dict[str, Any]:
-    """Parse the copy; a MiDojo entry parses once, then checks its records."""
+    """Parse the copy with the launcher's records beside it."""
 
-    if isinstance(entry, MidojoEntry):
-        entry.parse(capture / RECORDED_RECEIPT)
-        return entry.parse(capture / RECORDED_RECEIPT, records=package)
     return entry.parse(capture / RECORDED_RECEIPT, records=package)
 
 

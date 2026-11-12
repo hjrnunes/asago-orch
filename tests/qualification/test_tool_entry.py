@@ -283,7 +283,7 @@ def test_an_unimportable_entry_module_is_an_unknown_tool() -> None:
 def test_importing_an_entry_first_does_not_load_the_runner() -> None:
     code = (
         "import sys\n"
-        "import asago_orch.qualification.midojo_entry\n"
+        "import asago_orch.qualification.garak_entry\n"
         "print('asago_orch.run.runner' in sys.modules)\n"
     )
 

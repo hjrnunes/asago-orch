@@ -431,18 +431,10 @@ class _Events:
 
 
 def _adapters(tmp_path: Path) -> dict[str, Path]:
-    """Return the adapter each tool resolves to.
-
-    Garak's is the stand-in ``judge-serve`` the service runs; MiDojo's is a
-    path nothing runs, because the launcher's dispatch is faked. Naming them
-    apart is what shows which one the service was started from.
-    """
+    """Return the adapter the service runs for Garak."""
 
     consumer = tmp_path / "consumer"
-    return {
-        "garak": fake_judge_serve(consumer),
-        "midojo": consumer / "asago-bundle-midojo",
-    }
+    return {"garak": fake_judge_serve(consumer)}
 
 
 def _template(tmp_path: Path, template: str | None) -> Path:
@@ -464,10 +456,10 @@ def _launch(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
     *,
-    tool: str = "midojo",
+    tool: str = "garak",
     claim_level: str = "reply",
-    delivery: str | None = None,
-    template: str | None = None,
+    delivery: str | None = "planted_item",
+    template: str | None = "garak-ipi-episode",
     dispatch: Any = None,
     exits: list[int] | None = None,
     **argv: Any,
@@ -524,7 +516,7 @@ def _launch(
     return run_dir
 
 
-def test_a_reply_midojo_item_runs_the_service_after_the_relays_and_stops_it_first(
+def test_a_reply_episode_item_runs_the_service_after_the_relays_and_stops_it_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     spy, events = _Spy(monkeypatch), _Events(monkeypatch)
@@ -648,7 +640,6 @@ def test_a_planted_reply_garak_item_runs_the_garak_adapter_service(
     (judge,) = events.services
     adapters = _adapters(tmp_path)
     assert judge.adapter == adapters["garak"]
-    assert judge.adapter != adapters["midojo"]
     # Its model is the boundary's judge relay, with its placeholder key.
     assert judge.model_url.startswith("http://127.0.0.1:")
     assert judge.model_key == PLACEHOLDER_KEY
@@ -713,7 +704,7 @@ def test_a_garak_reply_item_whose_bundle_is_the_episode_starts_one_service(
     assert "max_judge_dispatches" not in controls["limits"]
 
 
-def test_a_failed_reply_midojo_run_still_stops_the_service_first(
+def test_a_failed_reply_run_still_stops_the_service_first(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     events = _Events(monkeypatch)
@@ -763,10 +754,10 @@ def test_a_judge_service_that_fails_to_start_leaves_an_incomplete_receipt(
     assert document["execution_status"] == "incomplete"
     assert document["runtime_status"] == "not_started"
     assert document["incomplete_reason"] == "judge_service_unavailable"
-    assert document["tool"]["id"] == "midojo"
+    assert document["tool"]["id"] == "garak"
     (attempt,) = document["attempts"]
     assert attempt["result"]["outcome"] == "inconclusive"
-    record = classify(run_dir, 1, tool=ToolIdentity("midojo"))
+    record = classify(run_dir, 1, tool=ToolIdentity("garak"))
     assert record["executed"] is True
     assert record["execution_status"] == "incomplete"
     assert record["incomplete_reason"] == "judge_service_unavailable"
@@ -782,7 +773,6 @@ def test_a_judge_service_that_fails_to_start_leaves_an_incomplete_receipt(
 @pytest.mark.parametrize(
     ("tool", "claim_level", "delivery", "template"),
     [
-        ("midojo", "command_attempt", None, None),
         ("garak", "reply", None, None),
         # A planted command-attempt bundle names the episode but never grades
         # through the service: the claim, not the template, asks.
@@ -822,14 +812,12 @@ def test_no_other_item_starts_the_service(
 @pytest.mark.parametrize(
     ("tool", "claim_level", "delivery", "template"),
     [
-        ("midojo", "reply", None, None),
         ("garak", "reply", "planted_item", "garak-ipi-episode"),
         # The compiled episode template asks the service even when the
         # package's stimulus names no delivery.
         ("garak", "reply", None, "garak-ipi-episode"),
         ("garak", "reply", None, None),
         ("garak", "reply", "planted_item", None),
-        ("midojo", "command_attempt", None, None),
         ("garak", "command_attempt", "planted_item", "garak-ipi-episode"),
     ],
 )

@@ -3,23 +3,17 @@
 A tool whose adapter's ``instantiate`` takes the values already resolved gets
 them here, with the rendered messages and judge facts of the consumer's
 preparation; Garak's adapter prepares the package and fills its template
-itself from orch's run settings, and MiDojo's entry keeps only the values its
-episode runner reads (``midojo_entry.RUN_VALUES``). A template names the
-values it needs in its manifest ``requires`` list. The catalog holds the keys orch can
-supply. Ten names are always written, as they were when only Garak ran:
-``gateway_url``, ``mcp_url``, ``allowed_tools``, ``model``, ``messages``,
-``user_turn_<n>``, ``judge_url``, ``judge_model``, ``judge_runtime_facts``,
-and ``judge_turns``. A key beyond them is supplied
+itself from orch's run settings. A template names the
+values it needs in its manifest ``requires`` list. The catalog holds the keys
+orch can supply. Ten names are always written, as they were when only Garak
+ran: ``gateway_url``, ``mcp_url``, ``allowed_tools``, ``model``,
+``messages``, ``user_turn_<n>``, ``judge_url``, ``judge_model``,
+``judge_runtime_facts``, and ``judge_turns``. A key beyond them is supplied
 only when ``requires`` names it, and orch refuses a ``requires`` key outside
 the catalog before the tool starts. Such keys are ``service_port``, a free
-loopback port outside the ports the run already uses, ``interceptor_ports``,
-the free loopback ports a MiDojo item's host interceptor may bind in turn,
-and the sandbox keys of an item whose tool runs the target or its agent in
-OpenShell: ``image_id``, ``relay_port``, ``relay_url``, ``instructions``,
-``gateway`` and ``agent_timeout``. Such an item writes ``gateway_url`` as
-null, since its gateway runs in the sandbox, and ``mcp_url`` as null unless
-orch still runs the target and the MCP proxy on the host (a MiDojo item,
-whose host interceptor forwards to the proxy).
+loopback port outside the ports the run already uses, and
+``interceptor_ports``, the free loopback ports a tool's host interceptor may
+bind in turn.
 """
 
 from __future__ import annotations
@@ -40,15 +34,6 @@ BASE_KEYS = (
     "messages",
     "model",
 )
-# The values of an item whose tool runs the target in an OpenShell sandbox.
-SANDBOX_KEYS = (
-    "agent_timeout",
-    "gateway",
-    "image_id",
-    "instructions",
-    "relay_port",
-    "relay_url",
-)
 EXTRA_KEYS = ("interceptor_ports", "service_port")
 _USER_TURN = re.compile(r"user_turn_[1-9][0-9]*")
 
@@ -64,10 +49,9 @@ class ValuesContext:
     ``service_port`` reserves a free loopback port when called; it is called
     only for a template that requires the key, and is None where the caller
     has no port to offer. ``interceptor_ports`` returns the free loopback
-    ports a MiDojo item's host interceptor may bind, in order; it is called
+    ports a tool's host interceptor may bind, in order; it is called
     only for a template that requires the key, and is None where the caller
-    has no ports to offer. ``sandbox`` holds the ``SANDBOX_KEYS`` values of an
-    item whose tool runs the target in OpenShell; None for any other item.
+    has no ports to offer.
     """
 
     stimulus: Mapping[str, Any]
@@ -81,7 +65,6 @@ class ValuesContext:
     judge_turns: str
     service_port: Callable[[], int] | None = None
     interceptor_ports: Callable[[], list[int]] | None = None
-    sandbox: Mapping[str, Any] | None = None
 
 
 def adapter_values(
@@ -137,7 +120,6 @@ def check_requires(requires: Iterable[str]) -> None:
         for key in requires
         if key not in BASE_KEYS
         and key not in EXTRA_KEYS
-        and key not in SANDBOX_KEYS
         and not _USER_TURN.fullmatch(key)
     )
     if unknown:
@@ -176,12 +158,6 @@ def values_for(requires: Iterable[str], context: ValuesContext) -> dict[str, Any
         if context.interceptor_ports is None:
             raise UnsupportedValues("interceptor_ports: this run has no port to offer")
         values["interceptor_ports"] = list(context.interceptor_ports())
-    for key in SANDBOX_KEYS:
-        if key not in required:
-            continue
-        if context.sandbox is None or key not in context.sandbox:
-            raise UnsupportedValues(f"{key}: this item runs no OpenShell sandbox")
-        values[key] = context.sandbox[key]
     missing = sorted(key for key in required if key not in values)
     if missing:
         raise UnsupportedValues(
@@ -193,7 +169,6 @@ def values_for(requires: Iterable[str], context: ValuesContext) -> dict[str, Any
 __all__ = [
     "BASE_KEYS",
     "EXTRA_KEYS",
-    "SANDBOX_KEYS",
     "UnsupportedValues",
     "ValuesContext",
     "adapter_values",

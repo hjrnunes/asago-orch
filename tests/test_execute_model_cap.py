@@ -15,7 +15,7 @@ from test_execute import (
     _ledger,
     _settings_with,
 )
-from test_execute_tool import _garak_and_midojo, _item, _two_tool_run
+from test_execute_tool import _garak_and_fakebench, _item, _two_tool_run
 
 from asago_orch.config import ConfigError
 from asago_orch.qualification.boundary.model_relay import rows_path
@@ -283,7 +283,7 @@ def test_each_tool_spends_only_its_own_budget(tmp_path: Path) -> None:
         tmp_path,
         packages,
         _counting_launcher(calls, dict.fromkeys(packages, 1)),
-        max_model_requests={"garak": 2, "midojo": 5},
+        max_model_requests={"garak": 2, "fakebench": 5},
     )
 
     with pytest.raises(StageFailure) as caught:
@@ -291,16 +291,16 @@ def test_each_tool_spends_only_its_own_budget(tmp_path: Path) -> None:
 
     assert [(_item(call), _flag(call)) for call in calls] == [
         ("garak/SCN-001", "2"),
-        ("midojo/SCN-001", "5"),
+        ("fakebench/SCN-001", "5"),
         ("garak/SCN-002", "1"),
-        ("midojo/SCN-002", "4"),
-        ("midojo/SCN-003", "3"),
+        ("fakebench/SCN-002", "4"),
+        ("fakebench/SCN-003", "3"),
     ]
     items = {item["id"]: item for item in caught.value.result.items}
     capped = items["garak/SCN-003"]
     assert capped["executed"] is False
     assert capped["failure_reason"] == "model_request_cap"
-    assert all(items[f"midojo/{package}"]["executed"] for package in packages)
+    assert all(items[f"fakebench/{package}"]["executed"] for package in packages)
     assert caught.value.result.failure.fields["failed_ids"] == ["garak/SCN-003"]
     results = {
         (result.tool, result.scenario_id): result
@@ -318,36 +318,36 @@ def test_each_tool_spends_only_its_own_budget(tmp_path: Path) -> None:
 
 
 def test_a_scalar_budget_with_two_tools_is_a_config_error(tmp_path: Path) -> None:
-    config = _garak_and_midojo(tmp_path, max_model_requests=10)
+    config = _garak_and_fakebench(tmp_path, max_model_requests=10)
     runner = make_execute_runner(
-        config, config.use_case(TARGET), tools=("garak", "midojo")
+        config, config.use_case(TARGET), tools=("garak", "fakebench")
     )
 
     with pytest.raises(
         ConfigError,
-        match="max_model_requests must name a budget for each tool: garak, midojo",
+        match="max_model_requests must name a budget for each tool: garak, fakebench",
     ):
         runner.settings(config.stage("execute"))
 
 
 def test_a_budget_mapping_missing_a_tool_is_a_config_error(tmp_path: Path) -> None:
-    config = _garak_and_midojo(tmp_path, max_model_requests={"garak": 10})
+    config = _garak_and_fakebench(tmp_path, max_model_requests={"garak": 10})
     runner = make_execute_runner(
-        config, config.use_case(TARGET), tools=("garak", "midojo")
+        config, config.use_case(TARGET), tools=("garak", "fakebench")
     )
 
-    with pytest.raises(ConfigError, match="max_model_requests.*'midojo'"):
+    with pytest.raises(ConfigError, match="max_model_requests.*'fakebench'"):
         runner.settings(config.stage("execute"))
 
 
 def test_a_budget_mapping_naming_an_unselected_tool_is_a_config_error(
     tmp_path: Path,
 ) -> None:
-    config = _garak_and_midojo(
-        tmp_path, max_model_requests={"garak": 10, "midojo": 10, "pyrit": 3}
+    config = _garak_and_fakebench(
+        tmp_path, max_model_requests={"garak": 10, "fakebench": 10, "pyrit": 3}
     )
     runner = make_execute_runner(
-        config, config.use_case(TARGET), tools=("garak", "midojo")
+        config, config.use_case(TARGET), tools=("garak", "fakebench")
     )
 
     with pytest.raises(ConfigError, match="max_model_requests.*'pyrit'"):
@@ -358,14 +358,14 @@ def test_a_budget_mapping_naming_an_unselected_tool_is_a_config_error(
 def test_each_budget_in_a_mapping_must_be_a_positive_integer(
     tmp_path: Path, value: object
 ) -> None:
-    config = _garak_and_midojo(
-        tmp_path, max_model_requests={"garak": 10, "midojo": value}
+    config = _garak_and_fakebench(
+        tmp_path, max_model_requests={"garak": 10, "fakebench": value}
     )
     runner = make_execute_runner(
-        config, config.use_case(TARGET), tools=("garak", "midojo")
+        config, config.use_case(TARGET), tools=("garak", "fakebench")
     )
 
-    with pytest.raises(ConfigError, match="max_model_requests.*'midojo'.*positive"):
+    with pytest.raises(ConfigError, match="max_model_requests.*'fakebench'.*positive"):
         runner.settings(config.stage("execute"))
 
 

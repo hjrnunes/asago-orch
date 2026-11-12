@@ -1287,9 +1287,9 @@ def execute_frozen_live_package(
     """Execute one immutable package against one live target.
 
     ``services`` False starts neither the gateway nor the target and probes
-    neither port: the tool runs the target itself (an openshell MiDojo item,
-    whose target runs in OpenShell). The receipt's ``live_dispatch`` then
-    reads ``services: not_started`` and its cleanup ``not_requested``.
+    neither port: the tool runs the target itself. The receipt's
+    ``live_dispatch`` then reads ``services: not_started`` and its cleanup
+    ``not_requested``.
 
     ``launch`` starts the target as its config's endpoint block says, in the
     ``execute`` stage. A package whose seed a tool places (a planted item)

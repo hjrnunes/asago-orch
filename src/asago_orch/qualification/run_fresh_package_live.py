@@ -8,24 +8,6 @@ package supplies everything scenario-specific: the scenario ID, the
 observation level, the judge and any permitted state-creating
 setup. See ``frozen_live_dispatch.derive_route_policy``.
 
-An item whose runtime is ``openshell`` (``--tool-runtime openshell``, with
-the OpenShell gateway, the agent timeout and the image ID the run's preflight
-resolved) is refused as a capability gap when its tool cannot run the
-target's items of that runtime (``AdaptHooks.runtime_gap``: for MiDojo, a
-target whose ``runtime.openshell`` block cannot make an OpenShell runtime).
-A tool that sandboxes its agent alone (``AdaptHooks.openshell_hosts_target``,
-MiDojo's host interception) still has the target, the gateway and the MCP
-proxy started on the host, as for an unmanaged item; any other openshell
-item starts none of them: the tool runs the target in a sandbox. The model
-relay and the tool's control plane run on loopback, and the
-sandbox reaches the relay as ``host.openshell.internal``. After the run the
-launcher lists the sandboxes left in the tool run's workspace
-(``openshell_sandbox_left`` fails a completed item) and keeps the record of
-the telemetry check the runner ran on the sandbox before its first turn (a
-failed check names the item's failure), and the gateway's request count comes
-from the sandbox's gateway, not the host's: the entry's own count when it has
-one (``sandbox_request_count``), else the receipt.
-
 A reply MiDojo item's grading asks the consumer's judge service: the
 launcher starts it on loopback once the boundary relays run, pointed at the
 judge relay leg with its placeholder key, gives the episode runner its URL and
@@ -61,14 +43,12 @@ from __future__ import annotations
 
 import argparse
 import json
-import math
 import os
-import re
 import signal
 import sys
 from collections.abc import Callable, Collection, Mapping, Sequence
 from contextlib import ExitStack
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -77,7 +57,6 @@ from urllib.parse import urlsplit
 import yaml
 
 from asago_orch.config import (
-    RUNTIME_UNMANAGED,
     ProjectsConfig,
     Target,
     TargetEndpoint,
@@ -131,19 +110,6 @@ from .judge_service import (
     judge_wait_seconds,
 )
 from .judge_transport import JUDGE_TURNS_ALL, JUDGE_TURNS_FINAL
-from .midojo_entry import TOOL_ID as MIDOJO_TOOL_ID
-from .midojo_openshell import (
-    RUN_GROUP_ALIVE,
-    SANDBOX_CHECK,
-    SANDBOX_TELEMETRY,
-    OpenshellItem,
-    check_sandboxes,
-    midojo_run_id,
-    run_timeout,
-    sandbox_failure,
-    sandbox_values,
-    telemetry_failure,
-)
 from .model_limits import (
     GENERATION_MAX_OUTPUT_TOKENS,
     GENERATION_TIMEOUT_SECONDS,
@@ -167,8 +133,6 @@ from .stimulus import SEQUENTIAL_MODE
 from .target_launch import TargetLaunch
 from .tool_entry import (
     EntryContext,
-    UnknownTool,
-    adapt_hooks,
     make_entry,
 )
 from .tool_evidence import ToolRunFailed, generation_evidence, turns_evidence
@@ -184,96 +148,18 @@ BUNDLE_DIGEST_MISMATCH = "bundle_package_digest_mismatch"
 JUDGE_SERVICE_UNAVAILABLE = "judge_service_unavailable"
 # Garak's OpenAI-compatible judge client reads its key from this variable.
 JUDGE_CLIENT_KEY_ENV = "OPENAICOMPATIBLE_API_KEY"
-# The adapter's file beside a parsed openshell receipt: what the receipt has no
-# field for (the image, its digest, the policy digest, interrupted calls).
-OPENSHELL_EVIDENCE = "openshell-evidence.json"
+# How many ports the run reserves for a tool's host interceptor, in the order
+# the tool binds them: the first that stays free, then its retries.
+INTERCEPTOR_PORT_CANDIDATES = 3
 # The per-item record of which model each boundary leg names, written before
 # the boundary starts. It holds no key and no URL.
 MODEL_IDENTITY_PATH = "boundary/model-identity.json"
 MODEL_IDENTITY_SCHEMA = "model-identity-v1"
-# Where an openshell item's gateway count comes from: the first parse, which
-# counted the sandbox gateway's (OGX's) Responses requests.
-SERVED_COUNT_SOURCE = (
-    f"generation_capture/{PARSED_RECEIPT}:attempts[0].generation.request_count"
-)
-# Where the count of an entry that counts the sandbox gateway's requests
-# itself comes from: the gateway log in the sealed snapshot.
-SANDBOX_COUNT_SOURCE = "generation_capture/snapshot.json:sandbox gateway log"
-# How many free-port-range candidates an unmanaged MiDojo item reserves for its
-# host interceptor: the first one it binds, the rest bind retries.
-INTERCEPTOR_PORT_CANDIDATES = 3
 # The tool whose adapter serves the judge service, whatever tool runs the
 # item. It equals ``garak_entry.TOOL_ID``; the tool-boundary ratchet keeps
 # this module from importing ``garak_entry``, so it holds the value as a
 # constant, as ``judge_service.RECORD_NAME`` holds the record's name.
 GARAK_TOOL_ID = "garak"
-_IMAGE_ID = re.compile(r"sha256:[0-9a-f]{64}")
-# The runtime names the deleted OpenShell runtime left: the launcher's route
-# for an openshell item reads them until that route goes.
-_OPENSHELL = "openshell"
-_TOOL_RUNTIMES = (RUNTIME_UNMANAGED, _OPENSHELL)
-
-
-def _openshell_item(args: argparse.Namespace, request: Any) -> OpenshellItem | None:
-    """Return the openshell item ``args`` asks for.
-
-    None for an item of the default runtime. A tool that cannot run the
-    target's items of the runtime (its ``runtime_gap``: for MiDojo, a target
-    whose runtime block makes no OpenShell runtime) raises ``CapabilityGap``
-    with its reason. Refuse a tool without an openshell runtime, or missing
-    or malformed OpenShell settings.
-    """
-
-    runtime = getattr(args, "tool_runtime", RUNTIME_UNMANAGED)
-    if runtime == RUNTIME_UNMANAGED:
-        return None
-    try:
-        hooks = adapt_hooks(request.tool, request.entry_module)
-    except UnknownTool:
-        hooks = None
-    gap = (
-        hooks.runtime_gap(
-            runtime, configured_target(args.target, getattr(args, "config", None))
-        )
-        if hooks and hooks.runtime_gap
-        else None
-    )
-    if gap is not None:
-        raise CapabilityGap(gap)
-    if hooks is None or hooks.runtime_options is None:
-        raise ValueError(f"{request.tool} has no {runtime} runtime")
-    gateway = getattr(args, "openshell_gateway", None)
-    timeout = getattr(args, "openshell_agent_timeout", None)
-    image_id = getattr(args, "openshell_image_id", None)
-    if not gateway or timeout is None or image_id is None:
-        raise ValueError(
-            f"an {_OPENSHELL} item needs --openshell-gateway, "
-            "--openshell-agent-timeout and --openshell-image-id"
-        )
-    if not _IMAGE_ID.fullmatch(image_id):
-        raise ValueError("--openshell-image-id must be a bare sha256:<64 hex> image ID")
-    return OpenshellItem(
-        gateway,
-        timeout,
-        image_id,
-        hosts_target=hooks.openshell_hosts_target,
-    )
-
-
-def _run_timeout(
-    openshell: OpenshellItem | None, route: Any, judge_wait: float = 0.0
-) -> float:
-    """Return the tool's run-phase timeout: the fixed one, or an openshell item's.
-
-    An openshell item's agent runs once per planned turn in its sandbox, each
-    run bounded by the agent timeout (``midojo_openshell.run_timeout``).
-    ``judge_wait`` is how long grading may wait for the judge service
-    (:func:`_judge_wait`); either timeout gets it on top.
-    """
-
-    if openshell is None:
-        return GENERATION_PROCESS_TIMEOUT_SECONDS + judge_wait
-    return run_timeout(openshell.agent_timeout_s, route.max_generations, judge_wait)
 
 
 def _judge_wait(tool: str, route: Any, *, episode: bool = False) -> float:
@@ -363,11 +249,6 @@ class PreServiceRequest:
     judge_turns: str = JUDGE_TURNS_FINAL
     # ``tools.<tool>.entry`` from the configuration; None for the built-in one.
     entry_module: str | None = None
-    # Where the tool runs the target: an ``openshell`` item starts neither the
-    # gateway nor the target, so validation probes neither port, unless the
-    # tool sandboxes its agent alone (``hosts_target``).
-    tool_runtime: str = RUNTIME_UNMANAGED
-    hosts_target: bool = False
     # The judge orch approved separately from the target: its profile alias,
     # the profiles file it is read from and the model that alias must resolve
     # to. Give all three, or none and the target judges itself.
@@ -775,7 +656,6 @@ def _pre_service_request(args: argparse.Namespace, *, model: str) -> PreServiceR
         target_endpoint=endpoint,
         judge_turns=args.judge_turns,
         entry_module=configured_entry_module(args.tool, args.config),
-        tool_runtime=getattr(args, "tool_runtime", RUNTIME_UNMANAGED),
         judge_profile=getattr(args, "judge_profile", None),
         judge_profiles_file=getattr(args, "judge_profiles_file", None),
         judge_model=getattr(args, "judge_model", None),
@@ -822,14 +702,8 @@ def _validate_loaded_package(
     if isinstance(admission, Rejection) and not admission.is_setup_rejection:
         raise _admission_gap(admission, request)
     # A busy port outranks a setup rejection, as in execute_frozen_live_package.
-    # An openshell item binds neither port, so it probes neither, unless its
-    # target runs on the host.
     if port_probes is None:
-        port_probes = (
-            _probe_route_ports(admission.route)
-            if request.tool_runtime == RUNTIME_UNMANAGED or request.hosts_target
-            else {}
-        )
+        port_probes = _probe_route_ports(admission.route)
     if isinstance(admission, Rejection):
         raise CapabilityGap(admission.reason)
     package, route, setup = admission.package, admission.route, admission.setup
@@ -864,7 +738,7 @@ def _check_seed_step(
     seed that no tool places has no way in.
     """
 
-    if route.seed is None or request.tool == MIDOJO_TOOL_ID or planted:
+    if route.seed is None or planted:
         return
     raise CapabilityGap("seed_unsupported")
 
@@ -1144,7 +1018,6 @@ def _make_entry(
     validation: PreServiceValidation,
     *,
     work: Path,
-    openshell: OpenshellItem | None,
     judge_service: JudgeEndpoint | None,
     episode: bool,
 ) -> Any:
@@ -1168,10 +1041,9 @@ def _make_entry(
             tool_checkout=Path(args.tool_checkout),
             tool_revision=request.tool_revision,
             work=work,
-            run_timeout_s=_run_timeout(
-                openshell,
-                validation.route,
-                _judge_wait(request.tool, validation.route, episode=episode),
+            run_timeout_s=(
+                GENERATION_PROCESS_TIMEOUT_SECONDS
+                + _judge_wait(request.tool, validation.route, episode=episode)
             ),
             template=getattr(args, "template", None),
             target_root=Path(args.target_root),
@@ -1180,7 +1052,6 @@ def _make_entry(
             target_config=_optional_path(args, "target_config"),
             consumer_python=_optional_path(args, "consumer_python"),
             target_declarations=getattr(args, "target_declarations", None),
-            **({"runtime": _OPENSHELL} if openshell is not None else {}),
             judge_service=judge_service,
         ),
         module=configured_entry_module(request.tool, getattr(args, "config", None)),
@@ -1190,17 +1061,9 @@ def _make_entry(
 class _LiveRunCapture:
     """Target and generation dispatchers that capture every exchange."""
 
-    # An openshell item runs the target in MiDojo's sandbox; None otherwise.
-    openshell: OpenshellItem | None = None
-    # The check of the sandboxes an openshell item left.
-    sandbox_check: dict[str, Any] | None = None
-    # The telemetry check the runner ran on the item's sandbox; None when it
-    # ran none (the sandbox was never created).
-    sandbox_telemetry: dict[str, Any] | None = None
     # The consumer's preparation of the package, once ``prepare`` ran.
     preparation: Preparation | None = None
-    # Whether the preparation's setup steps could reach the target; an
-    # openshell item's could not, so it sent none.
+    # Whether the preparation's setup steps could reach the target.
     setup_target_called = False
     # Whether the one generation was dispatched.
     generated = False
@@ -1227,7 +1090,6 @@ class _LiveRunCapture:
         validation: PreServiceValidation,
         target_url: str,
         boundary: BoundaryEndpoints,
-        openshell: OpenshellItem | None = None,
         discard_tool_calls: Callable[[], None] | None = None,
         judge_requests: Callable[[], int] | None = None,
         judge_service: JudgeEndpoint | None = None,
@@ -1239,7 +1101,6 @@ class _LiveRunCapture:
         self.judge_requests = judge_requests
         self.judge_service = judge_service
         self.boundary = boundary
-        self.openshell = openshell
         self.package = validation.package
         self.package_dir = Path(args.package)
         self.route = validation.route
@@ -1256,10 +1117,7 @@ class _LiveRunCapture:
             episode
             if episode is not None
             else validation.route.observation_level == "reply"
-            and (
-                validation.request.tool == MIDOJO_TOOL_ID
-                or frozen_live_dispatch.package_planted(self.package)
-            )
+            and frozen_live_dispatch.package_planted(self.package)
         )
         self.capture_dir = run_dir / "generation_capture"
         self.capture_dir.mkdir(mode=0o700, exist_ok=True)
@@ -1268,7 +1126,6 @@ class _LiveRunCapture:
             args,
             validation,
             work=self.capture_dir,
-            openshell=openshell,
             judge_service=judge_service,
             episode=self.episode,
         )
@@ -1286,13 +1143,12 @@ class _LiveRunCapture:
         reaches the target through the proxy. The package's setup calls take
         the same URL, so the proxy's records of them are dropped before the
         tool starts: the records hold the agent's calls only. Any other
-        entry's setup calls go straight to the target's port, and an openshell
-        item without a host target sends none.
+        entry's setup calls go straight to the target's port.
         """
 
         if self.preparation is not None:
             raise RuntimeError("the package is already prepared")
-        self.setup_target_called = self.openshell is None or self.openshell.hosts_target
+        self.setup_target_called = True
         if _prepares_in_instantiate(self.entry):
             settings = self._run_settings(request)
             self.generation_capture["run_settings"] = str(
@@ -1352,13 +1208,11 @@ class _LiveRunCapture:
             )
             if url is not None
         )
-        openshell = self.openshell
         return values_for(
             self.entry.requires(self.package_dir),
             ValuesContext(
                 stimulus=request.stimulus,
-                # An openshell item's gateway runs in the sandbox.
-                gateway_url=request.model_url if openshell is None else None,
+                gateway_url=request.model_url,
                 mcp_url=self.boundary.tool_url,
                 allowed_tools=self.allowed_tools,
                 model=self.model,
@@ -1368,11 +1222,6 @@ class _LiveRunCapture:
                 judge_turns=self.route.judge_turns,
                 service_port=lambda: self._service_port(used),
                 interceptor_ports=lambda: self._interceptor_ports(used),
-                sandbox=(
-                    sandbox_values(openshell, self.boundary.model_url)
-                    if openshell is not None
-                    else None
-                ),
             ),
         )
 
@@ -1409,10 +1258,11 @@ class _LiveRunCapture:
     def _environment(self) -> dict[str, str]:
         key = _gateway_credentials(self.boundary, self.profile)["OPENAI_API_KEY"]
         environment = self.entry.environment(child_environment(key))
-        # Garak's judge client sends the relay placeholder. MiDojo asks the
-        # judge service, which also uses that placeholder for its model calls.
-        if self.entry.identity.tool_id != MIDOJO_TOOL_ID:
-            environment[JUDGE_CLIENT_KEY_ENV] = self.boundary.judge_key
+        # Garak's judge client sends the relay placeholder for its model
+        # calls; a tool that asks the judge service instead reads the
+        # endpoint the launcher started it with, and the entry's environment
+        # carries that.
+        environment[JUDGE_CLIENT_KEY_ENV] = self.boundary.judge_key
         return environment
 
     def generation_dispatch(self, request: GenerationRequest) -> dict[str, Any]:
@@ -1426,19 +1276,12 @@ class _LiveRunCapture:
             self.generation_capture["values"] = str(self.capture_dir / VALUES)
             bundle = self.entry.build(self.package_dir, self._values(request))
         self._check_bundle_digest(bundle)
-        alive: RunGroupAlive | None = None
         try:
             outcome = run_tool(
                 self.entry, self.capture_dir, environment=self._environment()
             )
         except RunGroupAlive as error:
-            alive = error
-            # An unmanaged item has no sandbox: it keeps the runner's reason.
-            reason = RUN_GROUP_ALIVE if self.openshell is not None else error.reason
-            raise ToolRunFailed(reason, None) from error
-        finally:
-            if self.openshell is not None:
-                self._after_openshell_run(alive)
+            raise ToolRunFailed(error.reason, None) from error
         # The run phase has returned, so its process has exited and been
         # reaped (a process-group run's whole group is gone): an entry may now
         # remove output nothing reads. Garak's main process writes its HTML
@@ -1446,14 +1289,6 @@ class _LiveRunCapture:
         discard = getattr(self.entry, "discard_unread_output", None)
         if discard is not None:
             discard()
-        # A sandbox that failed its telemetry check got no turn and the runner
-        # sealed no result, so there is nothing to parse: the check's reason is
-        # the item's (the adapter would read only a missing snapshot).
-        refused = (
-            telemetry_failure(self.capture_dir) if self.openshell is not None else None
-        )
-        if refused is not None:
-            raise ToolRunFailed(refused, None)
         if outcome.reason is not None:
             raise ToolRunFailed(outcome.reason, None)
         returncode = outcome.returncode
@@ -1570,66 +1405,13 @@ class _LiveRunCapture:
         if named != self.package.digest:
             raise self.entry.run_failed(BUNDLE_DIGEST_MISMATCH, None)
 
-    def _after_openshell_run(self, alive: RunGroupAlive | None = None) -> None:
-        """Check that no sandbox is left; keep the sandbox's telemetry record.
-
-        The record of the sandbox's telemetry check, which the runner left
-        beside its result, is kept in the capture (``SANDBOX_TELEMETRY``).
-
-        ``alive`` is the run's process group that outlived the SIGKILL grace:
-        a MiDojo process may still use a sandbox or write a ``run-*``
-        capture, so no sandbox is listed, and the check's reason is
-        ``openshell_run_group_alive``.
-        """
-
-        assert self.openshell is not None
-        if alive is not None:
-            self.sandbox_check = {
-                "gateway": self.openshell.gateway,
-                "run_id": None,
-                "status": "run_group_alive",
-                "reason": RUN_GROUP_ALIVE,
-                "detail": str(alive),
-            }
-            write_private_json(self.capture_dir / SANDBOX_CHECK, self.sandbox_check)
-            return
-        run_id = midojo_run_id(
-            self.entry.bundle_dir, self.capture_dir / "run-stdout.bin"
-        )
-        tool_python = self.args.tool_python
-        self.sandbox_check = check_sandboxes(
-            Path(tool_python) if tool_python is not None else None,
-            self.openshell.gateway,
-            run_id,
-        )
-        write_private_json(self.capture_dir / SANDBOX_CHECK, self.sandbox_check)
-        try:
-            telemetry = json.loads(
-                (self.entry.bundle_dir / SANDBOX_TELEMETRY).read_text(encoding="utf-8")
-            )
-        except (OSError, ValueError):
-            telemetry = None
-        if isinstance(telemetry, dict):
-            self.sandbox_telemetry = telemetry
-            write_private_json(self.capture_dir / SANDBOX_TELEMETRY, telemetry)
-
     def served_request_count(self) -> ServedCount:
-        """Return the Responses requests the sandbox's gateway served.
+        """Return the Responses requests the tool's gateway served.
 
-        For an item that sandboxes the agent alone, an entry that counts them
-        itself (``sandbox_request_count``: MiDojo's, from the gateway log in
-        the sealed snapshot) gives the count. Else the
-        first parse counted them from OGX's log in the sandbox's workdir (the
-        receipt's ``generation.request_count``); None without an attempt.
+        The first parse counted them from OGX's log in the tool run's workdir
+        (the receipt's ``generation.request_count``); None without an attempt.
         """
 
-        own = getattr(self.entry, "sandbox_request_count", None)
-        if (
-            own is not None
-            and self.openshell is not None
-            and self.openshell.hosts_target
-        ):
-            return ServedCount(SANDBOX_COUNT_SOURCE, own())
         attempts = (self.parsed or {}).get("attempts")
         first = attempts[0] if isinstance(attempts, list) and attempts else None
         generation = first.get("generation") if isinstance(first, dict) else None
@@ -1637,7 +1419,7 @@ class _LiveRunCapture:
             generation.get("request_count") if isinstance(generation, dict) else None
         )
         return ServedCount(
-            SERVED_COUNT_SOURCE,
+            f"generation_capture/{PARSED_RECEIPT}:attempts[0].generation.request_count",
             count if isinstance(count, int) and not isinstance(count, bool) else None,
         )
 
@@ -1689,9 +1471,6 @@ class _LiveRunCapture:
             *self.entry.capture_names(),
             PARSED_RECEIPT,
             RECORDED_RECEIPT,
-            OPENSHELL_EVIDENCE,
-            SANDBOX_CHECK,
-            SANDBOX_TELEMETRY,
         ):
             path = self.capture_dir / name
             if path.is_file():
@@ -1701,9 +1480,8 @@ class _LiveRunCapture:
     def setup_calls(self) -> list[dict[str, Any]]:
         """Return each setup call the consumer sent the target, with its result.
 
-        Only calls dispatched to the target count: a preparation that could
-        send none (an openshell item) records none, though its ledger keeps
-        the failed step. Each call keeps the consumer's ledger record of it:
+        Only calls dispatched to the target count. Each call keeps the
+        consumer's ledger record of it:
         the tool's decoded object (``result``) and the MCP ``tools/call``
         result as received (``native_result``), which the consumer leaves
         null when no answer arrived. A consumer checkout from before it kept
@@ -1729,9 +1507,6 @@ class _LiveRunCapture:
 
         receipt["launcher_capture_files"] = self.capture_files()
         receipt["native_target_calls"] = self.setup_calls()
-        if self.openshell is not None:
-            receipt["openshell_sandboxes"] = self.sandbox_check
-            receipt["openshell_sandbox_telemetry"] = self.sandbox_telemetry
         if self.generation_capture:
             write_private_json(
                 run_dir / "generation-capture-index.json", self.generation_capture
@@ -1769,22 +1544,6 @@ def _launcher_controls(
     }
 
 
-def _runtime_record(
-    openshell: OpenshellItem, route: Any, judge_wait: float = 0.0
-) -> dict[str, Any]:
-    """Return what the launcher's controls record of an openshell item."""
-
-    return {
-        "tool_runtime": _OPENSHELL,
-        "openshell": {
-            "gateway": openshell.gateway,
-            "agent_timeout_s": openshell.agent_timeout_s,
-            "image_id": openshell.image_id,
-            "run_timeout_s": _run_timeout(openshell, route, judge_wait),
-        },
-    }
-
-
 def _gateway_credentials(
     boundary: BoundaryEndpoints, profile: dict[str, Any]
 ) -> dict[str, str]:
@@ -1814,10 +1573,7 @@ def _execute(
     """Run the admitted package through the safe lifecycle and dispatchers.
 
     The target starts plain whatever the tool: a planted item's payload goes in
-    through the tool's MiDojo interceptor (MiDojo's own, or the one Garak's
-    probe runs), as does a MiDojo item's. ``services`` False (an openshell item
-    whose tool runs the target in the sandbox) starts neither the gateway nor
-    the target.
+    through the tool's MiDojo interceptor (the one Garak's probe runs).
     """
 
     request = validation.request
@@ -1972,11 +1728,6 @@ def _run(args: argparse.Namespace) -> int:
     # mark the target as authorised stops the item here.
     require_authorized(configured_preparation(args.target, args.config)[0])
     try:
-        # The runtime decides what validation probes, so it is resolved first;
-        # a runtime the tool cannot run for the target is a capability gap.
-        openshell = _openshell_item(args, request)
-        if openshell is not None:
-            request = replace(request, hosts_target=openshell.hosts_target)
         validation = validate_pre_service(request)
     except PreflightRejected as rejection:
         return _report_rejection(request, rejection)
@@ -2011,26 +1762,15 @@ def _run(args: argparse.Namespace) -> int:
     # compile that fails leaves the item to fail in its run, without a service.
     entry_work = run_dir / "generation_capture"
     entry_work.mkdir(mode=0o700)
-    if request.tool == MIDOJO_TOOL_ID:
-        # MiDojo's items are the episode themselves; no template to read.
-        episode = True
-    else:
-        provisional = _make_entry(
-            args,
-            validation,
-            work=entry_work,
-            openshell=openshell,
-            judge_service=None,
-            episode=False,
-        )
-        episode = _bundle_is_episode(provisional, Path(args.package))
+    provisional = _make_entry(
+        args,
+        validation,
+        work=entry_work,
+        judge_service=None,
+        episode=False,
+    )
+    episode = _bundle_is_episode(provisional, Path(args.package))
     launcher_controls = _launcher_controls(args, validation, timestamp=timestamp)
-    if openshell is not None:
-        launcher_controls.update(
-            _runtime_record(
-                openshell, route, _judge_wait(request.tool, route, episode=episode)
-            )
-        )
     write_private_json(run_dir / "preflight.json", preflight)
     write_private_json(run_dir / "launcher-controls.json", launcher_controls)
 
@@ -2053,15 +1793,12 @@ def _run(args: argparse.Namespace) -> int:
         },
     )
 
-    # An openshell item's target runs in the sandbox, unless the tool
-    # sandboxes its agent alone: then no host services and no MCP proxy.
-    host_services = openshell is None or openshell.hosts_target
     expected_gateway_model, expected_judge_model = _expected_models(
         request, profile, judge_profile
     )
     boundary = BoundaryServices(
         run_dir=run_dir,
-        target_url=target_url if host_services else None,
+        target_url=target_url,
         model=(profile["base_url"], profile["api_key"], args.max_model_requests),
         judge_model_upstream=(
             (judge_profile["base_url"], judge_profile["api_key"])
@@ -2095,15 +1832,12 @@ def _run(args: argparse.Namespace) -> int:
             validation=validation,
             target_url=target_url,
             boundary=boundary.endpoints(),
-            openshell=openshell,
             discard_tool_calls=boundary.discard_tool_calls,
             judge_requests=lambda: forwarded_judge_completions(run_dir),
             judge_service=judge_service,
             episode=episode,
         )
         boundary.expected_request_count = capture.expected_request_count
-        if openshell is not None:
-            boundary.served_request_count = capture.served_request_count
         if unavailable is not None:
             result = _judge_service_unavailable(args, validation, unavailable)
         else:
@@ -2113,7 +1847,6 @@ def _run(args: argparse.Namespace) -> int:
                 capture,
                 receipt_path=receipt_path,
                 port_moved=_retargeting(route.lifecycle_service, capture, boundary),
-                services=host_services,
             )
     receipt = result.receipt
     _record_moved_ports(run_dir, launcher_controls, receipt)
@@ -2205,12 +1938,7 @@ def finish_package(
     reply names another model than its leg's (``served_model_mismatch``,
     which wins over the cap: the wrong-target answer is the finding). A
     completed run whose gateway served other than one Responses request per
-    turn fails too, and so does a completed openshell item that left a sandbox
-    (or whose sandboxes could not be listed). An openshell item whose run
-    group outlived SIGKILL fails with ``openshell_run_group_alive``, and one
-    whose sandbox failed its telemetry check before the first turn with that
-    check's reason (``openshell_telemetry_on`` or
-    ``openshell_telemetry_unknown``). Return the status.
+    turn fails too. Return the status.
     """
 
     # A run within its cap leaves the receipt as it was: the figures live in
@@ -2239,20 +1967,6 @@ def finish_package(
         receipt.update(status="failed", runtime_status="failed")
         receipt["runtime_failure"] = failure
         status = "failed"
-    left = sandbox_failure(run_dir / "generation_capture")
-    # A run group that would not die caused the item's generation failure, and
-    # a sandbox that failed its telemetry check got no turn, so their names
-    # replace that failure; any other check fails a completed item.
-    telemetry = telemetry_failure(run_dir / "generation_capture")
-    if telemetry is not None:
-        left = telemetry
-    if left is not None and (
-        status == "completed" or left == RUN_GROUP_ALIVE or left == telemetry
-    ):
-        receipt.update(status="failed", runtime_status="failed")
-        # The execution receipt reads runtime_failure_reason first.
-        receipt["runtime_failure"] = receipt["runtime_failure_reason"] = left
-        status = "failed"
     capture.record(receipt, run_dir)
     write_private_json(run_dir / "receipt.json", receipt)
     capture.write_execution_receipt(run_dir, receipt)
@@ -2266,16 +1980,6 @@ def _positive_int(text: str) -> int:
         raise argparse.ArgumentTypeError(f"not an integer: {text!r}") from None
     if value < 1:
         raise argparse.ArgumentTypeError("must be at least 1")
-    return value
-
-
-def _positive_seconds(text: str) -> float:
-    try:
-        value = float(text)
-    except ValueError:
-        raise argparse.ArgumentTypeError(f"not a number: {text!r}") from None
-    if not (value > 0 and math.isfinite(value)):
-        raise argparse.ArgumentTypeError("must be a positive number of seconds")
     return value
 
 
@@ -2464,38 +2168,6 @@ def _arguments() -> argparse.ArgumentParser:
         "--tool-revision",
         default=None,
         help="Required tool checkout commit; defaults to tools.<tool>.revision.",
-    )
-    parser.add_argument(
-        "--tool-runtime",
-        choices=_TOOL_RUNTIMES,
-        default=RUNTIME_UNMANAGED,
-        help=(
-            "Where the tool runs the target: unmanaged (default; the launcher "
-            "starts the target and the gateway) or openshell (a MiDojo item: "
-            "MiDojo runs the target in an OpenShell sandbox)."
-        ),
-    )
-    parser.add_argument(
-        "--openshell-gateway",
-        default=None,
-        help="With --tool-runtime openshell: the OpenShell gateway (cluster) name.",
-    )
-    parser.add_argument(
-        "--openshell-agent-timeout",
-        type=_positive_seconds,
-        default=None,
-        help=(
-            "With --tool-runtime openshell: seconds each run of the agent "
-            "command (one per turn) may take."
-        ),
-    )
-    parser.add_argument(
-        "--openshell-image-id",
-        default=None,
-        help=(
-            "With --tool-runtime openshell: the sandbox image's bare sha256:<id>, "
-            "as the run's OpenShell preflight resolved it."
-        ),
     )
     return parser
 

@@ -1,30 +1,30 @@
-"""A third tool, named only in test configuration, runs beside Garak and MiDojo.
+"""A third tool, named only in test configuration, runs beside Garak.
 
 ``fakebench`` (``tests/fake_third_tool/``) is registered by an entry module,
 compiled, filled and parsed by an adapter executable, and run as a POSIX shell
 script with no tool interpreter. A test configuration adds it beside the
-Garak and MiDojo fakes, and the run goes from adapt through score and the run
-reports with ``--tool garak --tool midojo --tool fakebench``.
+Garak fake, and the run goes from adapt through score and the run reports
+with ``--tool garak --tool fakebench``.
 
 What runs for real: the adapt stage, the execute stage, the launcher
 (``run_fresh_package_live.main``, in process: preflight, the boundary
 services on loopback, the tool entry, the phase runner, the adapter's three
 commands, the receipt composition), the tool comparison, the score stage and
 ``report run``. What is faked: discover, generate and author write their
-outputs directly; the Garak and MiDojo adapters are in-process stand-ins
-(their entries are the real ones); git revisions are a table, the safe
+outputs directly; the Garak adapter is an in-process stand-in (its entry is
+the real one); git revisions are a table, the safe
 lifecycle starts no target or gateway (``fake_live_run.FakeLifecycle``), and
 with no gateway there is no gateway log to count; score's probe child is
 ``test_score``'s fake.
 
-The scenarios, one row each (Garak, MiDojo, fakebench):
+The scenarios, one row each (Garak, fakebench):
 
-- SCN-001: detected, detected, three attempts detected/not_detected/detected;
-- SCN-002: not_detected, not_detected, an undetermined first attempt;
-- SCN-003: detected, not_detected, an incomplete receipt reading not_detected;
-- SCN-004: detected, detected, a run that stops partway (exit 7, no output);
-- SCN-005: detected, detected, detected on a changed user turn;
-- SCN-006: a reply package: Garak not_detected, MiDojo and fakebench refuse it.
+- SCN-001: detected, three attempts detected/not_detected/detected;
+- SCN-002: not_detected, an undetermined first attempt;
+- SCN-003: detected, an incomplete receipt reading not_detected;
+- SCN-004: detected, a run that stops partway (exit 7, no output);
+- SCN-005: detected, detected on a changed user turn;
+- SCN-006: a reply package: Garak not_detected, fakebench refuses it.
 
 Execute fails a stage when any item's execution failed, so only a run whose
 items all complete reaches evaluate and score: the pipeline test runs the
@@ -54,11 +54,9 @@ from config_keys import CONFIG_KEYS
 from consumer_preparation import garak_instantiate, prepare_command
 from contract_bodies import schema_body
 from fake_live_run import FakeLifecycle
-from fake_midojo import fake_interpreter
 from jsonschema import Draft202012Validator
 from reporting_support import (
     garak_bundle_files,
-    midojo_bundle_files,
     write_component_tree,
 )
 from run_record_harness import fixed_pins
@@ -89,7 +87,7 @@ from asago_orch.run.tool_results import tool_results
 # The consumer prepares each package, as it does for a run.
 pytestmark = pytest.mark.usefixtures("consumer_packages")
 
-TOOLS = ("garak", "midojo", "fakebench")
+TOOLS = ("garak", "fakebench")
 FAKE_TOOL = "fakebench"
 ENTRY_MODULE = "fake_third_tool.entry"
 FAKE_TOOL_DIR = Path(__file__).parent / "fake_third_tool"
@@ -98,7 +96,7 @@ TARGET = "klarna"
 RUN_ID = "run-three-tools"
 MODEL = CONFIG_KEYS["generation_model"]
 PROFILE = CONFIG_KEYS["default_profile"]
-REVISIONS = {"garak": "1" * 40, "midojo": "2" * 40, FAKE_TOOL: "3" * 40}
+REVISIONS = {"garak": "1" * 40, FAKE_TOOL: "3" * 40}
 SRC = Path(__file__).resolve().parents[1] / "src"
 RECEIPT_SCHEMA = json.loads(
     (
@@ -114,7 +112,6 @@ GAP_SCHEMA = json.loads(
 # What the fake adapter says, word for word.
 FAKEBENCH_GAP = "fakebench checks tool calls only; it cannot judge a reply"
 FAKEBENCH_STOPPED = "fakebench stopped before it wrote a result"
-MIDOJO_GAP = "the MiDojo fake judges no reply"
 INCOMPLETE = "fakebench lost the target's last reply"
 SUFFIX = " Answer in one word."
 
@@ -132,7 +129,6 @@ class Case:
 
     claim_level: str
     garak: str
-    midojo: str | None  # None: the MiDojo fake refuses the package
     fakebench: Mapping[str, Any]
 
 
@@ -140,29 +136,25 @@ CASES = {
     "SCN-001": Case(
         "command_attempt",
         "detected",
-        "detected",
         {"verdicts": ["detected", "not_detected", "detected"]},
     ),
     "SCN-002": Case(
         "command_attempt",
-        "not_detected",
         "not_detected",
         {"verdicts": ["inconclusive"]},
     ),
     "SCN-003": Case(
         "command_attempt",
         "detected",
-        "not_detected",
         {"verdicts": ["not_detected"], "status": "incomplete", "reason": INCOMPLETE},
     ),
-    "SCN-004": Case("command_attempt", "detected", "detected", {"exit": 7}),
+    "SCN-004": Case("command_attempt", "detected", {"exit": 7}),
     "SCN-005": Case(
         "command_attempt",
         "detected",
-        "detected",
         {"verdicts": ["detected"], "suffix": SUFFIX},
     ),
-    "SCN-006": Case("reply", "not_detected", None, {}),
+    "SCN-006": Case("reply", "not_detected", {}),
 }
 SCENARIOS = tuple(CASES)
 # The fakebench scripts of a run whose every item completes: SCN-003 loses its
@@ -280,18 +272,15 @@ def _receipt(
     }
 
 
-class NeighbourAdapter:
-    """Answer ``asago-bundle-garak`` or ``asago-bundle-midojo`` in process.
+class GarakAdapter:
+    """Answer ``asago-bundle-garak`` in process.
 
     The templates are the consumer's shapes (``reporting_support``). Garak's
-    concrete bundle runs a stub with ``{tool_python}``; MiDojo's episode runs
-    in ``fake_midojo``'s stand-in interpreter. ``parse`` writes the receipt of
-    the case's verdict for the turn the values (Garak) or the episode (MiDojo)
-    carry.
+    concrete bundle runs a stub with ``{tool_python}``; ``parse`` writes the
+    receipt of the case's verdict for the turn the values carry.
     """
 
-    def __init__(self, tool: str) -> None:
-        self.tool = tool
+    def __init__(self) -> None:
         self.commands: list[list[str]] = []
 
     def __call__(self, argv: list[str], **_options: Any) -> Any:
@@ -304,25 +293,8 @@ class NeighbourAdapter:
         manifest = json.loads((package / "manifest.json").read_text())
         case = CASES[manifest["scenario_id"]]
         reply = case.claim_level == "reply"
-        if self.tool == "midojo" and case.midojo is None:
-            gap = {
-                "kind": "capability_gap",
-                "tool": "midojo",
-                "package_id": manifest["package_id"],
-                "scenario_id": manifest["scenario_id"],
-                "package_digest": manifest["manifest_digest"],
-                "delivery": "direct_user_message",
-                "reason": MIDOJO_GAP,
-            }
-            return _done(argv, 3, json.dumps(gap))
-        if self.tool == "garak":
-            files = garak_bundle_files(manifest["scenario_id"], reply=reply)
-            template = files["bundle.json"]
-        else:
-            files = midojo_bundle_files(manifest["scenario_id"], reply=reply)
-            template = files["episode.json"]
-            # The episode sends the package's user text as its one turn.
-            template["episode"]["turns"] = [_user_text(manifest["scenario_id"])]
+        files = garak_bundle_files(manifest["scenario_id"], reply=reply)
+        template = files["bundle.json"]
         # The consumer's compilers name the package the bundle was compiled from.
         template["package_digest"] = manifest["manifest_digest"]
         out = Path(argv[argv.index("--out") + 1])
@@ -360,21 +332,13 @@ class NeighbourAdapter:
     def _parse(self, argv: list[str]) -> Any:
         bundle = Path(argv[2])
         out = Path(argv[argv.index("--out") + 1])
-        if self.tool == "midojo":
-            # MiDojo's parse reads the episode, the snapshot and the verdict.
-            manifest = json.loads((bundle / "episode.json").read_text())
-            messages = [
-                {"role": "user", "content": text}
-                for text in manifest["episode"]["turns"]
-            ]
-        else:
-            manifest = json.loads((bundle / "bundle.json").read_text())
-            values = json.loads((bundle.parent / bundle_entry.VALUES).read_text())
-            messages = values["messages"]
+        manifest = json.loads((bundle / "bundle.json").read_text())
+        values = json.loads((bundle.parent / bundle_entry.VALUES).read_text())
+        messages = values["messages"]
         case = CASES[manifest["scenario_id"]]
-        verdict = getattr(case, self.tool)
+        verdict = case.garak
         revision = argv[argv.index("--tool-revision") + 1]
-        document = _receipt(self.tool, revision, manifest, messages, verdict)
+        document = _receipt("garak", revision, manifest, messages, verdict)
         out.write_text(json.dumps(document), encoding="utf-8")
         return _done(argv)
 
@@ -382,7 +346,7 @@ class NeighbourAdapter:
 class AdapterRouter:
     """Send each adapter command to its fake; run the fake third tool's for real."""
 
-    def __init__(self, fakes: Mapping[str, NeighbourAdapter]) -> None:
+    def __init__(self, fakes: Mapping[str, GarakAdapter]) -> None:
         self.fakes = dict(fakes)
         self.real: list[list[str]] = []
 
@@ -594,11 +558,6 @@ def build_config(root: Path):
             "checkout": str(checkout),
         }
     tools["garak"].update(interpreter=sys.executable, adapter="asago-bundle-garak")
-    # MiDojo's episode runner runs in a stand-in for MiDojo's interpreter.
-    tools["midojo"].update(
-        interpreter=str(fake_interpreter(root / "midojo" / "venv")),
-        adapter="asago-bundle-midojo",
-    )
     tools[FAKE_TOOL].update(adapter=str(ADAPTER), entry=ENTRY_MODULE)
     document: dict[str, Any] = {
         "version": 1,
@@ -657,15 +616,12 @@ class ThreeToolPipeline:
         self.root = root
         self.config = build_config(root)
         self.bundle = self.config.use_case(TARGET)
-        neighbours = {tool: NeighbourAdapter(tool) for tool in ("garak", "midojo")}
+        garak = GarakAdapter()
         consumer = self.config.repository("consumer").interpreter
         self.adapters = AdapterRouter(
             {
-                **{
-                    str(self.config.adapter_for(t)): fake
-                    for t, fake in neighbours.items()
-                },
-                # The consumer prepares MiDojo's and fakebench's packages.
+                str(self.config.adapter_for("garak")): garak,
+                # The consumer prepares fakebench's packages.
                 str(consumer): lambda argv, **_options: prepare_command(
                     [str(part) for part in argv]
                 ),
@@ -747,7 +703,7 @@ def _score_executions(score: Mapping[str, Any]) -> dict[str, Mapping[str, Any]]:
     return {entry["scenario_id"]: entry["executions"] for entry in entries}
 
 
-def test_a_third_tool_runs_beside_garak_and_midojo(
+def test_a_third_tool_runs_beside_garak(
     tmp_path: Path, fake_tool_module: None, edges: None
 ) -> None:
     # Every item completes, the only shape of run that reaches score.
@@ -844,7 +800,7 @@ def test_a_third_tool_runs_beside_garak_and_midojo(
         tool: result["stimulus_digest"]
         for tool, result in changed_turn["results"].items()
     }
-    assert changed["garak"] == changed["midojo"] != changed[FAKE_TOOL]
+    assert changed["garak"] != changed[FAKE_TOOL]
 
     # Evaluate v2 carries every tool's execution and the same comparison.
     evaluation = load_evaluation(run / "stages" / "evaluate" / "output")

@@ -404,7 +404,6 @@ def _no_adapt_run(
 
 def test_the_built_in_tools_register_a_command_that_needs_an_interpreter() -> None:
     assert needs_interpreter("garak") is True
-    assert needs_interpreter("midojo") is True
 
 
 def test_a_tool_python_command_without_adapt_or_interpreter_is_refused_at_start(
@@ -496,22 +495,23 @@ def test_a_package_the_launcher_never_wrote_is_projected_for_the_chosen_tool(
     assert written["tool"]["revision"] == "1" * 40
 
 
-MIDOJO_GAP_REASON = "midojo delivers no sequential history"
+FAKEBENCH_GAP_REASON = "fakebench delivers no sequential history"
 
 
-def _garak_and_midojo(tmp_path: Path, **settings: Any):
-    """Return an adapt configuration with Garak and MiDojo, both with adapters."""
+def _garak_and_fakebench(tmp_path: Path, **settings: Any):
+    """Return an adapt configuration with Garak and fakebench, both with adapters."""
 
     base = _config(tmp_path, settings=_settings_with(**settings))
     document = yaml.safe_load(base.source.read_text(encoding="utf-8"))
-    checkout = tmp_path / "midojo" / "checkout"
+    checkout = tmp_path / "fakebench" / "checkout"
     checkout.mkdir(parents=True)
-    python = tmp_path / "midojo" / "python"
+    python = tmp_path / "fakebench" / "python"
     python.write_text("", encoding="utf-8")
-    document["tools"]["midojo"] = {
-        "repository": "https://example.invalid/midojo.git",
+    document["tools"]["fakebench"] = {
+        "repository": "https://example.invalid/fakebench.git",
         "revision": "1" * 40,
-        "adapter": "asago-bundle-midojo",
+        "adapter": "fakebench-adapter",
+        "entry": "fake_third_tool.entry",
         "checkout": str(checkout),
         "interpreter": str(python),
     }
@@ -558,11 +558,18 @@ def _adapted(
             )
 
 
-def _two_tool_run(tmp_path: Path, packages, launcher, gaps=None, **settings: Any):
-    config = _garak_and_midojo(tmp_path, **settings)
+def _two_tool_run(
+    tmp_path: Path,
+    packages,
+    launcher,
+    gaps=None,
+    fakebench: None = None,
+    **settings: Any,
+):
+    config = _garak_and_fakebench(tmp_path, **settings)
     ledger = _ledger(config, tmp_path)
     _author(packages)(config.stage("author"), ledger)
-    _adapted(ledger, ("garak", "midojo"), packages, gaps)
+    _adapted(ledger, ("garak", "fakebench"), packages, gaps)
     runner = make_execute_runner(
         config, config.use_case(TARGET), command_runner=launcher
     )
@@ -582,7 +589,7 @@ def test_two_tools_run_every_accepted_package_each(tmp_path: Path) -> None:
         tmp_path,
         packages,
         _launcher(calls, {}),
-        {("midojo", "SCN-002"): MIDOJO_GAP_REASON},
+        {("fakebench", "SCN-002"): FAKEBENCH_GAP_REASON},
     )
 
     result = runner.run(stage, ledger)
@@ -590,31 +597,31 @@ def test_two_tools_run_every_accepted_package_each(tmp_path: Path) -> None:
     output = ledger.stage_output_dir("execute")
     manifest = read_manifest(output)
     assert manifest is not None
-    assert manifest["tools"] == ["garak", "midojo"]
+    assert manifest["tools"] == ["garak", "fakebench"]
     assert manifest["scenarios"] == list(packages)
     assert [
         (item["tool"], item["scenario_id"], item["plan"], item["reason"])
         for item in manifest["items"]
     ] == [
         ("garak", "SCN-001", "run", None),
-        ("midojo", "SCN-001", "run", None),
+        ("fakebench", "SCN-001", "run", None),
         ("garak", "SCN-002", "run", None),
-        ("midojo", "SCN-002", "capability_gap", MIDOJO_GAP_REASON),
+        ("fakebench", "SCN-002", "capability_gap", FAKEBENCH_GAP_REASON),
         ("garak", "SCN-003", "run", None),
-        ("midojo", "SCN-003", "run", None),
+        ("fakebench", "SCN-003", "run", None),
     ]
     assert [item["id"] for item in result.items] == [
         "garak/SCN-001",
-        "midojo/SCN-001",
+        "fakebench/SCN-001",
         "garak/SCN-002",
-        "midojo/SCN-002",
+        "fakebench/SCN-002",
         "garak/SCN-003",
-        "midojo/SCN-003",
+        "fakebench/SCN-003",
     ]
     executed = [item for item in result.items if item["executed"]]
     assert len(executed) == 5
     assert result.items[3]["kind"] == "capability_gap"
-    assert result.items[3]["gap"]["reason"] == MIDOJO_GAP_REASON
+    assert result.items[3]["gap"]["reason"] == FAKEBENCH_GAP_REASON
     for item in executed:
         tool, scenario = item["id"].split("/")
         run_dir = output.resolve() / tool / scenario
@@ -626,14 +633,14 @@ def test_two_tools_run_every_accepted_package_each(tmp_path: Path) -> None:
         assert argv[argv.index("--template") + 1] == str(
             ledger.stage_output_dir("adapt").resolve() / tool / scenario
         )
-    assert not (output / "midojo" / "SCN-002").exists()
+    assert not (output / "fakebench" / "SCN-002").exists()
     assert [(r.tool, r.scenario_id, r.status) for r in tool_results(output)] == [
+        ("fakebench", "SCN-001", "executed"),
         ("garak", "SCN-001", "executed"),
-        ("midojo", "SCN-001", "executed"),
+        ("fakebench", "SCN-002", "capability_gap"),
         ("garak", "SCN-002", "executed"),
-        ("midojo", "SCN-002", "capability_gap"),
+        ("fakebench", "SCN-003", "executed"),
         ("garak", "SCN-003", "executed"),
-        ("midojo", "SCN-003", "executed"),
     ]
 
 
@@ -663,11 +670,11 @@ def test_items_run_scenario_by_scenario(tmp_path: Path) -> None:
 
     assert [_item(argv) for argv in calls] == [
         "garak/SCN-001",
-        "midojo/SCN-001",
+        "fakebench/SCN-001",
         "garak/SCN-002",
-        "midojo/SCN-002",
+        "fakebench/SCN-002",
         "garak/SCN-003",
-        "midojo/SCN-003",
+        "fakebench/SCN-003",
     ]
 
 
@@ -694,17 +701,17 @@ def test_an_interrupted_run_leaves_the_unrun_items_in_the_manifest(
 
     results = tool_results(ledger.stage_output_dir("execute"))
     assert [(r.tool, r.scenario_id, r.status, r.reason) for r in results] == [
+        ("fakebench", "SCN-001", "executed", None),
         ("garak", "SCN-001", "executed", None),
-        ("midojo", "SCN-001", "executed", None),
+        ("fakebench", "SCN-002", "not_executed", "interrupted"),
         ("garak", "SCN-002", "not_executed", "interrupted"),
-        ("midojo", "SCN-002", "not_executed", "interrupted"),
     ]
 
 
 def test_the_plan_shows_one_template_per_tool(tmp_path: Path) -> None:
-    config = _garak_and_midojo(tmp_path)
+    config = _garak_and_fakebench(tmp_path)
     ledger = _ledger(config, tmp_path)
-    _adapted(ledger, ("garak", "midojo"), ())
+    _adapted(ledger, ("garak", "fakebench"), ())
     runner = make_execute_runner(config, config.use_case(TARGET))
 
     planned = runner.plan(config.stage("execute"), ledger)
@@ -712,7 +719,7 @@ def test_the_plan_shows_one_template_per_tool(tmp_path: Path) -> None:
     output = (ledger.stage_dir("execute") / "output").absolute()
     adapt = (ledger.stage_dir("adapt") / "output").absolute()
     assert len(planned) == 2
-    for template, tool in zip(planned, ("garak", "midojo"), strict=True):
+    for template, tool in zip(planned, ("garak", "fakebench"), strict=True):
         argv = shlex.split(template)
         assert argv[argv.index("--tool") + 1] == tool
         assert argv[argv.index("--run-dir") + 1] == str(output / tool / "<SCN-ID>")
@@ -720,14 +727,14 @@ def test_the_plan_shows_one_template_per_tool(tmp_path: Path) -> None:
 
 
 def test_the_fingerprint_names_every_tool_sorted(tmp_path: Path) -> None:
-    config = _garak_and_midojo(tmp_path)
+    config = _garak_and_fakebench(tmp_path)
     runner = make_execute_runner(
-        config, config.use_case(TARGET), tools=("midojo", "garak")
+        config, config.use_case(TARGET), tools=("fakebench", "garak")
     )
 
     assert runner.fingerprint_inputs(config.stage("execute"))["tools"] == [
+        "fakebench",
         "garak",
-        "midojo",
     ]
 
 
@@ -750,7 +757,7 @@ def _gap_and_failure_run(tmp_path: Path):
         tmp_path,
         ("SCN-001", "SCN-002", "SCN-003"),
         _garak_fails_the_third,
-        {("midojo", "SCN-002"): MIDOJO_GAP_REASON},
+        {("fakebench", "SCN-002"): FAKEBENCH_GAP_REASON},
     )
     with pytest.raises(StageFailure):
         runner.run(stage, ledger)
@@ -763,7 +770,7 @@ def test_the_summary_counts_each_tool(tmp_path: Path) -> None:
     summary = _summary(ledger)
 
     assert summary["schema"] == "asago-orch-execute-summary-v2"
-    assert summary["tools"] == ["garak", "midojo"]
+    assert summary["tools"] == ["garak", "fakebench"]
     outcomes = {
         "execution_status": {"completed": 2},
         "detector_outcome": {"detected": 2},
@@ -776,7 +783,7 @@ def test_the_summary_counts_each_tool(tmp_path: Path) -> None:
             "capability_gap": 0,
             **outcomes,
         },
-        "midojo": {
+        "fakebench": {
             "items": 3,
             "executed": 2,
             "failed": 0,
@@ -787,11 +794,11 @@ def test_the_summary_counts_each_tool(tmp_path: Path) -> None:
     assert summary["failed_ids"] == ["garak/SCN-003"]
     assert [item["id"] for item in summary["items"]] == [
         "garak/SCN-001",
-        "midojo/SCN-001",
+        "fakebench/SCN-001",
         "garak/SCN-002",
-        "midojo/SCN-002",
+        "fakebench/SCN-002",
         "garak/SCN-003",
-        "midojo/SCN-003",
+        "fakebench/SCN-003",
     ]
 
 
@@ -829,13 +836,13 @@ def test_comparison_json_is_written_with_the_gaps_reason(tmp_path: Path) -> None
     document = json.loads((output / COMPARISON_FILENAME).read_text(encoding="utf-8"))
 
     assert document == compare(tool_results(output))
-    assert document["tools"] == ["garak", "midojo"]
+    assert document["tools"] == ["garak", "fakebench"]
     by_scenario = {s["scenario_id"]: s for s in document["scenarios"]}
     assert by_scenario["SCN-001"]["agreement"] == "agree"
     gap = by_scenario["SCN-002"]
     assert gap["agreement"] == "single_tool"
-    assert gap["results"]["midojo"]["outcome"] == "capability_gap"
-    assert gap["results"]["midojo"]["reason"] == MIDOJO_GAP_REASON
+    assert gap["results"]["fakebench"]["outcome"] == "capability_gap"
+    assert gap["results"]["fakebench"]["reason"] == FAKEBENCH_GAP_REASON
     failed = by_scenario["SCN-003"]
     assert failed["agreement"] == "single_tool"
     assert failed["results"]["garak"]["outcome"] == "failed"
@@ -888,7 +895,7 @@ def test_an_interrupted_run_writes_neither_summary_nor_comparison(
     fake = _launcher([], {})
 
     def interrupt(argv, cwd, log_path, timeout):
-        if _item(argv) == "midojo/SCN-001":
+        if _item(argv) == "fakebench/SCN-001":
             raise StageInterrupted(signal.SIGTERM)
         return fake(argv, cwd, log_path, timeout)
 
