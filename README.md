@@ -420,7 +420,7 @@ spec in the Garak interpreter with MiDojo's host interceptor in front of the
 target's MCP endpoint (see `docs/qualification.md`, "The Garak route"). Orch
 reads a compiled package's document only from `injection-spec.json`, which
 holds the `asago-midojo-package-v1` envelope; a kept episode without that file
-has unknown payload coverage.
+counts as a missing episode.
 
 Tests marked `midojo` need the pinned Garak interpreter
 (`scripts/setup-garak.sh`, which needs the MiDojo checkout
@@ -514,7 +514,8 @@ A run saved before the `adapt` stage resumes with `--from adapt --reuse
 again against the target. A run that already has `adapt` output but predates
 `evaluate` can be re-evaluated without target calls using `--from
 evaluate --to evaluate --reuse <run-id>`; it cannot start with `--from score`.
-Reports over older runs still read their existing `score.json`.
+Reports over older runs still read their existing `score.json` when its
+schema is `asago-orch-score-v3`.
 
 The one use-case mismatch a run may reuse across is the twin boundary: when
 this run's use case declares the source's in `twin_of`

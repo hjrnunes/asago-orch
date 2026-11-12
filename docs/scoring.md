@@ -861,8 +861,10 @@ command writes nothing when an input is missing or malformed.
 **Gold-free inputs.** A run with an evaluate stage gives its packages through
 `evaluate.json`'s findings inventory; when the run also has a score, only the
 scenario ids of score's `unmatched_packages` filter those rows. A run saved
-before the evaluate stage gives them through `score.json`. `score.json` embeds gold text, so the command reads from it only
-`target` and the `unmatched_packages` scenario ids and entries. From either
+before the evaluate stage gives them through `score.json` (the command reads
+only schema `asago-orch-score-v3`). `score.json` embeds gold text, so the
+command reads from it only `target` and the `unmatched_packages` scenario ids
+and entries. From either
 source it copies only these keys from each entry: `scenario_id`,
 `scenario_kind`, `claim_level`, `checked_tools`, and `checked_records`. Each
 describes the authored package, and none names a gold case or gold record
@@ -880,8 +882,8 @@ stay apart: their packages never share a group.
 Each package's execution, one entry per tool under `executions`, and the
 tools' `comparison` (`agree`, `disagree`, `not_comparable`, `single_tool`,
 `no_verdict`) come from the per-tool result records of the run's execute
-output (either layout) and the comparison recomputed from them, whatever the
-run's evaluate schema: a recorded `evaluate.json`'s execution rows were written
+output (either layout) and the comparison recomputed from them: a recorded
+`evaluate.json`'s execution rows were written
 by the rule of their day and are not read, so a tool run that did not complete
 reads `failed` with its reason. An `asago-orch-evaluate-v2` document still gives
 the stage's tool order; such a document that breaks its schema is an error.
@@ -939,8 +941,9 @@ and a later step that holds the gold-derived flags must compute it.
 ## Report shape
 
 `score.json` uses schema `asago-orch-score-v3`. Each `execution_lane` and
-`unmatched_packages` entry holds its executions per tool, and the funnel and
-the observation tallies are per tool as well.
+`unmatched_packages` entry holds its executions per tool, and
+`counts.observations` and the funnel carry per-tool tallies under `by_tool`
+beside their aggregate ones.
 
 | Key | Content |
 | --- | --- |

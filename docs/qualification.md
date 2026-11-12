@@ -1272,8 +1272,8 @@ reply's `reply_judge` asks.
   `qualification/midojo_package.py` holds the file-name and envelope rules
   every reader of those recorded documents shares: read `injection-spec.json`
   only, accept the `asago-midojo-package-v1` envelope and refuse any other
-  version by name. A kept episode without that file has unknown payload
-  coverage in the stimulus digest.
+  version by name. A kept episode without that file counts as a missing
+  episode in the stimulus digest.
 - **Judge service.** A reply item's `reply_judge` asks the consumer's judge
   service (`asago-bundle-garak judge-serve`) as the probe grades. The
   launcher starts it for a reply Garak item whose executed bundle declares
