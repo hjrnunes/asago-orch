@@ -535,6 +535,7 @@ def check_contract_parity(config: ProjectsConfig) -> Iterator[Finding]:
             for mirror in contract.mirrors
         ]
         lock_problems = len(problems)
+        _check_lock_versions(contract, authority_document, mirror_documents, problems)
         names = _locked_names(authority_document).union(
             *map(_locked_names, mirror_documents)
         )
@@ -557,6 +558,47 @@ def check_contract_parity(config: ProjectsConfig) -> Iterator[Finding]:
 
 def _mirror_label(contract: SharedContract, mirror: ContractEndpoint) -> str:
     return f"{contract.id} {mirror.repository} mirror"
+
+
+# The keys a lock names its contract version by; a lock may use either.
+_LOCK_VERSION_KEYS = ("schema_version", "version")
+
+
+def _lock_version(document: dict[str, object] | None) -> str | None:
+    """Return the version a lock names, by either key; None without one."""
+
+    for key in _LOCK_VERSION_KEYS:
+        value = (document or {}).get(key)
+        if isinstance(value, str):
+            return value
+    return None
+
+
+def _check_lock_versions(
+    contract: SharedContract,
+    authority_document: dict[str, object] | None,
+    mirror_documents: list[dict[str, object]],
+    problems: list[str],
+) -> None:
+    """Name a mirror lock whose recorded version is not the authority's.
+
+    The file comparison reports each lock's files by path alone; a mirror
+    whose whole lock is of another version is an unsupported input that
+    would otherwise show as a list of missing and extra files. Both locks
+    must name a version, as each shipped lock does, and they must differ.
+    """
+
+    authority_version = _lock_version(authority_document)
+    if authority_version is None:
+        return
+    for mirror, document in zip(contract.mirrors, mirror_documents, strict=True):
+        version = _lock_version(document)
+        if version is not None and version != authority_version:
+            problems.append(
+                f"contract {contract.id}: lock schema_version {version!r} "
+                f"({_mirror_label(contract, mirror)}) differs from "
+                f"{authority_version!r} (authority)"
+            )
 
 
 def _mirror_summary(contract: SharedContract) -> str:
