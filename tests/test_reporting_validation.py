@@ -46,6 +46,7 @@ from asago_orch.reporting.views.backbone import RESULTS_LABEL
 from asago_orch.reporting.views.outcomes import worst_outcome
 from asago_orch.reporting.views.validation import (
     execution_panel,
+    executions_panel,
     twin_cell,
     validation_summary,
 )
@@ -160,6 +161,18 @@ def _execution(**changes: Any) -> Execution:
         reason="the captured calls do not satisfy the condition",
     )
     return Execution(**{**execution.__dict__, **changes})
+
+
+def test_a_receipt_without_a_tool_does_not_match_a_result() -> None:
+    receipt = _execution(
+        tool=None,
+        turns=(("assistant", "unmatched receipt"),),
+    )
+    row = ScenarioResult(executions={"garak": _row()})
+
+    panel = executions_panel((receipt,), row, _scenario())
+
+    assert "unmatched receipt" not in str(panel)
 
 
 def _tree(tmp_path: Path, **options: Any) -> tuple[Backbone, dict[str, Any]]:
