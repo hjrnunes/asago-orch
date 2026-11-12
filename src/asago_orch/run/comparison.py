@@ -70,10 +70,7 @@ SLOTS_UNKNOWN = "slots_unknown"
 DIFFERENT = "different_input"
 CAUSES = (DIGEST_VERSIONS, PAYLOADS_UNKNOWN, SLOTS_UNKNOWN, DIFFERENT)
 _VERDICT_OUTCOMES = (DETECTED, NOT_DETECTED)
-_SCHEMA_FILES = {
-    schema: Path(__file__).with_name(f"{schema}.schema.json")
-    for schema in (COMPARISON_SCHEMA,)
-}
+_SCHEMA_FILE = Path(__file__).with_name(f"{COMPARISON_SCHEMA}.schema.json")
 
 
 def outcome(result: ToolResult) -> str:
@@ -268,9 +265,9 @@ def valid_comparison(document: Any) -> bool:
 def _valid(document: Any) -> bool:
     """Return whether ``document`` fits the schema and its own tallies."""
 
-    if not isinstance(document, Mapping) or document.get("schema") not in _SCHEMA_FILES:
+    if not isinstance(document, Mapping) or document.get("schema") != COMPARISON_SCHEMA:
         return False
-    if next(_validator(document["schema"]).iter_errors(document), None) is not None:
+    if next(_validator().iter_errors(document), None) is not None:
         return False
     scenarios = document["scenarios"]
     ids = [scenario["scenario_id"] for scenario in scenarios]
@@ -286,8 +283,8 @@ def _valid(document: Any) -> bool:
 
 
 @functools.cache
-def _validator(schema: str) -> Draft202012Validator:
-    text = _SCHEMA_FILES[schema].read_text(encoding="utf-8")
+def _validator() -> Draft202012Validator:
+    text = _SCHEMA_FILE.read_text(encoding="utf-8")
     return Draft202012Validator(json.loads(text))
 
 
