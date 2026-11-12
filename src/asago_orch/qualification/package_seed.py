@@ -6,10 +6,8 @@ item's tool places those bytes itself, through the host interceptor its probe
 runs, so the receipt records the seed's digest and slots with a null
 ``delivery`` and the target starts plain.
 
-An older orch wrote the bytes as the target's seed file and had the target
-plant them at start or with its ``seed`` command. A run recorded then says so
-in its launcher receipt (``delivery`` ``start`` or ``command``), and the run
-readers still read those runs; orch plants no seed now.
+The launcher records a null ``delivery`` because the tool's interceptor
+places the seed. Orch does not plant the target's state.
 """
 
 from __future__ import annotations
@@ -18,12 +16,6 @@ import hashlib
 import json
 from dataclasses import dataclass
 from typing import Any
-
-# The seed file older runs had the target plant, kept beside its service state.
-SEED_FILENAME = "target-seed.json"
-# How an older launcher's seed record says the target received the seed.
-DELIVERED_AT_START = "start"
-DELIVERED_BY_COMMAND = "command"
 
 
 class SeedInvalid(ValueError):
@@ -72,18 +64,13 @@ def seed_record(seed: PlantedSeed) -> dict[str, Any]:
     """Return the receipt's ``seed`` record: digest, slots, and delivery.
 
     ``delivery`` is null: the tool's interceptor places the seed as it forwards
-    the call, so the target never receives it from orch. A record written by an
-    older orch names ``start`` or ``command`` instead; :func:`stimulus` still
-    reads those.
+    the call, so the target never receives it from orch.
     """
 
     return {"digest": seed.digest, "slots": list(seed.slots), "delivery": None}
 
 
 __all__ = [
-    "DELIVERED_AT_START",
-    "DELIVERED_BY_COMMAND",
-    "SEED_FILENAME",
     "PlantedSeed",
     "SeedInvalid",
     "planted_seed",
