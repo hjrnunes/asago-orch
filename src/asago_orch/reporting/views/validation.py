@@ -452,30 +452,13 @@ def _comparison(comparison: str | None) -> Markup:
     return Markup(f"<p>{kit.join([kit.badge(*words), sentence], ' ')}</p>")
 
 
-def _receipt_tools(
-    receipts: Sequence[Execution], results: Mapping[str, ExecutionResult]
-) -> dict[str, Execution]:
-    """Return each tool's receipt, by tool id.
-
-    A receipt names its tool. One that names none (it predates the field), or
-    a tool the results key differently, is the one left over beside the one
-    tool left without a receipt; any other is listed under its own name.
-    """
+def _receipt_tools(receipts: Sequence[Execution]) -> dict[str, Execution]:
+    """Return each named tool's receipt by tool id."""
 
     found: dict[str, Execution] = {}
-    left: list[Execution] = []
     for receipt in receipts:
-        if receipt.tool is not None and receipt.tool not in found:
-            found[receipt.tool] = receipt
-        else:
-            left.append(receipt)
-    missing = [tool for tool in results if tool not in found]
-    spare = [tool for tool in found if tool not in results]
-    if len(missing) == 1 and len(left) + len(spare) == 1:
-        found[missing[0]] = left[0] if left else found.pop(spare[0])
-    else:
-        for receipt in left:
-            found.setdefault(receipt.tool or "", receipt)
+        if receipt.tool:
+            found.setdefault(receipt.tool, receipt)
     return found
 
 
@@ -497,7 +480,7 @@ def executions_panel(
     """
 
     results = {} if row is None else dict(row.executions)
-    by_tool = _receipt_tools(receipts, results)
+    by_tool = _receipt_tools(receipts)
     pairs = dict(twin or {})
     tools = list(dict.fromkeys([*results, *by_tool, *pairs]))
     if not tools:
