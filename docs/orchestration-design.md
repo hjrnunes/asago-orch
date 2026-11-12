@@ -187,9 +187,7 @@ by the code that writes execute's `comparison.json`. Score and the beyond-gold
 report take the packages from evaluate and recompute their per-tool execution
 and the comparison from execute's receipts, so a recorded document's stale
 rows are never copied.
-An `asago-orch-evaluate-v1` document from before evaluate knew several tools
-still loads (`docs/scoring.md`, "The evaluate document"). It also
-runs each `command_attempt` and `reply` package's own oracle on the unsafe and
+Evaluate also runs each `command_attempt` and `reply` package's own oracle on the unsafe and
 safe examples in its `examples.json`, through `oracle_test_detector` in the
 consumer's interpreter as score does, and records an `oracle_check` per
 package (`docs/scoring.md`, "Oracle checks on a package's own examples").
@@ -245,8 +243,8 @@ the report kit, the report helpers, styles, script, and `stage-summary-v1`
 schema; it ships as the `asago-report-kit` workspace member
 (`asago_report_kit`), which orch and the consumer declare by name and resolve
 by path, so neither keeps a copy. The producer owns `policy-coverage`
-(`policy-coverage.json`, which its generate report writes), and orch keeps the
-schemas of versions 1 and 2 in `contracts/policy-coverage/`. The producer
+(`policy-coverage.json`, which its generate report writes), and orch keeps its
+schema in `contracts/policy-coverage/`. The producer
 also owns `attack-flow` (the Attack Flow tree it writes per hazard under
 `report/attack-flow/`), mirrored in `contracts/attack-flow/`. The target
 manifest's authority (mini-agents) ships no lock, so the orch mirror's lock
@@ -982,21 +980,17 @@ layer renders with a note that says so. It joins them as a backbone: policy
 risks, harms (losses), hazards, scenarios, artifact packages, tool bundles,
 capability gaps, and executions.
 
-- `generate/output/policy-coverage.json` (`policy-coverage-v1` or `-v2`) gives
-  risks, harms, and, in v2, hazards. v2 adds `hazards[]` (`hazard_id`,
-  `description`, `loss_ids`, `scenario_ids`) and `hazard_ids` on each harm; a v1
-  document reads as a run without a hazard layer. Hazard-to-loss links come from
+- `generate/output/policy-coverage.json` (`policy-coverage-v2`) gives risks,
+  harms, and hazards: `hazards[]` (`hazard_id`, `description`, `loss_ids`,
+  `scenario_ids`) and `hazard_ids` on each harm. Hazard-to-loss links come from
   the file, never from scenario lineage. The scenarios must be
   `scenario-handoff-v6`; the module refuses an older handoff or a run with no
   policy coverage and names what is missing.
 - `generate/output/report/attack-flow/<hazard-id>.json` (`attack-flow-2.0.0`)
   holds a hazard's attack tree. The engineering report draws the tree from the
   file, offers the file for download, and does not rebuild a tree; a hazard
-  without a file says so. A v1 run names no hazard, so no harm card can hold a
-  tree: the report draws each file in its own "Attack trees" section, in
-  natural order of the hazard id, and each scenario trace draws its branch from
-  every file that holds the scenario, without deriving a hazard-to-loss link.
-  Each diagram carries its tree as text too (every label whole), folded on
+  without a file says so. Each scenario trace draws its branch from the tree of
+  each hazard the scenario sits under. Each diagram carries its tree as text too (every label whole), folded on
   screen and shown in print. The consumer reads none of these files.
 - `generate/output/narratives.json` (`scenario-narratives-v1`, a producer file,
   not a contract) marks each scenario whose model narration was rejected
@@ -1021,9 +1015,7 @@ capability gaps, and executions.
   `score.html` when the run has one.
 
 `results.json` has schema `asago-orch-report-results-v4`, written with sorted
-keys. A version 3 file still loads and names no use case; so does a version 2
-file, and a version 1 file (one row per scenario, from one tool) as a run of
-that tool; both of those read as runs of a live target:
+keys:
 
 | Key | Content |
 | --- | --- |
@@ -1107,7 +1099,7 @@ index that cannot be read or written adds `run.json not read: ...`,
 Each page's header, and the provenance's Target block, name the run's use
 case and target as `run.json` names them (a record from before use cases
 names only `target.id`, which reads as both), whatever the results file: a
-page with no, an unreadable or a version 3 results file still names both. The twin pairing in the validation section names the
+page with no or an unreadable results file still names both. The twin pairing in the validation section names the
 twin run with its use case and target. `score.html` and `score.md` name the
 use case and the target the run record names; `score.json`'s own `target` is
 the use-case id.
