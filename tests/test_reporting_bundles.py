@@ -53,11 +53,8 @@ def _midojo(
     *,
     reply: bool = True,
     sequential: bool = False,
-    name: str = "episode.json",
 ) -> Bundle:
-    files = midojo_bundle_files(
-        scenario_id, reply=reply, sequential=sequential, name=name
-    )
+    files = midojo_bundle_files(scenario_id, reply=reply, sequential=sequential)
     return Bundle("midojo", scenario_id, files)
 
 

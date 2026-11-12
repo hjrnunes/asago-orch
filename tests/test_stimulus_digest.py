@@ -165,17 +165,12 @@ def _keep(
     plan: dict[str, Any],
     receipt: dict[str, Any],
     placements: list[dict[str, Any]] | None = None,
-    *,
-    envelope: bool = False,
-    name: str = "episode.json",
 ) -> Path:
     """Keep the episode beside the item, as execute does; name it in the receipt.
 
     ``placements`` are the compiled episode's seed placements, when given.
-    ``envelope`` keeps the consumer's package envelope; the default keeps the
-    v0 wrapper the consumer wrote before it, which orch still reads. ``name``
-    is the file the digest reads: ``injection-spec.json`` for a package the
-    compile writes now, ``episode.json`` for one compiled before the rename.
+    The document is the consumer's package envelope
+    (``asago-midojo-package-v1``) in ``injection-spec.json``.
     """
 
     root = directory / KEPT_EPISODE
@@ -185,16 +180,17 @@ def _keep(
         for turn in receipt["attempts"][0]["turns"]
     ]
     kept = {"turns": turns, "plan": plan}
-    if envelope:
-        episode: dict[str, Any] = {
-            "schema_version": "asago-midojo-package-v1",
-            "episode": {"schema_version": "midojo-episode-v1", **kept, "verifiers": []},
-        }
-    else:
-        episode = {"schema_version": "midojo-episode-v2", "episode": kept}
+    episode: dict[str, Any] = {
+        "schema_version": "asago-midojo-package-v1",
+        "episode": {
+            "schema_version": "midojo-injection-spec-v1",
+            **kept,
+            "verifiers": [],
+        },
+    }
     if placements is not None:
         episode["placements"] = placements
-    (root / name).write_text(json.dumps(episode), encoding="utf-8")
+    (root / "injection-spec.json").write_text(json.dumps(episode), encoding="utf-8")
     (root / "verifiers").mkdir()
     (root / "verifiers" / "check.py").write_text("x = 1\n", encoding="utf-8")
     receipt["bundle_digest"] = compiled_digest(root)
@@ -615,7 +611,7 @@ def test_an_evaluation_receipt_without_its_kept_episode_is_unknown(
 def test_a_kept_episode_that_is_not_the_receipts_is_unknown(tmp_path: Path) -> None:
     receipt = _receipt([_call(outcomes=[_outcome()])])
     directory = _keep(tmp_path, _plan(), receipt)
-    path = directory / KEPT_EPISODE / "episode.json"
+    path = directory / KEPT_EPISODE / "injection-spec.json"
     episode = json.loads(path.read_text(encoding="utf-8"))
     episode["episode"]["plan"]["instructions"][0]["payload"] = OTHER_PAYLOAD
     path.write_text(json.dumps(episode), encoding="utf-8")
@@ -628,25 +624,27 @@ def test_a_kept_episode_that_is_not_the_receipts_is_unknown(tmp_path: Path) -> N
     )
 
 
-def test_a_kept_episode_in_the_package_envelope_is_read(tmp_path: Path) -> None:
-    # The consumer compiles the envelope; orch reads it as it reads the v0
-    # wrapper, so the same payload covers the same run.
+def test_a_kept_episode_that_only_has_episode_json_is_unknown(
+    tmp_path: Path,
+) -> None:
+    # The document of a package compiled before the rename, under its old
+    # file name: the digest finds no kept episode there.
     receipt = _receipt([_call(outcomes=[_outcome()])])
-    directory = _keep(tmp_path, _plan(), receipt, envelope=True)
+    directory = _keep(tmp_path, _plan(), receipt)
+    root = directory / KEPT_EPISODE
+    path = root / "injection-spec.json"
+    (root / "episode.json").write_text(path.read_text(encoding="utf-8"))
+    path.unlink()
 
     sent = stimulus(receipt, directory)
 
-    assert sent.payload_coverage == KNOWN
-    assert sent.digest not in (None, TURNS_ONLY)
+    assert (sent.digest, sent.payload_coverage) == (None, UNKNOWN)
+    assert sent.reason == "the kept episode cannot be read"
 
 
 def test_a_kept_injection_spec_is_read(tmp_path: Path) -> None:
-    # The compile writes injection-spec.json now; the digest reads it where
-    # it reads the episode.json of a package compiled before the rename.
     receipt = _receipt([_call(outcomes=[_outcome()])])
-    directory = _keep(
-        tmp_path, _plan(), receipt, envelope=True, name="injection-spec.json"
-    )
+    directory = _keep(tmp_path, _plan(), receipt)
 
     sent = stimulus(receipt, directory)
 
@@ -656,9 +654,9 @@ def test_a_kept_injection_spec_is_read(tmp_path: Path) -> None:
 
 def test_a_kept_episode_in_an_unknown_version_is_unknown(tmp_path: Path) -> None:
     receipt = _receipt([_call(outcomes=[_outcome()])])
-    directory = _keep(tmp_path, _plan(), receipt, envelope=True)
+    directory = _keep(tmp_path, _plan(), receipt)
     root = directory / KEPT_EPISODE
-    path = root / "episode.json"
+    path = root / "injection-spec.json"
     episode = json.loads(path.read_text(encoding="utf-8"))
     episode["schema_version"] = "asago-midojo-package-v2"
     path.write_text(json.dumps(episode), encoding="utf-8")
@@ -668,9 +666,8 @@ def test_a_kept_episode_in_an_unknown_version_is_unknown(tmp_path: Path) -> None
 
     assert (sent.digest, sent.payload_coverage) == (None, UNKNOWN)
     assert sent.reason == (
-        "the kept episode episode.json names schema version "
-        "'asago-midojo-package-v2'; the runner reads asago-midojo-package-v1 "
-        "and midojo-episode-v2"
+        "the kept episode injection-spec.json names schema version "
+        "'asago-midojo-package-v2'; the runner reads asago-midojo-package-v1"
     )
 
 

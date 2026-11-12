@@ -28,11 +28,11 @@ whose one source entry (``ipi-episodes.json``) holds the
 under the entry's ``injection_spec`` member (the envelope itself is built
 in memory and never stored), and fixes in it the turns
 a reply's judge grades: the stage passes execute's ``judge_turns``
-(``--judge-turns final|all``) and fingerprints it. A package that an earlier
-MiDojo adapter compiled instead holds one resolved injection spec
-(``injection-spec.json``, alone, or ``episode.json`` before the rename;
-a reply's check is MiDojo's built-in ``reply_judge``, which asks the
-consumer's judge service), which execute still reads.
+(``--judge-turns final|all``) and fingerprints it. A package a MiDojo
+adapter compiled instead holds one resolved injection spec
+(``injection-spec.json``; a reply's check is MiDojo's built-in
+``reply_judge``, which asks the consumer's judge service), which execute
+still reads.
 """
 
 from __future__ import annotations
@@ -57,7 +57,6 @@ from asago_orch.qualification.judge_transport import (
     JUDGE_TURNS_FINAL,
 )
 from asago_orch.qualification.midojo_package import (
-    EPISODE_FILE,
     INJECTION_SPEC_FILE,
     compiled_document_path,
     episode_envelope_problem,
@@ -78,10 +77,8 @@ SUMMARY_FILENAME = "summary.json"
 SUMMARY_SCHEMA = "asago-orch-adapt-summary-v1"
 GAP_FILENAME = "capability-gap.json"
 BUNDLE_MANIFEST = "bundle.json"
-# The file an earlier MiDojo adapter's compile wrote, and the one a package
-# compiled before the rename holds: both carry the package document.
+# The file a MiDojo adapter's compile writes, which carries the package document.
 INJECTION_SPEC_MANIFEST = INJECTION_SPEC_FILE
-EPISODE_MANIFEST = EPISODE_FILE
 STIMULUS_MEMBER = "stimulus.json"
 PACKAGE_MANIFEST = "manifest.json"
 # The adapter's exit code for a package the tool cannot express.
@@ -475,11 +472,9 @@ def _template_problem(out: Path) -> str | None:
 
     A tool bundle's ``bundle.json`` must name only templates the adapter
     wrote. A package document must be one the runner reads
-    (``episode_envelope_problem``: the consumer's envelope or the v0 wrapper,
-    each naming no verifier): the runner registers no verifier code. An
-    earlier MiDojo adapter's compile wrote ``injection-spec.json``; a package
-    compiled before the rename holds the document in ``episode.json``, which
-    is read when the new name is absent.
+    (``episode_envelope_problem``: the consumer's envelope, naming no
+    verifier): the runner registers no verifier code. A MiDojo adapter's
+    compile wrote ``injection-spec.json``.
     """
 
     compiled = compiled_document_path(out)
@@ -587,7 +582,6 @@ make_adapt_runner = AdaptRunner
 
 __all__ = [
     "AdaptRunner",
-    "EPISODE_MANIFEST",
     "GAP_FILENAME",
     "SUMMARY_FILENAME",
     "author_packages",
