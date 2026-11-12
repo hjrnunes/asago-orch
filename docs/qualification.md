@@ -183,10 +183,10 @@ differs (`package_digest_mismatch`, before any service starts), and
 `package_digest_verified: true`. A manifest that names no digest adds no flag;
 the package loader then rejects the package. After the entry builds the
 bundle, and before the tool runs, the launcher compares the `package_digest`
-the entry reports through its `bundled_package_digest` — the concrete
-bundle's `bundle.json` (required by `tool-bundle`) names it for every tool
-bundle, and a package that a MiDojo adapter compiled names it in its
-`injection-spec.json` — with the package's digest. A bundle compiled from
+the entry reports through its `bundled_package_digest` with the package's
+digest. The concrete bundle's `bundle.json` (required by `tool-bundle`) names
+that digest for every tool bundle, and a package that a MiDojo adapter
+compiled names it in its `injection-spec.json`. A bundle compiled from
 another package, or from an earlier copy of this one, fails the run with
 `runtime_failure_reason: bundle_package_digest_mismatch`, which the execution
 receipt's `incomplete_reason` and the comparison carry, as they carry
