@@ -10,7 +10,14 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from twin_pairing_support import LANDED, REJECTED, package, run_tree, tool_run_tree
+from twin_pairing_support import (
+    LANDED,
+    REJECTED,
+    package,
+    run_tree,
+    tool_run_tree,
+    twin_use_case_root,
+)
 
 from asago_orch.config import TARGET_KINDS as CONFIG_TARGET_KINDS
 from asago_orch.reporting.errors import ReportError
@@ -27,7 +34,9 @@ from asago_orch.reporting.results import (
 from asago_orch.run.comparison import COMPARISON_FILENAME, compare
 from asago_orch.run.report_results import RESULTS_SCHEMA as RUN_RESULTS_SCHEMA
 from asago_orch.run.report_results import (
-    build_report_results,
+    build_report_results as _build_report_results,
+)
+from asago_orch.run.report_results import (
     write_report_results,
 )
 from asago_orch.run.tool_results import tool_results
@@ -36,6 +45,17 @@ from asago_orch.twin_pairing import PairingError
 VIOLATED = package(outcome="detected", call_result=LANDED)
 BLOCKED = package(outcome="detected", call_result=REJECTED)
 RESISTED = package(outcome="not_detected")
+
+
+def build_report_results(
+    run_dir: Path, *, twin_run: Path | None = None, use_case_root: Path | None = None
+) -> dict[str, Any]:
+    return _build_report_results(
+        run_dir,
+        twin_run=twin_run,
+        use_case_root=use_case_root
+        or (twin_use_case_root(run_dir.parent) if twin_run is not None else None),
+    )
 
 
 def _read(path: Path) -> dict[str, Any]:
