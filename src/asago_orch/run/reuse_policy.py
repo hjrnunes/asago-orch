@@ -521,38 +521,6 @@ def _state(digest: str) -> str:
     return f"sha256 {digest[:12]}"
 
 
-# Runs recorded before a twin run became a run on its own target id carry this
-# key, and their target id names the safe variant they did not run against.
-_LEGACY_MODE = "target_mode"
-
-
-def check_reuse_twin_record(
-    stage_ids: Sequence[str],
-    *,
-    source: Mapping[str, Any],
-    source_id: str | None,
-    from_stage: str | None,
-) -> None:
-    """Raise when the run would reuse execute output of an old twin-mode run.
-
-    Such a run's record names the safe target, but its execute ran the
-    packages against the unsafe variant, so its receipts belong to no target
-    this run can name.
-    """
-
-    mode = source.get(_LEGACY_MODE)
-    if source_id is None or from_stage is None or mode in (None, "safe"):
-        return
-    if _EXECUTE not in stage_ids or from_stage not in stage_ids:
-        return
-    if stage_ids.index(from_stage) <= stage_ids.index(_EXECUTE):
-        return
-    raise ConfigError(
-        f"cannot reuse run '{source_id}': it is a {mode}-mode run, whose "
-        f"{_EXECUTE} output ran against another target than its record names"
-    )
-
-
 # The package member that carries a planted seed, and its stage.
 _SEED_MEMBER = "seed.json"
 _AUTHOR = "author"

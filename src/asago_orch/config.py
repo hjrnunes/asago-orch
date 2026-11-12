@@ -1891,10 +1891,7 @@ def load_config(
         "gold_dir",
     )
     gold_guard_answers = _load_gold_guard_answers(document.get("gold_guard", {}))
-    # ``target_bundles`` is the section's name from before use cases.
-    targets = _as_mapping(
-        document.get("targets", document.get("target_bundles", {})), "targets"
-    )
+    targets = _as_mapping(document.get("targets", {}), "targets")
     target_root = _resolve_path(
         targets.get("root", "data/targets"), base, "targets.root"
     )

@@ -59,7 +59,6 @@ from asago_orch.run.reuse_policy import (
     check_reuse_kind_known,
     check_reuse_target_kind,
     check_reuse_twin_boundary,
-    check_reuse_twin_record,
     check_reuse_twin_seeds,
     check_reuse_use_case,
     recorded_adapt_tools,
@@ -1248,12 +1247,6 @@ def _resolve_reuse_for_run(
                 reused=reused,
                 readers=readers,
                 run_use_case=use_case.key if use_case else None,
-            )
-            check_reuse_twin_record(
-                stage_ids,
-                source=source,
-                source_id=reused_from,
-                from_stage=args.from_stage,
             )
             if across_twin and "author" in reused:
                 # The packages will execute against this run's target, so

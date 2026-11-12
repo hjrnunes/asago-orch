@@ -626,16 +626,6 @@ def test_the_caller_assigns_the_pairing_roles(tmp_path: Path) -> None:
     assert summary["twin_target"] == "two"
 
 
-def test_legacy_target_modes_do_not_choose_the_pairing_roles(tmp_path: Path) -> None:
-    safe, twin = _runs(tmp_path)
-    for path, mode in ((safe, "twin"), (twin, "safe")):
-        document = json.loads((path / "run.json").read_text(encoding="utf-8"))
-        document["target_mode"] = mode
-        (path / "run.json").write_text(json.dumps(document), encoding="utf-8")
-
-    write_twin_pairing(safe, twin, out_dir=tmp_path / "out")
-
-
 def test_the_same_run_twice_is_refused(tmp_path: Path) -> None:
     safe, _twin = _runs(tmp_path)
 

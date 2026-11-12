@@ -1139,7 +1139,9 @@ def test_a_target_names_its_own_port(tmp_path: Path) -> None:
     assert bundle.discovery.mcp_url == "http://127.0.0.1:8890/sse"
 
 
-def test_the_old_section_name_still_sets_the_target_root(tmp_path: Path) -> None:
+def test_an_unknown_target_bundles_section_does_not_set_the_target_root(
+    tmp_path: Path,
+) -> None:
     document = yaml.safe_load(
         (REPO_ROOT / "config" / "projects.yaml").read_text(encoding="utf-8")
     )
@@ -1151,7 +1153,7 @@ def test_the_old_section_name_still_sets_the_target_root(tmp_path: Path) -> None
 
     config = load_config(path, overrides={})
 
-    assert config.target_root == (tmp_path / "elsewhere").resolve()
+    assert config.target_root == (tmp_path / "data" / "targets").resolve()
     assert config.use_case_root == (tmp_path / "data" / "use-cases").resolve()
 
 
