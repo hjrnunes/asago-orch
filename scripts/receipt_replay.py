@@ -19,13 +19,8 @@ revision or dirty flag differs from the one in ``baseline.json``, since the
 consumer's adapter, not orch, may then explain a change; the exit code does
 not depend on the warning.
 
-Both execute layouts are read. A run whose execute output holds
-``manifest.json`` keeps each package in ``output/<tool>/<SCN>/``; an older
-run keeps it in ``output/<SCN>/``, or in ``output/<tool>/<SCN>/`` when only
-one tool ran. A Garak baseline key is always the
-old-layout path (``<run>/stages/execute/output/<SCN>``), so a package that
-moved to the per-tool layout is compared with the digest recorded before it
-moved.
+Execute output uses ``manifest.json`` and keeps each package in
+``output/<tool>/<SCN>/``. Baseline keys use those paths.
 
 Runs are immutable records: each package is copied into a temporary
 directory and the copy is parsed, so nothing is written under ``--runs``.
@@ -57,11 +52,7 @@ from asago_orch.config import load_config  # noqa: E402
 from asago_orch.qualification.bundle_entry import BundleEntry  # noqa: E402
 from asago_orch.qualification.child_protocol import write_private_json  # noqa: E402
 from asago_orch.qualification.garak_entry import GarakEntry  # noqa: E402
-from asago_orch.run.execute_layout import (  # noqa: E402
-    MANIFEST_FILENAME,
-    item_dir,
-    read_manifest,
-)
+from asago_orch.run.execute_layout import item_dir, read_manifest  # noqa: E402
 from asago_orch.run.execution_receipt import compose, stamped  # noqa: E402
 
 TOOLS = ("garak",)
@@ -116,17 +107,11 @@ def find_packages(runs: Path) -> list[Path]:
 
 
 def _output_packages(output: Path) -> list[Path]:
-    """Return the package directories of one execute output, either layout."""
+    """Return the manifest's package directories of known tools."""
 
     manifest = read_manifest(output)
     if manifest is None:
-        packages = []
-        for child in sorted(output.iterdir()):
-            if child.is_dir() and child.name in TOOLS:
-                packages.extend(sorted(child.iterdir()))
-            else:
-                packages.append(child)
-        return packages
+        return []
     tools = [tool for tool in manifest["tools"] if tool in TOOLS]
     return [
         item_dir(output, tool, scenario)
@@ -135,34 +120,16 @@ def _output_packages(output: Path) -> list[Path]:
     ]
 
 
-def layout_tool(package: Path) -> str | None:
-    """Return the tool directory around a package in the per-tool layout."""
-
-    output = package.parent.parent
-    if (output / MANIFEST_FILENAME).is_file() and package.parent.name in TOOLS:
-        return package.parent.name
-    return None
-
-
 def package_key(runs: Path, package: Path) -> str:
-    """Return the baseline key of a package: its old-layout path under ``runs``.
+    """Return the package's per-tool path under ``runs``."""
 
-    Only a Garak package has an old layout to compare with: a per-tool Garak
-    package is keyed by the path it held before the layout moved.
-    """
-
-    if layout_tool(package) == "garak":
-        package = package.parent.parent / package.name
     return package.relative_to(runs).as_posix()
 
 
 def package_at(runs: Path, key: str) -> Path:
-    """Return where the package of a baseline key is now, in either layout."""
+    """Return the package recorded by a baseline key."""
 
-    old = runs / key
-    if (old.parent / MANIFEST_FILENAME).is_file():
-        return item_dir(old.parent, "garak", old.name)
-    return old
+    return runs / key
 
 
 def is_replayable(package: Path) -> bool:
@@ -394,7 +361,10 @@ def main(argv: list[str] | None = None) -> int:
         command.add_argument("--jobs", type=int, default=os.cpu_count() or 1)
         command.add_argument("--config", type=Path, default=None)
     args = parser.parse_args(argv)
-    return args.handler(args)
+    try:
+        return args.handler(args)
+    except ValueError as error:
+        parser.exit(2, f"error: {error}\n")
 
 
 if __name__ == "__main__":
