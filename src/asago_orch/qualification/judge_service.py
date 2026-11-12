@@ -1,7 +1,7 @@
 """The consumer's judge service, run on loopback around one reply item.
 
-A reply injection spec's security check is MiDojo's ``reply_judge``. When the
-injection spec runner grades the sealed run, MiDojo posts a ``midojo.judge.v1``
+A reply injection spec's security check is MiDojo's ``reply_judge``. When
+the probe grades the sealed run, MiDojo posts a ``midojo.judge.v1``
 request to the URL in ``JUDGE_URL``, with the bearer token in
 ``JUDGE_TOKEN``, both read from the grading process's environment, and the
 consumer's Garak adapter (``asago-bundle-garak judge-serve``) answers it: one
@@ -16,7 +16,7 @@ key the relay's placeholder: the service holds no real credential. Every
 model request it makes passes the shared relay meter without a judge retry.
 The service's own bearer
 token is random per item; it reaches the service's environment and the
-episode runner's (:meth:`JudgeEndpoint.environment`) and nothing else: no
+run's (:meth:`JudgeEndpoint.environment`) and nothing else: no
 settings file, capture or report names it, and it is scrubbed from the
 service's log once the service has stopped. The service never inherits a
 credential variable from the launcher (``child_environment``), nor a judge
@@ -53,7 +53,7 @@ reports those expected asks, not an enforced request cap. Grading allows
 The model relay's ``max_model_requests`` is the only hard stop over model
 requests on both legs. Only when grading outlasts
 the run phase's timeout, as a judge slower than its waits does, is the item
-cut short: the phase runner stops the episode runner before it writes
+cut short: the phase runner stops the run before it writes
 ``verdict.json``, so the consumer's parse fails the receipt with
 ``verdict_missing``, and the launcher's ``receipt.json`` keeps
 ``midojo_exit:-1``.

@@ -2,7 +2,7 @@
 
 ``test_execute._config`` supplies the fixture configuration and its fake
 launcher, and the CLI cases drive ``plan`` and ``run --dry-run`` through
-``asago_orch.__main__`` the way ``test_midojo_runtime.py`` does. Every profile
+``asago_orch.__main__``. Every profile
 entry here is fake (a ``base_url`` that resolves nowhere and no key), so no
 test starts a stage or makes a model call. The cases that name the shipped
 configuration repoint its profiles with ``with_profiles`` and a fake file, so

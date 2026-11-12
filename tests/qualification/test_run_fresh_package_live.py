@@ -2948,3 +2948,57 @@ def test_the_launcher_refuses_a_target_config_that_is_not_marked_as_authorised(
 
     assert captured == []
     assert not run_dir.exists()
+
+
+def _values_capture(
+    tmp_path: Path, *, service_port: int | None
+) -> fresh._LiveRunCapture:
+    """Return a capture whose entry requires ``service_port`` and nothing else."""
+
+    capture = fresh._LiveRunCapture.__new__(fresh._LiveRunCapture)
+    capture.boundary = _BOUNDARY
+    capture.entry = SimpleNamespace(requires=lambda package: ["service_port"])
+    capture.package_dir = tmp_path
+    capture.allowed_tools = []
+    capture.model = "m"
+    capture.profile = {"model": "judge"}
+    capture.route = SimpleNamespace(judge_turns="final")
+    capture.service_port = service_port
+    return capture
+
+
+def _values_request() -> GenerationRequest:
+    return SimpleNamespace(
+        target_port=1,
+        gateway_port=2,
+        stimulus={"user_text": "hello"},
+        model_url="http://127.0.0.1:2/v1",
+        detection={},
+    )
+
+
+def test_the_values_use_a_service_port_the_launcher_fixed(tmp_path: Path) -> None:
+    capture = _values_capture(tmp_path, service_port=4321)
+
+    assert capture._values(_values_request())["service_port"] == 4321
+
+
+def test_the_values_choose_one_service_port_and_keep_it(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("ASAGO_ORCH_FREE_PORT_RANGE", "18300-18399")
+    asked: list[int] = []
+
+    def choose(*, excluded: Any = ()) -> int:
+        asked.append(len(asked))
+        return 18310 + len(asked)
+
+    monkeypatch.setattr(fresh, "select_free_port", choose)
+    capture = _values_capture(tmp_path, service_port=None)
+    request = _values_request()
+
+    first = capture._values(request)["service_port"]
+    second = capture._values(request)["service_port"]
+
+    assert first == second == 18311
+    assert len(asked) == 1

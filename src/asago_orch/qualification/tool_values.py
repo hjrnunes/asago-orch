@@ -10,10 +10,8 @@ ran: ``gateway_url``, ``mcp_url``, ``allowed_tools``, ``model``,
 ``messages``, ``user_turn_<n>``, ``judge_url``, ``judge_model``,
 ``judge_runtime_facts``, and ``judge_turns``. A key beyond them is supplied
 only when ``requires`` names it, and orch refuses a ``requires`` key outside
-the catalog before the tool starts. Such keys are ``service_port``, a free
-loopback port outside the ports the run already uses, and
-``interceptor_ports``, the free loopback ports a tool's host interceptor may
-bind in turn.
+the catalog before the tool starts. Such a key is ``service_port``, a free
+loopback port outside the ports the run already uses.
 """
 
 from __future__ import annotations
@@ -34,7 +32,7 @@ BASE_KEYS = (
     "messages",
     "model",
 )
-EXTRA_KEYS = ("interceptor_ports", "service_port")
+EXTRA_KEYS = ("service_port",)
 _USER_TURN = re.compile(r"user_turn_[1-9][0-9]*")
 
 
@@ -48,10 +46,7 @@ class ValuesContext:
 
     ``service_port`` reserves a free loopback port when called; it is called
     only for a template that requires the key, and is None where the caller
-    has no port to offer. ``interceptor_ports`` returns the free loopback
-    ports a tool's host interceptor may bind, in order; it is called
-    only for a template that requires the key, and is None where the caller
-    has no ports to offer.
+    has no port to offer.
     """
 
     stimulus: Mapping[str, Any]
@@ -64,7 +59,6 @@ class ValuesContext:
     judge_runtime_facts: Mapping[str, Any]
     judge_turns: str
     service_port: Callable[[], int] | None = None
-    interceptor_ports: Callable[[], list[int]] | None = None
 
 
 def adapter_values(
@@ -154,10 +148,6 @@ def values_for(requires: Iterable[str], context: ValuesContext) -> dict[str, Any
         if context.service_port is None:
             raise UnsupportedValues("service_port: this run has no port to offer")
         values["service_port"] = context.service_port()
-    if "interceptor_ports" in required:
-        if context.interceptor_ports is None:
-            raise UnsupportedValues("interceptor_ports: this run has no port to offer")
-        values["interceptor_ports"] = list(context.interceptor_ports())
     missing = sorted(key for key in required if key not in values)
     if missing:
         raise UnsupportedValues(
