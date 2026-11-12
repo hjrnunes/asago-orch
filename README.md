@@ -112,9 +112,9 @@ counts
 `comparison.json` compares the tools' verdicts per scenario (`agree`,
 `disagree`, `not_comparable`, `single_tool`, `no_verdict`) and never picks a
 winner. Unresolved scenarios have no package directory and are not executed.
-An execute output without `manifest.json` is the old single-tool layout,
-`stages/execute/output/<SCN-ID>/`, and still reads. See
-[Execute output](docs/qualification.md#execute-output).
+An execute output that holds item directories but no `manifest.json` is
+refused, and the message names its path and `asago-orch-execute-manifest-v1`.
+See [Execute output](docs/qualification.md#execute-output).
 `evaluate` is an in-process, gold-free stage that summarizes every package's
 execution, one entry per tool, the tools' comparison, and condition grounding
 in `stages/evaluate/output/evaluate.json` (`asago-orch-evaluate-v1`), and

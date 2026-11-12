@@ -367,9 +367,9 @@ item the summary does not cover (the stage stopped before writing it) is
 classified from its launcher files the way execute classifies a finished item
 (`run/receipts.py`, `classify`), so a run they show never started, such as a
 `port_in_use` receipt or a `preflight.json` rejection, reads as `failed` with
-that reason. A manifest also means the per-tool layout; an execute output without one is the
-old layout, one directory per scenario (`<SCN-ID>/`, a Garak item), and keeps
-reading without being rewritten.
+that reason. An execute output that holds item directories but no manifest is
+refused, and the message names its path and `asago-orch-execute-manifest-v1`;
+an empty output reads as no items.
 
 **The summary** (`asago-orch-execute-summary-v1`) has `target`, `tools`,
 `counts`, `counts_by_tool`, `failed_ids` and `items`. An item is one

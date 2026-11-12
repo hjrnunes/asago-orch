@@ -510,9 +510,8 @@ the evaluate stage's findings inventory names them, and score reads their rows
 again from the execute stage (see
 [The evaluate document](#the-evaluate-document)).
 
-The tools are those of the execute stage score reads: its `manifest.json`, or,
-for an old run without one, the tool of its receipts. They are not the run
-record's `--tool` selection, because a rescore reuses another run's execute
+The tools are those of the execute stage score reads: its `manifest.json`. They
+are not the run record's `--tool` selection, because a rescore reuses another run's execute
 stage. Every tool of the execute stage appears for every package, as
 `not_executed` when it has no result for it; a run without an execute output
 has no tools, so `executions` is empty and `comparison` is `no_verdict`.
