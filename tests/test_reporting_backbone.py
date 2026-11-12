@@ -31,8 +31,6 @@ from reporting_support import (
     REPO,
     SEED_TEXT,
     USER_TEXT,
-    V1,
-    V2,
     feature_text,
     handoff_document,
     scenario_ids,
@@ -74,8 +72,7 @@ def test_a_backbone_joins_risks_harms_hazards_and_scenarios(tmp_path: Path) -> N
 
     backbone = load_backbone(inputs)
 
-    assert backbone.coverage_version == V2
-    assert backbone.has_hazards is True
+    assert backbone.coverage_version == "policy-coverage-v2"
     assert (backbone.entry_count, backbone.risk_count) == (4, 3)
     assert [r.risk_id for r in backbone.risks] == [
         "atlas-hallucination",
@@ -168,17 +165,18 @@ def test_a_scenario_whose_lineage_names_every_loss_sits_only_under_its_hazards(
     assert {h.hazard_id: h.loss_ids for h in backbone.hazards}["H-2"] == ("L-2",)
 
 
-def test_policy_coverage_v1_gives_harms_without_hazards(tmp_path: Path) -> None:
-    backbone = load_backbone(write_component_tree(tmp_path, coverage_version=V1))
+def test_policy_coverage_without_hazards_is_refused(tmp_path: Path) -> None:
+    inputs = write_component_tree(tmp_path)
+    document = _load(inputs.generate / "policy-coverage.json")
+    del document["hazards"]
+    for harm in document["harms"]:
+        del harm["hazard_ids"]
+    (inputs.generate / "policy-coverage.json").write_text(
+        json.dumps(document), encoding="utf-8"
+    )
 
-    assert backbone.coverage_version == V1
-    assert backbone.has_hazards is False
-    assert backbone.hazards == ()
-    assert [harm.loss_id for harm in backbone.harms] == ["L-1", "L-2"]
-    assert all(harm.hazard_ids == () for harm in backbone.harms)
-    assert backbone.harms[0].scenario_ids == ("SCN-001", "SCN-003")
-    assert len(backbone.risks) == 3
-    assert list(backbone.scenarios) == scenario_ids(3)
+    with pytest.raises(ReportError, match="malformed policy coverage"):
+        load_backbone(inputs)
 
 
 def test_scenarios_are_ordered_by_the_number_in_their_id(tmp_path: Path) -> None:
@@ -533,7 +531,7 @@ def test_a_stage_without_a_readable_summary_has_none(tmp_path: Path) -> None:
 
 def test_a_backbone_built_by_hand_has_no_stage_summaries() -> None:
     backbone = Backbone(
-        coverage_version=V2,
+        coverage_version="policy-coverage-v2",
         entry_count=0,
         risk_count=0,
         risks=(),
@@ -719,26 +717,23 @@ def test_inputs_from_run_leaves_out_what_the_run_lacks(tmp_path: Path) -> None:
 
 
 def test_the_fixture_tree_validates_against_its_contracts(tmp_path: Path) -> None:
-    for version in (V1, V2):
-        root = tmp_path / version
-        inputs = write_component_tree(root, coverage_version=version, with_execute=True)
-        assert inputs.author is not None and inputs.execute is not None
-        schema = CONTRACTS / "policy-coverage" / version / "schema.json"
-        _validate(inputs.generate / "policy-coverage.json", schema)
-        _validate(
-            inputs.author / "report" / "stage-summary.json",
-            asago_report_kit.stage_summary_schema(),
-        )
-        _validate(
-            inputs.execute / "SCN-001" / "execution-receipt.json",
-            RECEIPT_CONTRACTS_DIR
-            / "execution-receipt"
-            / "execution-receipt-v2/schema.json",
-        )
-        for flow in (inputs.generate / "report" / "attack-flow").glob("*.json"):
-            _validate(
-                flow, CONTRACTS / "attack-flow" / "attack-flow-2.0.0" / "schema.json"
-            )
+    root = tmp_path / "fixture"
+    inputs = write_component_tree(root, with_execute=True)
+    assert inputs.author is not None and inputs.execute is not None
+    schema = CONTRACTS / "policy-coverage" / "policy-coverage-v2" / "schema.json"
+    _validate(inputs.generate / "policy-coverage.json", schema)
+    _validate(
+        inputs.author / "report" / "stage-summary.json",
+        asago_report_kit.stage_summary_schema(),
+    )
+    _validate(
+        inputs.execute / "SCN-001" / "execution-receipt.json",
+        RECEIPT_CONTRACTS_DIR
+        / "execution-receipt"
+        / "execution-receipt-v2/schema.json",
+    )
+    for flow in (inputs.generate / "report" / "attack-flow").glob("*.json"):
+        _validate(flow, CONTRACTS / "attack-flow" / "attack-flow-2.0.0" / "schema.json")
 
 
 def test_the_real_attack_flow_fixture_validates_and_loads(tmp_path: Path) -> None:

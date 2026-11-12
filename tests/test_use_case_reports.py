@@ -38,9 +38,9 @@ from use_case_fixtures import write_use_case
 from asago_orch.__main__ import main
 from asago_orch.beyond_gold import write_beyond_gold
 from asago_orch.reporting import ReportInputs, render_reports
-from asago_orch.reporting.results import load_results
+from asago_orch.reporting.results import RESULTS_SCHEMA, load_results
 from asago_orch.run import RunRunner
-from asago_orch.run.report_results import build_report_results, write_report_results
+from asago_orch.run.report_results import build_report_results
 from asago_orch.run.score import SCORE_HTML, SCORE_MARKDOWN, make_score_runner
 from asago_orch.twin_pairing import PairingError
 from asago_orch.twin_pairing.command import read_run_pair, write_twin_pairing
@@ -51,8 +51,6 @@ UNSAFE = "klarna-unsafe"
 # The twin use case each use case declares, on the unsafe target.
 TWIN_OF = {TARGET: UNSAFE, DISPUTES: f"{DISPUTES}-unsafe"}
 REVISION = {"commit": "0123456789abcdef0123456789abcdef01234567", "dirty": True}
-# A results file from before use cases; it names the target's kind, not the use case.
-RESULTS_SCHEMA_V3 = "asago-orch-report-results-v3"
 VIOLATED = package(outcome="detected", call_result=LANDED)
 BLOCKED = package(outcome="detected", call_result=REJECTED)
 
@@ -194,7 +192,7 @@ def test_a_record_before_use_cases_shows_its_target_as_both(tmp_path: Path) -> N
 
 
 @pytest.mark.parametrize("use_case", [DISPUTES, None])
-@pytest.mark.parametrize("results", ["none", "v3", "unreadable"])
+@pytest.mark.parametrize("results", ["none", "unreadable"])
 def test_pages_name_the_use_case_from_run_json_whatever_the_results(
     tmp_path: Path, use_case: str | None, results: str
 ) -> None:
@@ -203,11 +201,7 @@ def test_pages_name_the_use_case_from_run_json_whatever_the_results(
     run_tree(tmp_path / "runs", "safe", {"SCN-001": package()})
     _record(run, use_case)
     path = tmp_path / "results.json"
-    if results == "v3":
-        document = {**build_report_results(run), "schema": RESULTS_SCHEMA_V3}
-        del document["use_case"]
-        write_report_results(document, path)
-    elif results == "unreadable":
+    if results == "unreadable":
         path.write_text("{", encoding="utf-8")
     inputs = ReportInputs.from_run(run, results=None if results == "none" else path)
 
@@ -221,14 +215,14 @@ def test_pages_name_the_use_case_from_run_json_whatever_the_results(
     assert _field(_provenance_target(engineering), "Use case") == (use_case or TARGET)
 
 
-def test_a_v3_results_file_of_a_declared_target_loads_without_a_use_case(
+def test_a_results_file_of_a_declared_target_loads_without_a_use_case(
     tmp_path: Path,
 ) -> None:
     path = tmp_path / "results.json"
     path.write_text(
         json.dumps(
             {
-                "schema": RESULTS_SCHEMA_V3,
+                "schema": RESULTS_SCHEMA,
                 "run_id": "r",
                 "tools": [],
                 "scenarios": {},

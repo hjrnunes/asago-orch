@@ -77,14 +77,10 @@ def placements(
     """Return a lookup from a scenario id to its harms and hazards.
 
     A scenario sits under the hazards whose ``scenario_ids`` list it, and under
-    those hazards' harms. A run without hazards puts it under the harms that
-    list it.
+    those hazards' harms.
     """
 
     def place(scenario_id: str) -> tuple[list[Harm], list[Hazard]]:
-        if not backbone.has_hazards:
-            harms = [h for h in backbone.harms if scenario_id in h.scenario_ids]
-            return sorted(harms, key=lambda h: natural_key(h.loss_id)), []
         hazards = [h for h in backbone.hazards if scenario_id in h.scenario_ids]
         named = {h.hazard_id for h in hazards}
         harms = [h for h in backbone.harms if named.intersection(h.hazard_ids)]
@@ -204,10 +200,9 @@ def _row(context: _Context, scenario: Scenario) -> Row:
         Markup(f'<a href="#{kit.esc(sid)}">{kit.esc(sid)}</a>') if anchored else sid,
         _kind_cell(scenario.kind),
         _harm_cell(harms),
+        _hazard_cell(hazards),
+        _deduplication_cell(scenario),
     ]
-    if backbone.has_hazards:
-        cells.append(_hazard_cell(hazards))
-    cells.append(_deduplication_cell(scenario))
     facets = {"kind": scenario.kind or NONE}
     if context.has_author:
         item = backbone.authoring.get(sid)
@@ -241,9 +236,7 @@ def _twin_cell(cell: str | None) -> Markup:
 
 
 def _columns(backbone: Backbone, results: RunResults | None) -> list[Column]:
-    columns = [Column("Id"), Column("Kind"), Column("Harm")]
-    if backbone.has_hazards:
-        columns.append(Column("Hazard"))
+    columns = [Column("Id"), Column("Kind"), Column("Harm"), Column("Hazard")]
     columns += [Column("Deduplication"), Column("Authoring"), Column("Tools")]
     if results is not None:
         columns.append(Column("Execution"))

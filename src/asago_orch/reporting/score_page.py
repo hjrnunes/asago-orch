@@ -417,21 +417,12 @@ def _upstream(
 ) -> tuple[list[MapColumn], list[MapLink], list[str]]:
     """Return the harms and hazards columns, the links down to the scenarios, and ids.
 
-    The hazards column is there only when the coverage names hazards. The ids
-    are the scenarios the links reach, in the order the scenarios column lists
-    them: under the hazards in the order of the harms that reach them, then by
-    natural id.
+    The ids are the scenarios the links reach, in the order the scenarios
+    column lists them: under the hazards in the order of the harms that reach
+    them, then by natural id.
     """
 
     columns = [MapColumn("harms", "Harms", _harm_nodes(views))]
-    if not backbone.has_hazards:
-        ids = [sid for view in views for sid in view.tests]
-        links = [
-            MapLink(view.anchor, anchor_id("scenario", sid))
-            for view in views
-            for sid in view.tests
-        ]
-        return columns, links, ids
     hazards: dict[str, Hazard] = {}
     for view in views:
         for hazard in view.hazards:
@@ -459,7 +450,7 @@ def gold_map(
 ) -> Markup:
     """Return the map of *score*'s gold cases on the *backbone*.
 
-    The columns read harms, hazards (when the coverage names them), scenarios
+    The columns read harms, hazards, scenarios
     and gold cases. A scenario has one node, whatever number of harms or
     hazards name it. A recovered case is linked from every scenario that
     matches it. A missed case is linked from its related scenarios and its node

@@ -14,12 +14,11 @@ from typing import Any
 
 import asago_report_kit as kit
 import pytest
-from reporting_support import V1, scenario_result, write_component_tree
+from reporting_support import scenario_result, write_component_tree
 
 from asago_orch.reporting import Backbone, RunResults, load_backbone
 from asago_orch.reporting.model import (
-    POLICY_COVERAGE_V1,
-    POLICY_COVERAGE_V2,
+    COVERAGE_VERSION,
     Bundle,
     Harm,
     Hazard,
@@ -123,21 +122,21 @@ def _package(scenario_id: str) -> Package:
 def _backbone(
     *,
     harms: Sequence[Harm],
-    hazards: Sequence[Hazard] | None = None,
+    hazards: Sequence[Hazard] = (),
     risks: Sequence[Risk] = (),
     scenarios: Sequence[str] = (),
     kinds: Mapping[str, str] | None = None,
     packaged: Sequence[str] = (),
     tools: Mapping[str, Sequence[str]] | None = None,
 ) -> Backbone:
-    """Return a backbone; *hazards* None means coverage without hazards.
+    """Return a backbone.
 
     *tools* maps a scenario id to the tools that compiled a bundle for it.
     """
 
     kinds = kinds or {}
     return Backbone(
-        coverage_version=POLICY_COVERAGE_V1 if hazards is None else POLICY_COVERAGE_V2,
+        coverage_version=COVERAGE_VERSION,
         entry_count=len(risks),
         risk_count=len(risks),
         risks=tuple(risks),
@@ -251,16 +250,26 @@ def test_harm_cards_order_by_policy_risks_then_tests_then_id() -> None:
     backbone = _backbone(
         risks=risks,
         harms=[
-            _harm("L-10", risks=["r1"], scenarios=["SCN-001"]),
-            _harm("L-9", risks=["r1"], scenarios=["SCN-001"]),
-            _harm("L-2", risks=["r1"], scenarios=["SCN-001", "SCN-002", "SCN-003"]),
+            _harm("L-10", risks=["r1"], scenarios=["SCN-001"], hazards=["H-1"]),
+            _harm("L-9", risks=["r1"], scenarios=["SCN-001"], hazards=["H-1"]),
+            _harm(
+                "L-2",
+                risks=["r1"],
+                scenarios=["SCN-001", "SCN-002", "SCN-003"],
+                hazards=["H-1"],
+            ),
             _harm("L-3", risks=["r1", "r2"]),
             # A harm may cite a risk by any id it merged; two ids of one risk are
             # one policy risk.
-            _harm("L-4", risks=["r1-old", "r2"], scenarios=["SCN-001"]),
-            _harm("L-5", risks=["r1-old", "r1"], scenarios=["SCN-001"]),
+            _harm(
+                "L-4", risks=["r1-old", "r2"], scenarios=["SCN-001"], hazards=["H-1"]
+            ),
+            _harm(
+                "L-5", risks=["r1-old", "r1"], scenarios=["SCN-001"], hazards=["H-1"]
+            ),
             _harm("L-1", provenance="use_case", scenarios=["SCN-001"] * 2),
         ],
+        hazards=[_hazard("H-1", scenarios=["SCN-001"])],
     )
 
     html = harm_cards(backbone, audience="end user", test_href=_href)
@@ -326,51 +335,11 @@ def test_the_first_three_tests_are_open_and_the_rest_sit_behind_show_more(
         assert f'href="tests/{sid}.html"' in after
 
 
-def test_older_coverage_lists_tests_directly_and_says_why(tmp_path: Path) -> None:
-    backbone = _tree(tmp_path, coverage_version=V1, scenarios=6)
-    assert not backbone.has_hazards
-
-    html = harm_cards(backbone, audience="end user", test_href=_href)
-
-    card = _card(html, "L-1")
-    assert "predates hazards" in card
-    assert "How it can happen" not in html
-    assert 'id="hazard-' not in html
-    # The harm's own scenarios are listed under it.
-    for sid in ("SCN-001", "SCN-003", "SCN-005"):
-        assert f'href="tests/{sid}.html"' in card
-    assert "SCN-002" not in card
-    # Folding applies to the direct list as well.
-    harm = _harm("L-1", scenarios=[f"SCN-{n:03d}" for n in range(1, 8)])
-    long = harm_cards(
-        _backbone(harms=[harm], scenarios=list(harm.scenario_ids)),
-        audience="end user",
-        test_href=_href,
-    )
-    assert "Show 4 more" in long
-
-
-def test_the_map_omits_the_hazard_column_without_hazards(tmp_path: Path) -> None:
-    older = _tree(tmp_path / "older", coverage_version=V1, scenarios=4)
+def test_the_map_names_each_column_of_the_coverage(tmp_path: Path) -> None:
     current = _tree(tmp_path / "current", scenarios=4)
 
-    without = backbone_map(older, audience="end user")
     with_hazards = backbone_map(current, audience="end user")
 
-    assert _columns(without) == [
-        "Your policy risks",
-        "Harms",
-        "Tests",
-        "Tools that run them",
-    ]
-    assert "How it can happen" not in without
-    assert not [node for node in _nodes(without) if node.startswith("hazard-")]
-    # The tests column holds one node per harm, joined from the harm itself.
-    assert [n for n in _nodes(without) if n.startswith("tests-")] == [
-        "tests-L-1",
-        "tests-L-2",
-    ]
-    assert _links(without)["L-1 Customers lose money"] == ["2 written · 1 runnable"]
     assert _columns(with_hazards)[:3] == [
         "Your policy risks",
         "Harms",

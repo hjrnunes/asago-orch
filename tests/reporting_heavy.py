@@ -694,38 +694,6 @@ def _with_ap3_garak_bundles(inputs: ReportInputs, ids: list[str]) -> None:
             _json(inputs.adapt / "garak" / sid / name, document)
 
 
-# One scenario in five also sits under a second hazard in a v1 run's Attack Flow
-# files (AP3 g1 airbnb draws 84 branches for 75 scenarios; one in five errs heavy).
-V1_SHARED_EVERY = 5
-
-
-def write_heavy_v1_run(root: Path, *, scenarios: int = 100) -> ReportInputs:
-    """Write the heavy run with policy coverage v1, as the saved g1 runs have.
-
-    v1 names no hazard, so the engineering report draws each Attack Flow file in
-    its own section and every scenario trace draws the branch of each file that
-    holds the scenario. One scenario in five is in two files. Its OWASP tags use
-    the scheme v1 knows, owasp-llm-2.0.
-    """
-
-    inputs = write_heavy_run(root, scenarios=scenarios)
-    _write_attack_flows(inputs.generate, scenario_ids(scenarios), V1_SHARED_EVERY)
-    path = inputs.generate / "policy-coverage.json"
-    coverage = json.loads(path.read_text(encoding="utf-8"))
-    coverage["schema_version"] = "policy-coverage-v1"
-    del coverage["hazards"]
-    for harm in coverage["harms"]:
-        del harm["hazard_ids"]
-    # v1 predates the edition-named schemes: its OWASP tags are owasp-llm-2.0.
-    for risk in coverage["risks"]:
-        for tag in risk["tags"]:
-            if tag["scheme"] == "owasp-llm-2026":
-                tag["scheme"] = "owasp-llm-2.0"
-                tag["label"] = tag["label"].replace(":2026", "")
-    _json(path, coverage)
-    return inputs
-
-
 def write_heavy_run(root: Path, *, scenarios: int = 100) -> ReportInputs:
     """Write the heavy run under *root* and return its inputs (no results file yet)."""
 

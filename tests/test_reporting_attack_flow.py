@@ -10,7 +10,6 @@ from __future__ import annotations
 
 import copy
 import dataclasses
-import html
 import json
 import re
 from collections.abc import Iterator
@@ -22,7 +21,6 @@ import pytest
 from asago_report_kit import DiagramNode
 from reporting_support import (
     REAL_ATTACK_FLOW,
-    V1,
     FlowScenario,
     attack_flow_bundle,
     write_component_tree,
@@ -639,180 +637,8 @@ def test_a_hundred_scenarios_with_trees_stay_within_the_budget(tmp_path: Path) -
     kit.check_offline(page)
 
 
-# --- a run whose coverage predates hazards (policy-coverage v1) ----------------------
-
-
-def _section(page: str, section_id: str) -> str:
-    start = page.index(f'<section id="{section_id}">')
-    return page[start : page.index("</section>", start)]
-
-
-def _v1_inputs(tmp_path: Path, **options: Any) -> Any:
-    options.setdefault("scenarios", 4)
-    return write_component_tree(tmp_path, coverage_version=V1, **options)
-
-
-def _write_flow(inputs: Any, hazard_id: str, *scenario_ids: str) -> dict[str, Any]:
-    bundle = attack_flow_bundle(
-        hazard_id,
-        f"Hazard {hazard_id} in words.",
-        [FlowScenario(sid, f"{sid} again") for sid in scenario_ids],
-    )
-    path = inputs.generate / "report" / "attack-flow" / f"{hazard_id}.json"
-    path.write_text(json.dumps(bundle), encoding="utf-8")
-    return bundle
-
-
-def test_a_v1_run_draws_each_attack_flow_file_after_the_harm_cards(
-    tmp_path: Path,
-) -> None:
-    inputs = _v1_inputs(tmp_path)
-    _write_flow(inputs, "H-10", "SCN-003")
-    backbone = load_backbone(inputs)
-
-    page = _page(backbone)
-    section = _section(page, "attack-trees")
-
-    sections = re.findall(r'<section id="([^"]+)">', page)
-    assert sections.index("attack-trees") == sections.index("harms") + 1
-    assert "<h2>Attack trees</h2>" in section
-    # One figure per file, in natural order of the hazard id, each with its file.
-    figures = re.findall(r'<figure class="dg" id="tree-([^"]+)"', section)
-    assert figures == ["H-1", "H-2", "H-10"]
-    for hazard_id in figures:
-        assert f'data-filename="{hazard_id}.json">Save Attack Flow file' in section
-        embedded = re.search(
-            rf'<script type="application/json" id="emb-{hazard_id}.json">(.*?)'
-            "</script>",
-            section,
-            re.DOTALL,
-        )
-        assert embedded is not None
-        assert json.loads(embedded[1]) == backbone.attack_flow(hazard_id)
-    # Each tree is titled with its root's label.
-    titles = [
-        html.unescape(title)
-        for title in re.findall(
-            r'<details id="attack-[^"]+"[^>]*><summary>(.*?)<', section
-        )
-    ]
-    assert titles == [
-        "H-1: The assistant refunds an order that is not the customer's.",
-        "H-2: The assistant skips the human handover.",
-        "H-10: Hazard H-10 in words.",
-    ]
-    assert "predates hazards" in section and "per Attack Flow file" in section
-    kit.check_offline(page)
-
-
-def test_a_v1_harm_card_says_where_the_trees_are_and_the_summary_shows_none(
-    tmp_path: Path,
-) -> None:
-    backbone = load_backbone(_v1_inputs(tmp_path))
-
-    page = _page(backbone)
-    summary = render_summary(backbone, None, identity=[])
-
-    cards = _section(page, "harms")
-    assert "predates hazards" in cards
-    assert '<a href="#attack-trees">' in cards
-    assert "per Attack Flow file" in cards
-    assert '<section id="attack-trees">' not in summary
-    for words in ('<figure class="dg"', "Attack Flow", "attack tree", "Attack tree"):
-        assert words not in summary
-
-
-def test_a_v1_trace_finds_its_branch_in_the_file_that_holds_it(
-    tmp_path: Path,
-) -> None:
-    backbone = load_backbone(_v1_inputs(tmp_path))
-
-    first = _tree_part(_trace(backbone, "SCN-001"))
-    second = _tree_part(_trace(backbone, "SCN-002"))
-
-    assert re.findall(r'<figure class="dg" id="([^"]+)"', first) == [
-        "branch-SCN-001-H-1"
-    ]
-    assert re.findall(r'<figure class="dg" id="([^"]+)"', second) == [
-        "branch-SCN-002-H-2"
-    ]
-    assert "SCN-001: A customer asks for refund 1" in first
-    assert "SCN-002" not in first
-    # No hazard-to-harm link is derived: the lineage names no hazard.
-    lineage = _trace(backbone, "SCN-001").split('data-part="narrative"')[0]
-    assert "Hazard" not in lineage
-
-
-def test_a_v1_trace_draws_one_branch_per_file_that_holds_the_scenario(
-    tmp_path: Path,
-) -> None:
-    inputs = _v1_inputs(tmp_path)
-    _write_flow(inputs, "H-10", "SCN-001")
-    backbone = load_backbone(inputs)
-
-    part = _tree_part(_trace(backbone, "SCN-001"))
-
-    assert re.findall(r'<figure class="dg" id="([^"]+)"', part) == [
-        "branch-SCN-001-H-1",
-        "branch-SCN-001-H-10",
-    ]
-    assert part.index('<span class="nid">H-1</span>') < part.index(
-        '<span class="nid">H-10</span>'
-    )
-    page = _page(backbone)
-    ids = re.findall(r' id="([^"]+)"', page)
-    assert len(ids) == len(set(ids))
-
-
-def test_a_v1_trace_says_when_no_file_holds_the_scenario(tmp_path: Path) -> None:
-    inputs = _v1_inputs(tmp_path)
-    _write_flow(inputs, "H-1", "SCN-003")
-    backbone = load_backbone(inputs)
-
-    part = _tree_part(_trace(backbone, "SCN-001"))
-
-    assert "SCN-001 is in no Attack Flow file of this run." in part
-    assert '<svg class="dg-svg"' not in part
-
-
-def test_a_v1_file_that_cannot_be_drawn_is_a_note_for_that_file_only(
-    tmp_path: Path,
-) -> None:
-    inputs = _v1_inputs(tmp_path)
-    path = inputs.generate / "report" / "attack-flow" / "H-1.json"
-    bundle = json.loads(path.read_text(encoding="utf-8"))
-    _object(bundle, "SCN-001:")["effect_refs"] = [MISSING]
-    path.write_text(json.dumps(bundle), encoding="utf-8")
-
-    page = _page(load_backbone(inputs))
-    section = _section(page, "attack-trees")
-
-    assert "The Attack Flow file H-1.json could not be drawn" in section
-    assert MISSING in section
-    assert 'id="tree-H-1"' not in page
-    assert 'id="tree-H-2"' in section
-    kit.check_offline(page)
-
-
-def test_a_v1_run_without_attack_flow_files_says_nothing_about_trees(
-    tmp_path: Path,
-) -> None:
-    backbone = load_backbone(_v1_inputs(tmp_path, with_attack_flow=False))
-
-    page = _page(backbone)
-
-    assert '<section id="attack-trees">' not in page
-    assert '<figure class="dg"' not in page
-    assert 'data-part="attack-tree"' not in page
-    # Only the note about the missing layer mentions the files.
-    main = page[page.index("<main>") : page.index("</main>")]
-    text = re.sub(r'<ul class="layers">.*?</ul>', "", main, flags=re.DOTALL)
-    assert "tree" not in re.sub(r"<[^>]+>", " ", text).lower()
-    assert "predates hazards" in _section(page, "harms")
-
-
 def _bare_backbone(*, hazards: tuple[Hazard, ...], flows: dict[str, Any]) -> Backbone:
-    from asago_orch.reporting.model import POLICY_COVERAGE_V2, Scenario
+    from asago_orch.reporting.model import COVERAGE_VERSION, Scenario
 
     scenario = Scenario(
         scenario_id="SCN-001",
@@ -825,7 +651,7 @@ def _bare_backbone(*, hazards: tuple[Hazard, ...], flows: dict[str, Any]) -> Bac
         handoff={},
     )
     return Backbone(
-        coverage_version=POLICY_COVERAGE_V2,
+        coverage_version=COVERAGE_VERSION,
         entry_count=0,
         risk_count=0,
         risks=(),

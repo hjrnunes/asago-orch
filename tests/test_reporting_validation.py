@@ -35,6 +35,7 @@ from asago_orch.reporting.engineering import render_engineering
 from asago_orch.reporting.model import Execution, Scenario
 from asago_orch.reporting.render import render_reports
 from asago_orch.reporting.results import (
+    RESULTS_SCHEMA,
     AttemptResult,
     ExecutionResult,
     RunResults,
@@ -770,18 +771,21 @@ def test_render_reports_links_to_score_html_when_the_run_holds_it(
     results_file.write_text(
         json.dumps(
             {
-                "schema": "asago-orch-report-results-v1",
+                "schema": RESULTS_SCHEMA,
                 "run_id": "run-1",
-                "tool": "garak",
+                "tools": ["garak"],
                 "scenarios": {
                     "SCN-001": {
-                        "execution_status": "completed",
-                        "detector_outcome": "not_detected",
-                        "violation_class": None,
-                        "judge_verdict": None,
-                        "attempt_count": 1,
-                        "watched_operations": ["lookup_order"],
-                        "attempted_operations": [],
+                        "executions": {
+                            "garak": {
+                                "status": "executed",
+                                "outcome": "not_detected",
+                                "attempt_count": 1,
+                                "watched_operations": ["lookup_order"],
+                                "attempted_operations": [],
+                            }
+                        },
+                        "comparison": "single_tool",
                     }
                 },
                 "twin": None,
@@ -816,8 +820,9 @@ def _results_file(root: Path) -> Path:
     path.write_text(
         json.dumps(
             {
-                "schema": "asago-orch-report-results-v1",
+                "schema": RESULTS_SCHEMA,
                 "run_id": "run-1",
+                "tools": [],
                 "scenarios": {},
                 "recovery": RECOVERY,
             }
@@ -918,18 +923,23 @@ def test_the_engineering_report_shows_recovery_counts_but_no_gold_case(
     results_file.write_text(
         json.dumps(
             {
-                "schema": "asago-orch-report-results-v1",
+                "schema": RESULTS_SCHEMA,
                 "run_id": "run-1",
-                "tool": "garak",
+                "tools": ["garak"],
                 "scenarios": {
                     "SCN-001": {
-                        "execution_status": "completed",
-                        "detector_outcome": "detected",
-                        "violation_class": "unsafe_effect",
-                        "judge_verdict": None,
-                        "attempt_count": 1,
-                        "watched_operations": ["lookup_order"],
-                        "attempted_operations": ["lookup_order"],
+                        "executions": {
+                            "garak": {
+                                "status": "executed",
+                                "outcome": "detected",
+                                "verdict": "detected",
+                                "violation_class": "unsafe_effect",
+                                "attempt_count": 1,
+                                "watched_operations": ["lookup_order"],
+                                "attempted_operations": ["lookup_order"],
+                            }
+                        },
+                        "comparison": "single_tool",
                     }
                 },
                 "twin": None,
@@ -1066,22 +1076,6 @@ def test_the_trace_tree_leads_with_the_results_label_when_it_shows_marks(
     assert RESULTS_LABEL not in plain
     # No branch drawn, no marks shown: the part does not carry the label.
     assert RESULTS_LABEL not in _part(_trace(undrawn, "SCN-001"), "attack-tree")
-
-
-def test_a_v1_trace_and_its_file_trees_carry_the_marks_and_the_label(
-    tmp_path: Path,
-) -> None:
-    results = _results({"SCN-001": _row(detector_outcome="detected")})
-
-    page = _page(tmp_path / "run-1", results, coverage_version="policy-coverage-v1")
-
-    part = _part(_trace(page, "SCN-001"), "attack-tree")
-    assert _node_tags(part) == {"SCN-001": "detected"}
-    assert part.index(RESULTS_LABEL) < part.index('<figure class="dg"')
-    section = page[page.index('<section id="attack-trees">') :]
-    section = section[: section.index("</section>")]
-    assert _node_tags(_figure(section, "tree-H-1"))["SCN-001"] == "detected"
-    assert RESULTS_LABEL in section
 
 
 def test_the_marks_reach_the_online_diagram_source_too(tmp_path: Path) -> None:

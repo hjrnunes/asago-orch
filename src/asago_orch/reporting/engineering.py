@@ -7,9 +7,8 @@ and a validation summary when the run has results: executed scenarios by
 result, the twin cells, the recovery counts per class and a link to the gold
 report, and the execute stage's model spend per role when it recorded one. L2
 holds the scenario table and the harm cards, whose hazards carry their attack
-trees and a button that saves each hazard's Attack Flow file; a run whose
-coverage predates hazards draws its trees per Attack Flow file in a section
-after the cards. L3 holds one trace per scenario, from its policy risk
+trees and a button that saves each hazard's Attack Flow file. L3 holds one
+trace per scenario, from its policy risk
 to its package, with the scenario's branch of the attack tree and, with
 results, how running it went. A page built from a run record ends with the
 run's diagnostics and provenance, folded.
@@ -37,10 +36,8 @@ from asago_orch.reporting.results import RunResults
 from asago_orch.reporting.styles import PAGE_CSS
 from asago_orch.reporting.views import backbone_map, harm_cards
 from asago_orch.reporting.views.backbone import (
-    ATTACK_TREES,
     RESULTS_LABEL,
     count_noun,
-    file_trees,
     noun_form,
 )
 from asago_orch.reporting.views.funnels import (
@@ -110,7 +107,6 @@ def render_engineering(
             _model_spend(backbone.model_spend),
             _scenarios(backbone, results),
             _harms(backbone, results),
-            _attack_trees(backbone, results),
             _traces(backbone, results, in_run=in_run),
             _provenance(run),
         ],
@@ -314,20 +310,6 @@ def _harms(backbone: Backbone, results: RunResults | None) -> Markup:
                 else None
             ),
         ),
-    )
-
-
-def _attack_trees(backbone: Backbone, results: RunResults | None) -> Markup:
-    """Return each Attack Flow file's tree when no harm card can hold it."""
-
-    body = file_trees(backbone, results)
-    if not body:
-        return Markup("")
-    return kit.section(
-        ATTACK_TREES,
-        "Attack trees",
-        "How can each hazard come about, and which scenarios reach it?",
-        body,
     )
 
 

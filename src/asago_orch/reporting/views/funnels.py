@@ -28,7 +28,7 @@ from asago_report_kit import Drop, FunnelStep, Markup
 
 from asago_orch.reporting.layers import AUTHOR, missing_layers
 from asago_orch.reporting.model import Backbone, Scenario
-from asago_orch.reporting.results import UNNAMED_TOOL, RunResults
+from asago_orch.reporting.results import RunResults
 from asago_orch.reporting.views.backbone import tool_name
 from asago_orch.reporting.views.outcomes import reached_outcome
 
@@ -274,20 +274,12 @@ def _ran_by(
     """Return whether *tool* ran a scenario; None if, of several, it ran nothing.
 
     A tool ran a scenario when it reached a detector outcome
-    (``outcomes.reached_outcome``).
-
-    An execution names the tool whose receipt it reads. One from a file that
-    predates that field belongs to the run's tool when the run had one tool;
-    with several, it is nobody's, since nothing says which tool wrote it.
+    (``outcomes.reached_outcome``). An execution names the tool whose receipt
+    it reads.
     """
 
-    owns_unnamed = not several or results.tools == (tool,)
-
     def ran(scenario_id: str) -> bool:
-        reached = _reached(results, scenario_id)
-        return reached.get(tool, False) or (
-            owns_unnamed and reached.get(UNNAMED_TOOL, False)
-        )
+        return _reached(results, scenario_id).get(tool, False)
 
     if several and not any(ran(sid) for sid in results.scenarios):
         return None

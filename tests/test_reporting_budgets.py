@@ -13,17 +13,12 @@ engineering
     AP3 klarna                  478,469 B  12.6 KB per scenario
     AP3 airbnb                1,082,003 B  14.4 KB per scenario
     this fixture              3,271,288 B  32.7 KB per scenario
-engineering, policy coverage v1 (each Attack Flow file drawn in its own section)
-    AP3 g1 airbnb (75)        2,622,517 B  35.0 KB per scenario
-    the v1 fixture (100)      3,616,725 B  36.2 KB per scenario
 
 It has paragraph narratives, packages for three scenarios in four (seeded notes,
 history messages, examples and explanations), Attack Flow files for ten hazards,
-AP3-shaped Garak bundles, and policy coverage v2 as large as the airbnb one (115
-risks, nine harms, control lists of up to 78). The v1 fixture is the same run
-with its coverage as v1 and one scenario in five in two Attack Flow files
-(``reporting_heavy.write_heavy_v1_run``). The budgets leave 1.6 times
-(summary), 1.5 times (engineering) and 1.4 times (v1 engineering) headroom.
+AP3-shaped Garak bundles, and policy coverage as large as the airbnb one (115
+risks, nine harms, control lists of up to 78). The budgets leave 1.6 times
+(summary) and 1.5 times (engineering) headroom.
 
 A report that outgrows its budget is a finding to report, not a limit to raise.
 """
@@ -43,13 +38,10 @@ from reporting_heavy import (
     LONG_LIST,
     RISK_CARD_HARMS,
     write_heavy_run,
-    write_heavy_v1_run,
 )
 from reporting_support import (
     HAZARDS,
     REPO,
-    V1,
-    V2,
     hazard_of,
     scenario_ids,
     write_component_tree,
@@ -96,7 +88,7 @@ def rendered(tmp_path_factory: pytest.TempPathFactory) -> Rendered:
     inputs = write_heavy_run(root, scenarios=SCENARIOS)
     _validate(
         inputs.generate / "policy-coverage.json",
-        CONTRACTS / "policy-coverage" / V2 / "schema.json",
+        CONTRACTS / "policy-coverage" / "policy-coverage-v2" / "schema.json",
     )
     for flow in sorted((inputs.generate / "report" / "attack-flow").glob("*.json")):
         _validate(flow, CONTRACTS / "attack-flow" / "attack-flow-2.0.0" / "schema.json")
@@ -149,56 +141,6 @@ def test_the_engineering_report_fits_its_budget_at_100_scenarios(
     rendered: Rendered,
 ) -> None:
     assert len(rendered.engineering.encode("utf-8")) <= ENGINEERING_BUDGET
-
-
-# --- a v1 run: no hazard layer, so each Attack Flow file draws on its own ------------
-
-# The saved v1 engineering page per scenario (AP3 g1 airbnb, 75 scenarios: 2,622,517
-# B with its ten trees in their own section and a branch in every trace).
-V1_ENGINEERING_BYTES_PER_SCENARIO = 34_970
-
-
-@pytest.fixture(scope="module")
-def v1_engineering(tmp_path_factory: pytest.TempPathFactory) -> str:
-    """Render the engineering page of the heavy run with its coverage as v1."""
-
-    root = tmp_path_factory.mktemp("budget-v1") / "run-1"
-    inputs = write_heavy_v1_run(root, scenarios=SCENARIOS)
-    _validate(
-        inputs.generate / "policy-coverage.json",
-        CONTRACTS / "policy-coverage" / V1 / "schema.json",
-    )
-    for flow in sorted((inputs.generate / "report" / "attack-flow").glob("*.json")):
-        _validate(flow, CONTRACTS / "attack-flow" / "attack-flow-2.0.0" / "schema.json")
-    results = write_report_results(build_report_results(root), root / "results.json")
-    inputs = ReportInputs.from_run(root, results=results)
-
-    render_reports(inputs, root / "report")
-
-    return (root / "report" / ENGINEERING_FILE).read_text(encoding="utf-8")
-
-
-def test_a_v1_run_draws_each_attack_flow_file_in_its_own_section(
-    v1_engineering: str,
-) -> None:
-    trees = v1_engineering[v1_engineering.index('<section id="attack-trees">') :]
-    assert trees.count('<figure class="dg" id="') >= HAZARD_COUNT
-    kit.check_offline(v1_engineering)
-
-
-def test_the_v1_fixture_weighs_at_least_as_much_per_scenario_as_the_g1_run(
-    v1_engineering: str,
-) -> None:
-    assert (
-        len(v1_engineering.encode("utf-8"))
-        >= V1_ENGINEERING_BYTES_PER_SCENARIO * SCENARIOS
-    )
-
-
-def test_a_v1_engineering_report_fits_its_budget_at_100_scenarios(
-    v1_engineering: str,
-) -> None:
-    assert len(v1_engineering.encode("utf-8")) <= ENGINEERING_BUDGET
 
 
 # --- a hazard with 20 scenarios ---------------------------------------------------

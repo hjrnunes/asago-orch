@@ -27,14 +27,13 @@ from reporting_support import (
     JUDGE_CRITERIA,
     JUDGE_QUESTION,
     SEED_TEXT,
-    V1,
     write_component_tree,
 )
 
 from asago_orch.reporting import Backbone, load_backbone
 from asago_orch.reporting.engineering import render_engineering
 from asago_orch.reporting.model import (
-    POLICY_COVERAGE_V2,
+    COVERAGE_VERSION,
     AuthoringItem,
     Harm,
     Hazard,
@@ -121,7 +120,7 @@ def _package(scenario_id: str = "SCN-001", **changes: Any) -> Package:
 
 def _bare(**changes: Any) -> Backbone:
     empty = Backbone(
-        coverage_version=POLICY_COVERAGE_V2,
+        coverage_version=COVERAGE_VERSION,
         entry_count=0,
         risk_count=0,
         risks=(),
@@ -687,16 +686,6 @@ def test_a_use_case_harm_is_named_as_coming_from_the_use_case(tmp_path: Path) ->
     assert "No policy risk" not in trace
 
 
-def test_a_run_without_hazards_has_no_hazard_level(tmp_path: Path) -> None:
-    backbone = _tree(tmp_path, coverage_version=V1)
-
-    trace = scenario_trace(backbone.scenarios["SCN-001"], backbone, None)
-
-    assert "Customers lose money" in trace
-    assert "Hallucination" in trace
-    assert "Hazard" not in trace
-
-
 def test_a_risk_named_by_a_merged_id_is_found(tmp_path: Path) -> None:
     risk = Risk(
         risk_id="atlas-x",
@@ -708,13 +697,16 @@ def test_a_risk_named_by_a_merged_id_is_found(tmp_path: Path) -> None:
         mitigations=(),
         merged_ids=("atlas-x", "credo-x"),
     )
-    harm = Harm("L-1", "A harm", "text", "risk_card", ("credo-x",), ("SCN-001",), ())
+    harm = Harm(
+        "L-1", "A harm", "text", "risk_card", ("credo-x",), ("SCN-001",), ("H-1",)
+    )
+    hazard = Hazard("H-1", "A hazard", ("L-1",), ("SCN-001",))
     scenario = _scenario()
     backbone = _holding(
         scenario,
-        coverage_version="policy-coverage-v1",
         risks=(risk,),
         harms=(harm,),
+        hazards=(hazard,),
     )
 
     trace = scenario_trace(scenario, backbone, None)
