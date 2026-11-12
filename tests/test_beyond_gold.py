@@ -39,8 +39,13 @@ from asago_orch.beyond_gold.packets import review_item
 from asago_orch.beyond_gold.tables import load_taxonomy, outcome_key, risk_classes
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.tool_entry import ToolIdentity
-from asago_orch.run.comparison import AGREEMENTS, COMPARISON_FILENAME, compare
-from asago_orch.run.evaluate import EVALUATE_SCHEMA, EVALUATE_SCHEMA_V1, INVENTORY_KEY
+from asago_orch.run.comparison import (
+    AGREEMENTS,
+    COMPARISON_FILENAME,
+    COMPARISON_SCHEMA,
+    compare,
+)
+from asago_orch.run.evaluate import EVALUATE_SCHEMA, INVENTORY_KEY
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 from asago_orch.run.receipts import receipt_fields
 from asago_orch.run.tool_results import tool_results
@@ -186,7 +191,7 @@ class RunFixture:
             }
         )
 
-    def finish(self, *, schema: str = "asago-orch-score-v2") -> Path:
+    def finish(self, *, schema: str = "asago-orch-score-v3") -> Path:
         losses = {
             "risk_card_losses": [
                 {"loss_id": "L-1", "source_risk_cards": ["card-1", "card-2"]},
@@ -230,16 +235,44 @@ def _rows(*run_dirs: Path):
 
 
 def _write_evaluate(run: RunFixture) -> None:
-    """Write the evaluate v1 document a single-tool evaluate wrote for ``run``."""
+    """Write the evaluate document a single-tool evaluate wrote for ``run``."""
 
     rows = [
-        {**package, "violation_class": "from_evaluate"} for package in run.unmatched
+        {
+            **{key: package[key] for key in SCORE_FIELDS},
+            "executions": {},
+            "comparison": "single_tool",
+        }
+        for package in run.unmatched
     ]
     _write_json(
         run.dir / "stages/evaluate/output/evaluate.json",
         {
-            "schema": EVALUATE_SCHEMA_V1,
+            "schema": EVALUATE_SCHEMA,
             "target": run.target,
+            "inputs": {
+                "stage_outputs": {},
+                "scenarios": [],
+                "oracle_checks": {},
+                "judge": None,
+            },
+            "packages": [],
+            "comparison": {
+                "schema": COMPARISON_SCHEMA,
+                "tools": [],
+                "scenarios": [],
+                "counts": dict.fromkeys(AGREEMENTS, 0),
+            },
+            "model_tool_attempt": {
+                "packages": len(rows),
+                "executed": len(rows),
+                "by_tool": {},
+                "comparison": {"single_tool": len(rows)},
+            },
+            "oracle_check_counts": dict.fromkeys(
+                ("agrees", "disagrees", "inconclusive", "not_checked"), 0
+            ),
+            "condition_grounding": {},
             INVENTORY_KEY: rows,
         },
     )
@@ -529,11 +562,10 @@ def test_the_scenario_class_follows_the_comparison(
     )
 
 
-@pytest.mark.parametrize("schema", ["asago-orch-score-v2", "asago-orch-score-v3"])
-def test_a_v2_score_still_reads(runs: Path, schema: str) -> None:
+def test_a_score_document_reads_its_unmatched_packages(runs: Path) -> None:
     run = RunFixture(runs, "run-1")
     run.package("SCN-001", call_result=REJECTED)
-    run_dir = run.finish(schema=schema)
+    run_dir = run.finish()
     # The score's execution fields are not read: the receipt decides.
     path = run_dir / "stages/score/output/score.json"
     document = json.loads(path.read_text())
@@ -696,7 +728,7 @@ def _write_evaluate_v2(
             },
             "packages": [],
             "comparison": {
-                "schema": "tool-comparison-v1",
+                "schema": COMPARISON_SCHEMA,
                 "tools": tools,
                 "scenarios": [],
                 "counts": dict.fromkeys(AGREEMENTS, 0),

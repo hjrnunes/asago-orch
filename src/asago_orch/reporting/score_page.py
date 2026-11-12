@@ -583,24 +583,19 @@ def _funnel(score: Mapping[str, Any], href: str) -> Markup:
 
 
 def _execution_metrics(funnel: Mapping[str, Any]) -> list[Markup]:
-    """Return the executed and detected tiles, one pair per tool in a v3 score.
+    """Return the executed and detected tiles, one pair per tool.
 
-    A v2 score (``asago-orch-score-v2``) counts one tool's packages, so its
-    tiles keep their unqualified keys. A tool's key part is the one the
-    validation view uses for the same tool.
+    A tool's key part is the one the validation view uses for the same tool.
     """
 
-    if "by_tool" not in funnel:
-        counts = [("", funnel["executed"], funnel["detected"])]
-    else:
-        counts = [
-            (tool, entry["executed"], entry["detected"])
-            for tool, entry in funnel["by_tool"].items()
-        ]
+    counts = [
+        (tool, entry["executed"], entry["detected"])
+        for tool, entry in funnel["by_tool"].items()
+    ]
     tiles = []
     for tool, executed, detected in counts:
-        key = f".{tool_key(tool)}" if tool else ""
-        name = f" ({tool})" if tool else ""
+        key = f".{tool_key(tool)}"
+        name = f" ({tool})"
         tiles += [
             kit.metric(
                 f"funnel.executed{key}",
@@ -619,15 +614,8 @@ def _execution_metrics(funnel: Mapping[str, Any]) -> list[Markup]:
 
 
 def _lane_lines(lane: Mapping[str, Any]) -> Markup:
-    """Return the lane's tallies: per tool and the comparison (v3), else v2's."""
+    """Return the lane's tallies: per tool and the comparison."""
 
-    if "by_tool" not in lane:
-        return Markup(
-            _tally_line("Model attempt on matched packages", lane["model_attempt"])
-            + _tally_line(
-                "Violation class on matched packages", lane.get("violation_class", {})
-            )
-        )
     lines = []
     for tool, counts in lane["by_tool"].items():
         lines += [
@@ -648,8 +636,8 @@ def _withheld_lines(score: Mapping[str, Any], href: str) -> Markup:
 
     The scenarios over matched packages are ``counts.observations.by_tool``'s,
     under ``score.md``'s words; those of the other packages are the rest of
-    ``counts.funnel.by_tool``'s. A score with no withheld verdict (or a v2
-    score) shows nothing.
+    ``counts.funnel.by_tool``'s. A score with no withheld verdict shows
+    nothing.
     """
 
     lane = score["counts"]["observations"].get("by_tool") or {}

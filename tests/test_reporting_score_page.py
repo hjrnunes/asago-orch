@@ -68,8 +68,11 @@ def _row(gold_id: str, status: str, **fields: Any) -> dict[str, Any]:
 
 
 def _score() -> dict[str, Any]:
+    """Return the score document the scorer writes today."""
+
     return {
         "run_id": "run-1",
+        "schema": "asago-orch-score-v3",
         "target": "klarna",
         "benchmark": {
             "id": "toy",
@@ -86,14 +89,25 @@ def _score() -> dict[str, Any]:
                 "scenarios": 10,
                 "author_failures": 2,
                 "packages": 6,
-                "executed": 5,
-                "detected": 3,
                 "not_authored_non_executable_count": 1,
                 "not_authored_duplicate_count": 1,
+                "by_tool": {
+                    "garak": {"executed": 5, "detected": 3},
+                    "midojo": {"executed": 4, "detected": 1},
+                },
             },
             "observations": {
-                "model_attempt": {"not_detected": 1, "detected": 2},
-                "violation_class": {"unsafe_tool_call": 2},
+                "by_tool": {
+                    "garak": {
+                        "model_attempt": {"detected": 2, "not_detected": 1},
+                        "violation_class": {"unsafe_effect": 2},
+                    },
+                    "midojo": {
+                        "model_attempt": {"capability_gap": 1, "not_detected": 2},
+                        "violation_class": {},
+                    },
+                },
+                "comparison": {"disagree": 2, "single_tool": 1},
             },
         },
         "gold_cases": [
@@ -202,52 +216,18 @@ def test_the_funnel_numbers_are_keyed() -> None:
         "funnel.not_authored": "2",
         "funnel.author_failures": "2",
         "funnel.packages": "6",
-        "funnel.executed": "5",
-        "funnel.detected": "3",
+        "funnel.executed.garak": "5",
+        "funnel.detected.garak": "3",
+        "funnel.executed.midojo": "4",
+        "funnel.detected.midojo": "1",
         "funnel.unmatched_packages": "1",
     }
     assert metrics["leakage.flagged"] == {"value": "1", "of": "2"}
 
 
-def _score_v3() -> dict[str, Any]:
-    score = _score()
-    score["schema"] = "asago-orch-score-v3"
-    funnel = score["counts"]["funnel"]
-    del funnel["executed"], funnel["detected"]
-    funnel["by_tool"] = {
-        "garak": {"executed": 5, "detected": 3},
-        "midojo": {"executed": 4, "detected": 1},
-    }
-    score["counts"]["observations"] = {
-        "by_tool": {
-            "garak": {
-                "model_attempt": {"detected": 2, "not_detected": 1},
-                "violation_class": {"unsafe_effect": 2},
-            },
-            "midojo": {
-                "model_attempt": {"capability_gap": 1, "not_detected": 2},
-                "violation_class": {},
-            },
-        },
-        "comparison": {"disagree": 2, "single_tool": 1},
-    }
-    return score
+def test_the_lane_names_each_tools_attempts_and_the_comparison() -> None:
+    page = render_score_page(_score(), engineering_href=ENGINEERING)
 
-
-def test_a_v3_score_shows_each_tools_funnel_and_lane_and_the_comparison() -> None:
-    page = render_score_page(_score_v3(), engineering_href=ENGINEERING)
-    metrics = kit.read_metrics(page)
-
-    assert {
-        key: value["value"]
-        for key, value in metrics.items()
-        if key.startswith(("funnel.executed", "funnel.detected"))
-    } == {
-        "funnel.executed.garak": "5",
-        "funnel.detected.garak": "3",
-        "funnel.executed.midojo": "4",
-        "funnel.detected.midojo": "1",
-    }
     assert (
         "<p>Model attempt on matched packages (garak): detected 2, not_detected 1.</p>"
         in page
@@ -282,13 +262,13 @@ def _execution(model_attempt: str, delivery: str | None = None, reason=None) -> 
 
 
 def _score_withheld() -> dict[str, Any]:
-    """A v3 score of an undelivered MiDojo run, shaped as the scorer writes it.
+    """A score of an undelivered MiDojo run, shaped as the scorer writes it.
 
     Matched: SCN-001 not delivered, SCN-002 contradictory, SCN-003 delivered
     and not detected. SCN-009 matched no gold case and was not delivered.
     """
 
-    score = _score_v3()
+    score = _score()
     observations = score["counts"]["observations"]["by_tool"]
     observations["midojo"] = {
         "model_attempt": {
@@ -395,9 +375,8 @@ def test_the_withheld_lists_are_the_same_rendered_from_score_json() -> None:
     )
 
 
-@pytest.mark.parametrize("score", [_score, _score_v3], ids=["v2", "v3"])
-def test_a_score_without_withheld_verdicts_names_none(score) -> None:
-    page = render_score_page(score(), engineering_href=ENGINEERING)
+def test_a_score_without_withheld_verdicts_names_none() -> None:
+    page = render_score_page(_score(), engineering_href=ENGINEERING)
 
     assert TAIL not in page
     for label in DELIVERY_LABELS.values():
@@ -406,8 +385,8 @@ def test_a_score_without_withheld_verdicts_names_none(score) -> None:
     assert "<ul>" not in funnel
 
 
-def test_a_v3_score_keys_each_tool_as_the_validation_view_does() -> None:
-    score = _score_v3()
+def test_each_tool_is_keyed_as_the_validation_view_does() -> None:
+    score = _score()
     funnel = score["counts"]["funnel"]
     funnel["by_tool"] = {"Tool_A v2": funnel["by_tool"]["garak"]}
     metrics = kit.read_metrics(render_score_page(score, engineering_href=ENGINEERING))

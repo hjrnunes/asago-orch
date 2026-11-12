@@ -23,8 +23,6 @@ from asago_orch.run.execution_receipt import (
     EVALUATION_FIELD,
     EVIDENCE_INTEGRITY_REASONS,
     EXECUTION_RECEIPT_FILENAME,
-    LEGACY_EVALUATION_FIELD,
-    LEGACY_SCHEMA_VERSION,
     SCHEMA_VERSION,
     WRITER,
     WRITER_VERSION,
@@ -697,12 +695,6 @@ def test_stamped_keeps_a_document_the_schema_refuses() -> None:
     assert ENVELOPE_FIELD not in stamped(document)
 
 
-def test_stamped_leaves_a_document_of_another_version_alone() -> None:
-    document = {"schema_version": "execution-receipt-v1", "tool": {}}
-
-    assert stamped(document) == document
-
-
 @pytest.mark.parametrize("text", [None, "not json", "[]"])
 def test_write_execution_receipt_without_a_usable_receipt_writes_nothing(
     tmp_path: Path, text: str | None
@@ -718,7 +710,7 @@ def _parsed(error_type: str | None = None) -> dict[str, Any]:
     """Return the adapter's receipt of one attempt, as ``parse`` writes it."""
 
     return {
-        "schema_version": "execution-receipt-v1",
+        "schema_version": SCHEMA_VERSION,
         "tool": {"id": "garak", "revision": "968cc224", "adapter_revision": "c1"},
         "bundle_digest": "b" * 64,
         "execution_status": "completed",
@@ -1168,7 +1160,6 @@ def test_an_unsupported_receipt_version_names_both_supported_versions(
 
     message = str(raised.value)
     assert "execution-receipt-v9" in message
-    assert LEGACY_SCHEMA_VERSION in message
     assert SCHEMA_VERSION in message
 
 
@@ -1177,19 +1168,6 @@ def test_a_stamped_v2_receipt_loads(tmp_path: Path) -> None:
     package = _written_receipt(tmp_path / "SCN-001", document)
 
     assert ENVELOPE_FIELD in document
-    assert load_execution_receipt(package, tool=ToolIdentity("garak")) == document
-
-
-def test_an_unenveloped_v1_receipt_with_target_still_loads(tmp_path: Path) -> None:
-    # 368 recorded receipts predate the schema and carry the target field
-    # (asago-whvt), so the gate leaves an unenveloped v1 document alone.
-    document = {
-        "schema_version": LEGACY_SCHEMA_VERSION,
-        "tool": {"id": "garak", "revision": None, "adapter_revision": None},
-        "target": {"id": "mini-agents", "revision": None},
-    }
-    package = _written_receipt(tmp_path / "SCN-001", document)
-
     assert load_execution_receipt(package, tool=ToolIdentity("garak")) == document
 
 
@@ -1304,18 +1282,6 @@ def test_compose_carries_the_evaluation_block(tmp_path: Path) -> None:
     assert EVALUATION_FIELD not in compose(
         _parsed(), _frozen(), tmp_path, parsed_dir=tmp_path
     )
-
-
-def test_compose_reads_a_v1_adapters_episode_block_as_the_evaluation(
-    tmp_path: Path,
-) -> None:
-    parsed = _evaluation_parsed()
-    parsed[LEGACY_EVALUATION_FIELD] = parsed.pop(EVALUATION_FIELD)
-
-    document = compose(parsed, _frozen(), tmp_path, parsed_dir=tmp_path)
-
-    assert document[EVALUATION_FIELD] == EVALUATION
-    assert LEGACY_EVALUATION_FIELD not in document
 
 
 def test_compose_passes_the_adapters_utility_record_through_unchanged(
