@@ -103,7 +103,10 @@ class FakeAdapter:
         self.package = Path(argv[2])
         out = Path(argv[argv.index("--out") + 1])
         out.mkdir(parents=True)
-        template = {"requires": [], "package_digest": _package_digest(self.package)}
+        template = {
+            "values_required": [],
+            "package_digest": _package_digest(self.package),
+        }
         (out / "bundle.json").write_text(json.dumps(template))
         return _completed(argv)
 

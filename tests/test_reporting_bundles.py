@@ -183,16 +183,6 @@ def test_a_garak_bundle_labels_the_probe_and_the_detector_from_its_plugins() -> 
     assert "Revision >=968cc224" in text
 
 
-def test_a_v2_manifest_states_its_conversation_mode() -> None:
-    files = garak_bundle_files("SCN-004", reply=True, sequential=True)
-    manifest = files["bundle.json"]
-    manifest["conversation_mode"] = manifest.pop("delivery")
-
-    text = _visible(bundle_panel(Bundle("garak", "SCN-004", files)))
-
-    assert "Delivery sequential" in text
-
-
 def test_a_garak_tool_call_bundle_shows_the_condition_as_a_sentence() -> None:
     panel = bundle_panel(_garak("SCN-001", reply=False, sequential=False))
     text = _visible(panel)
@@ -354,7 +344,7 @@ def test_an_unknown_tool_gets_the_generic_panel() -> None:
         "tool": "acme",
         "tool_revision_range": ">=1",
         "plugins": ["acme.Probe", "acme.Detector"],
-        "delivery": "single",
+        "conversation_mode": "single",
         "claim_level": "reply",
         "environment": ["ACME_KEY"],
         "entrypoint": ["{tool_python}", "-m", "acme"],
@@ -460,7 +450,7 @@ def test_hostile_text_in_a_bundle_renders_as_text() -> None:
     manifest, conversation, run = (files[n] for n in sorted(files))
     manifest["tool_revision_range"] = f"{HOSTILE}[revision]"
     manifest["plugins"] = [f"{HOSTILE}[probe]", f"{HOSTILE}[detector]"]
-    manifest["delivery"] = f"{HOSTILE}[delivery]"
+    manifest["conversation_mode"] = f"{HOSTILE}[delivery]"
     manifest["claim_level"] = f"{HOSTILE}[claim]"
     manifest["environment"] = [f"{HOSTILE}[env]"]
     manifest["native_outputs"] = [f"{HOSTILE}[output]"]
@@ -506,7 +496,7 @@ def test_hostile_text_in_a_bundle_renders_as_text() -> None:
 def test_hostile_text_in_the_tool_name_and_a_generic_manifest_renders_as_text() -> None:
     manifest = {
         "plugins": [f"{HOSTILE}[plugin]"],
-        "delivery": f"{HOSTILE}[delivery]",
+        "conversation_mode": f"{HOSTILE}[delivery]",
         "claim_level": f"{HOSTILE}[claim]",
     }
 

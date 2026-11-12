@@ -243,17 +243,10 @@ def _plugin(manifest: Mapping[str, Any], index: int) -> str:
 
 
 def _delivery_rows(manifest: Mapping[str, Any]) -> list[tuple[str, Any]]:
-    """Return the delivery rows of a bundle or injection-spec manifest.
+    """Return the delivery rows of a bundle manifest."""
 
-    ``tool-bundle-v2`` names the field ``conversation_mode``; a v1 bundle, and an
-    injection spec, name it ``delivery``. Both read.
-    """
-
-    mode = manifest.get("conversation_mode")
-    if mode is None:
-        mode = manifest.get("delivery")
     return [
-        ("Delivery", _stated(_text(mode))),
+        ("Delivery", _stated(_text(manifest.get("conversation_mode")))),
         ("Claim level", _stated(_text(manifest.get("claim_level")))),
     ]
 
