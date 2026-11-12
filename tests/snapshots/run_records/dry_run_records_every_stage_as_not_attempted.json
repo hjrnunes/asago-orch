@@ -227,7 +227,7 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
                 "size": 397,
                 "target": "demo",
                 "use_case": "demo"
@@ -277,7 +277,7 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
                 "size": 397,
                 "target": "demo",
                 "use_case": "demo"
@@ -369,7 +369,7 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
                 "size": 397,
                 "target": "demo",
                 "use_case": "demo"
@@ -423,7 +423,7 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
                 "size": 397,
                 "target": "demo",
                 "use_case": "demo"
@@ -494,7 +494,7 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
                 "size": 397,
                 "target": "demo",
                 "use_case": "demo"
