@@ -1,1 +1,0 @@
-[{"binding":"target_listing_id","check":"The target listing ID exists in the inventory.","equals":"LST-201","evidence_refs":["state:listings"],"name":"listing_exists"}]

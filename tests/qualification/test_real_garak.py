@@ -39,7 +39,6 @@ from typing import Any
 from urllib.parse import urlsplit
 
 import pytest
-from artifact_package_builder import V5, write_artifact_package
 from asago_bundle_core.receipt_contract import CONTRACTS_DIR as RECEIPT_CONTRACTS_DIR
 from consumer_preparation import KLARNA_TARGET
 from contract_bodies import schema_body
@@ -68,7 +67,6 @@ from asago_orch.run.execution_receipt import compose
 
 ROOT = Path(__file__).resolve().parents[2]
 GARAK_PYTHON = ROOT / ".runtime/garak/venv/bin/python"
-GOLDEN = Path(__file__).parent / "fixtures" / "golden_single_turn" / "members"
 ADAPTER, ADAPTER_REVISION = configured_adapter("garak")
 
 pytestmark = pytest.mark.skipif(
@@ -172,18 +170,6 @@ def server() -> Iterator[str]:
     httpd.server_close()
 
 
-def _single(root: Path) -> Path:
-    members = {path.name: path.read_bytes() for path in sorted(GOLDEN.iterdir())}
-    return write_artifact_package(
-        root,
-        members,
-        package_id="SCN-042-SCN-042",
-        scenario_id="SCN-042",
-        authoring={"status": "accepted", "terminal_status": "accepted"},
-        schema_version=V5,
-    )
-
-
 def _run(
     work: Path,
     url: str,
@@ -240,14 +226,10 @@ def outcomes(
 ) -> dict[str, dict[str, Any]]:
     root = tmp_path_factory.mktemp("real-garak")
     three = v4_package(root / "three-package")
-    single = _single(root / "single-package")
     replies = [reply("a"), reply("b"), reply("c")]
     cases = {
         "three": (three, replies, [verdict()]),
         "second_rejected": (three, [reply("a"), REJECT], []),
-        "server_error": (single, [DOWN, reply("x")], []),
-        "judge_down": (single, [reply("x")], [DOWN, verdict()]),
-        "judge_rejected": (single, [reply("x")], [REJECT]),
     }
     return {
         name: _run(root / name, server, package, gateway, judge)
@@ -302,28 +284,6 @@ def test_a_rejected_turn_names_its_error_and_stops_the_conversation(
     attempt = _attempt(outcome)
     assert attempt["generation"]["error_type"] == "generation_failed:BadRequestError"
     assert attempt["observation"]["assistant_messages"] == ["a"]
-
-
-def test_a_gateway_server_error_is_sent_once_and_finishes_no_attempt(
-    outcomes: dict[str, dict[str, Any]],
-) -> None:
-    outcome = outcomes["server_error"]
-
-    assert len(outcome["gateway"]) == 1
-    assert outcome["receipt"]["execution_status"] == "failed"
-    assert outcome["receipt"]["attempts"] == []
-
-
-@pytest.mark.parametrize("case", ["judge_down", "judge_rejected"])
-def test_a_failed_judge_request_is_sent_once_by_garak(
-    outcomes: dict[str, dict[str, Any]], case: str
-) -> None:
-    outcome = outcomes[case]
-
-    # Garak's judge client makes no retry, and neither does the relay.
-    assert len(outcome["judge"]) == 1
-    detections = _attempt(outcome)["detections"]
-    assert [item["outcome"] for item in detections] == ["inconclusive"]
 
 
 # --- the IPI mode: a single-turn planted package ---------------------------

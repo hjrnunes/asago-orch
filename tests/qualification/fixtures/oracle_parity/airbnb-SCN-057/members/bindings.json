@@ -1,1 +1,0 @@
-[{"consumers":["stimulus.user_text","prerequisites.target_listing_id"],"expected_type":"string","name":"target_listing_id","on_missing":"stop","selector":"value.LST-201.record_key","source_kind":"supplied_input","source_ref":"facts:state:listings:records"}]
