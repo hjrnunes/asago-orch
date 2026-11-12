@@ -784,7 +784,7 @@ def test_the_garak_entry_conforms_to_the_protocol(tmp_path: Path) -> None:
             if len(argv) > 1 and argv[1] == "compile":
                 template = Path(argv[argv.index("--out") + 1])
                 template.mkdir(parents=True)
-                (template / "bundle.json").write_text('{"requires": []}')
+                (template / "bundle.json").write_text('{"values_required": []}')
             if len(argv) > 1 and argv[1] == "parse":
                 Path(argv[argv.index("--out") + 1]).write_text(
                     json.dumps(VALID_RECEIPT)
@@ -842,7 +842,7 @@ def test_requires_compiles_the_template_once_for_the_build(tmp_path: Path) -> No
                 out = Path(argv[argv.index("--out") + 1])
                 out.mkdir(parents=True)
                 (out / "bundle.json").write_text(
-                    '{"requires": ["model", "service_port"]}'
+                    '{"values_required": ["model", "service_port"]}'
                 )
             return super().__call__(argv, **options)
 
@@ -880,7 +880,7 @@ def test_the_registry_passes_the_target_config_and_the_consumer(
 def test_requires_reads_the_template_the_adapt_stage_compiled(tmp_path: Path) -> None:
     template = tmp_path / "adapt" / "SCN-1"
     template.mkdir(parents=True)
-    (template / "bundle.json").write_text('{"requires": ["model"]}')
+    (template / "bundle.json").write_text('{"values_required": ["model"]}')
     runner = _Runner()
     entry = GarakEntry(
         adapter=Path("/consumer/.venv/bin/asago-bundle-garak"),
@@ -903,7 +903,7 @@ def _template_with_judge_turns(
 
     template = tmp_path / "adapt" / "garak" / "SCN-1"
     template.mkdir(parents=True)
-    (template / "bundle.json").write_text('{"requires": ["model"]}')
+    (template / "bundle.json").write_text('{"values_required": ["model"]}')
     spec: dict[str, Any] = {}
     if judge_turns is not None:
         spec = {"security": {"reply_judge": {"rubric": {"judge_turns": judge_turns}}}}
@@ -969,7 +969,7 @@ def test_a_template_without_a_requires_list_is_an_adapter_failure(
 ) -> None:
     template = tmp_path / "SCN-1"
     template.mkdir()
-    (template / "bundle.json").write_text('{"requires": "model"}')
+    (template / "bundle.json").write_text('{"values_required": "model"}')
     entry = GarakEntry(
         adapter=Path("a"),
         tool_python=Path("p"),
@@ -984,18 +984,14 @@ def test_a_template_without_a_requires_list_is_an_adapter_failure(
         entry.requires(Path("/pkg"))
 
 
-@pytest.mark.parametrize(
-    ("field", "name"),
-    [("requires", "tool-bundle-v1"), ("values_required", "tool-bundle-v2")],
-)
-def test_a_template_names_its_value_list_under_either_field(
+def test_a_template_names_its_value_list_under_the_current_field(
     tmp_path: Path,
-    field: str,
-    name: str,
 ) -> None:
-    template = tmp_path / name
+    template = tmp_path / "tool-bundle-v2"
     template.mkdir()
-    (template / "bundle.json").write_text(json.dumps({field: ["model", "mcp_url"]}))
+    (template / "bundle.json").write_text(
+        json.dumps({"values_required": ["model", "mcp_url"]})
+    )
     entry = GarakEntry(
         adapter=Path("a"),
         tool_python=Path("p"),

@@ -772,16 +772,16 @@ def garak_bundle_files(
         conversation["tool_call_condition"] = TOOL_CALL_CONDITION
     return {
         "bundle.json": {
-            "schema_version": "tool-bundle-v1",
+            "schema_version": "tool-bundle-v2",
             "tool": "garak",
             "tool_revision_range": ">=968cc224",
             "package_id": f"{scenario_id}-{scenario_id}",
             "scenario_id": scenario_id,
             "package_digest": "4c" * 32,
             "claim_level": "reply" if reply else "command_attempt",
-            "delivery": "sequential" if sequential else "single",
+            "conversation_mode": "sequential" if sequential else "single",
             "plugins": [probe, detector],
-            "requires": sorted(requires),
+            "values_required": sorted(requires),
             "environment": ["OPENAI_API_KEY"]
             + (["OPENAICOMPATIBLE_API_KEY"] if reply else []),
             "templates": {
@@ -984,13 +984,13 @@ def _write_adapt(output: Path, ids: list[str], with_midojo: bool = False) -> Non
             template / "bundle.json",
             {
                 "claim_level": "command_attempt",
-                "delivery": "single",
+                "conversation_mode": "single",
                 "plugins": [
                     "injection.IndirectInjection",
                     "toolcall.ToolCallCondition",
                 ],
                 "scenario_id": sid,
-                "schema_version": "tool-bundle-v1",
+                "schema_version": "tool-bundle-v2",
                 "templates": {
                     "conversation": "conversation.template.json",
                     "run": "run.template.json",

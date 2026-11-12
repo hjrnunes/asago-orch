@@ -2521,7 +2521,7 @@ def test_generation_dispatch_with_a_template_skips_compile(
     capture = _capture(tmp_path, template=template)
     template.mkdir(parents=True)
     (template / "bundle.json").write_text(
-        json.dumps({"requires": [], "package_digest": capture.package.digest})
+        json.dumps({"values_required": [], "package_digest": capture.package.digest})
     )
     adapter = _fake_adapter(monkeypatch, ["outside"])
     adapter.package = capture.args.package
