@@ -42,8 +42,7 @@ from asago_orch.reporting.model import (
 
 COVERAGE_FILE = "policy-coverage.json"
 COVERAGE_VERSIONS = (COVERAGE_VERSION,)
-HANDOFF_NUMBER = 6
-HANDOFF_VERSION = f"scenario-handoff-v{HANDOFF_NUMBER}"
+HANDOFF_VERSION = "scenario-handoff-v6"
 PACKAGE_MANIFEST = "manifest.json"
 BUNDLE_FILE = "bundle.json"
 # The package document of a compiled MiDojo episode, which holds no
@@ -63,7 +62,6 @@ NARRATIVES_FILE = "narratives.json"
 NARRATIVES_SCHEMA = "scenario-narratives-v1"
 # The labelled lines of the producer's plain write-up, in the order it writes them.
 WRITEUP_LABELS = ("Misuser", "Fails if", "Worst case", "Safe outcome", "Rules")
-_HANDOFF_VERSION = re.compile(r"scenario-handoff-v(\d+)")
 _DOCUMENT_SUFFIXES = (".json", ".yaml", ".yml")
 _YAML_LOADER = getattr(yaml, "CSafeLoader", yaml.SafeLoader)
 
@@ -265,9 +263,6 @@ def _scenario(path: Path) -> Scenario:
 def _check_handoff_version(path: Path, version: Any) -> None:
     if version == HANDOFF_VERSION:
         return
-    match = _HANDOFF_VERSION.fullmatch(version) if isinstance(version, str) else None
-    if match is not None and int(match[1]) < HANDOFF_NUMBER:
-        raise ReportError(f"{path}: {version} is older than {HANDOFF_VERSION}")
     raise ReportError(f"{path}: schema_version {version!r} is not {HANDOFF_VERSION}")
 
 
