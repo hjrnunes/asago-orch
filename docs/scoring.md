@@ -327,8 +327,8 @@ record's exchange carries `reuse_refused` naming why (`identity-missing`,
 `model-mismatch`, `prompt-version-mismatch`, `conflicting-replies`). A
 refused reuse dispatches the request again: that is the deliberate re-judge.
 Reused replies are recorded again, so rescores chain.
-Records from earlier runs that also hold other judges' exchanges stay
-reusable; only the RubricJudge exchange with matching messages is taken.
+The probe command writes only the RubricJudge exchange. A saved record that
+names any other judge is refused, naming that judge.
 
 The reply-probe result is:
 
