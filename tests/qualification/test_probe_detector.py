@@ -8,7 +8,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from artifact_package_builder import V2, V5, write_artifact_package
+from artifact_package_builder import V5, write_artifact_package
 
 from asago_orch.qualification import oracle_test_detector
 from asago_orch.qualification.judge_transport import judge_request_key
@@ -1150,7 +1150,9 @@ def test_invalid_requests_are_rejected(
     assert message in document["error"]
 
 
-def test_a_v2_package_is_rejected_as_invalid(tmp_path: Path) -> None:
+def test_a_package_of_an_unsupported_version_is_rejected_as_invalid(
+    tmp_path: Path,
+) -> None:
     root = write_artifact_package(
         tmp_path / "pkg",
         {
@@ -1158,7 +1160,7 @@ def test_a_v2_package_is_rejected_as_invalid(tmp_path: Path) -> None:
             "stimulus.json": b'{"user_text":"x"}',
             "detector.py": b"def evaluate(evidence):\n    return {}\n",
         },
-        schema_version=V2,
+        schema_version="artifact-package-v9",
     )
 
     code, document = _run(root, _request(_probe("a")))
@@ -1194,7 +1196,7 @@ def _result_document(**fields: Any) -> dict[str, Any]:
     ("fields", "message"),
     [
         ({"extra": 1}, "fields are not closed"),
-        ({"schema": "detector-probe-result-v1"}, "schema is invalid"),
+        ({"schema": "detector-probe-result-v9"}, "schema is invalid"),
         ({"driver": 1}, "driver must be a string or null"),
         ({"results": {}}, "must be a list"),
         ({"error": "boom"}, "requires empty results"),

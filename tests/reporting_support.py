@@ -599,7 +599,7 @@ def _write_package(package: Path, sid: str, kind: str) -> None:
     planted = kind == "planted"
     _json(
         package / "manifest.json",
-        {"schema_version": "artifact-package-v4", "scenario_id": sid},
+        {"schema_version": "artifact-package-v5", "scenario_id": sid},
     )
     _json(
         package / "plan.json",

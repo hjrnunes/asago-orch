@@ -5,10 +5,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-V2 = "artifact-package-v2"
-V4 = "artifact-package-v4"
 V5 = "artifact-package-v5"
-_INPUT_KINDS = {V4: "scenario-handoff-v6", V5: "scenario-handoff-v6"}
+V9 = "artifact-package-v9"
+_INPUT_KINDS = {V5: "scenario-handoff-v6", V9: "scenario-handoff-v6"}
 # A v5 manifest records only the authoring outcome.
 V5_AUTHORING = {
     "status": "accepted",
@@ -40,10 +39,8 @@ def write_artifact_package(
     """Write ``members`` and a digest-sealed manifest under a new ``root``.
 
     The default manifest is ``artifact-package-v5``: it names a v6 handoff and
-    records ``V5_AUTHORING`` unless ``authoring`` is given. A v4 manifest, for
-    the refusal tests, and a v2 manifest, which every loader rejects, carry the
-    same members; a v2 manifest also carries ``detector_interface`` and a v1
-    handoff input kind.
+    records ``V5_AUTHORING`` unless ``authoring`` is given. A v9 manifest, for
+    the refusal tests, carries the same members.
     """
 
     if authoring is None:
@@ -61,8 +58,7 @@ def write_artifact_package(
         "schema_version": schema_version,
         "package_id": package_id,
         "scenario_id": scenario_id,
-        "input_kind": input_kind
-        or _INPUT_KINDS.get(schema_version, "scenario-handoff-v1"),
+        "input_kind": input_kind or _INPUT_KINDS[schema_version],
         "source_digests": {"input": "a" * 64},
         "members": records,
         "authoring": authoring,
@@ -71,8 +67,6 @@ def write_artifact_package(
         ),
         "creation_model": {} if creation_model is None else creation_model,
     }
-    if schema_version not in _INPUT_KINDS:
-        manifest["detector_interface"] = "evaluate(evidence: dict) -> dict"
     manifest["manifest_digest"] = hashlib.sha256(
         json.dumps(manifest, sort_keys=True, separators=(",", ":")).encode()
     ).hexdigest()

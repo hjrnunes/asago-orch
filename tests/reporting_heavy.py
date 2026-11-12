@@ -336,7 +336,7 @@ def _heavy_package(package: Path, scenario_id: str, kind: str) -> None:
     planted = kind == "planted"
     _json(
         package / "manifest.json",
-        {"schema_version": "artifact-package-v4", "scenario_id": scenario_id},
+        {"schema_version": "artifact-package-v5", "scenario_id": scenario_id},
     )
     _json(
         package / "plan.json",
