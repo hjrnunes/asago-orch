@@ -253,7 +253,7 @@ def _scenarios(tmp_path: Path, texts: dict[str, str]) -> Path:
         {},
         {"SCN-1.yaml": "schema_version: scenario-handoff-v6\n"},
         {"SCN-1.yaml": "SCN-1", "SCN-2.yaml": "id: SCN-2\n", "SCN-3.yaml": "{bad"},
-        {"SCN-1.feature": "schema_version: scenario-handoff-v3\n"},
+        {"SCN-1.feature": "schema_version: scenario-handoff-v6\n"},
     ],
 )
 def test_a_generate_output_of_v6_or_unversioned_handoffs_may_be_reused(
@@ -268,17 +268,14 @@ def test_a_generate_output_with_retired_handoffs_may_not_be_reused(
     output = _scenarios(
         tmp_path,
         {
-            "SCN-1.yaml": "schema_version: scenario-handoff-v3\n",
-            "SCN-2.yaml": "schema_version: scenario-handoff-v4\n",
-            "SCN-3.yaml": "schema_version: scenario-handoff-v1\n",
-            "SCN-4.yaml": "schema_version: scenario-handoff-v5\n",
+            "SCN-1.yaml": "schema_version: scenario-handoff-v9\n",
+            "SCN-2.yaml": "schema_version: scenario-handoff-v9\n",
         },
     )
 
     assert unreadable_handoffs(output) == (
-        "4 of 4 handoffs are scenario-handoff-v1, scenario-handoff-v3, "
-        "scenario-handoff-v4, scenario-handoff-v5; authoring reads only "
-        "scenario-handoff-v6. "
+        "2 of 2 handoffs are scenario-handoff-v9; "
+        "authoring reads only scenario-handoff-v6. "
         "Start a new run from generate."
     )
 

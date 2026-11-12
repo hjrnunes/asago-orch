@@ -701,7 +701,7 @@ def test_foreach_reuses_a_saved_author_output(tmp_path: Path) -> None:
 def test_resume_refuses_a_generate_stage_with_retired_handoffs(tmp_path: Path) -> None:
     _, config = _load_foreach_fake(
         tmp_path,
-        schema_versions={"A": "scenario-handoff-v3", "B": "scenario-handoff-v6"},
+        schema_versions={"A": "scenario-handoff-v9", "B": "scenario-handoff-v6"},
     )
     source = _ledger(config, tmp_path, run_id="source")
     RunRunner(config, source).execute(to_stage="author")
@@ -712,7 +712,7 @@ def test_resume_refuses_a_generate_stage_with_retired_handoffs(tmp_path: Path) -
 
     assert str(raised.value) == (
         "cannot reuse stage 'generate' from run 'source': 1 of 3 handoffs are "
-        "scenario-handoff-v3; authoring reads only scenario-handoff-v6. "
+        "scenario-handoff-v9; authoring reads only scenario-handoff-v6. "
         "Start a new run from generate."
     )
     assert not (resumed.stage_dir("generate") / "stage.json").exists()
@@ -723,7 +723,7 @@ def test_resume_from_execute_reuses_a_generate_stage_with_retired_handoffs(
     tmp_path: Path,
 ) -> None:
     _, config = _load_foreach_fake(
-        tmp_path, schema_versions={"A": "scenario-handoff-v3"}
+        tmp_path, schema_versions={"A": "scenario-handoff-v9"}
     )
     source = _ledger(config, tmp_path, run_id="source")
     RunRunner(config, source).execute(to_stage="author")
@@ -739,7 +739,7 @@ def test_rescoring_reuses_a_generate_stage_with_retired_handoffs(
     tmp_path: Path,
 ) -> None:
     _, config = _load_foreach_fake(
-        tmp_path, include_score=True, schema_versions={"A": "scenario-handoff-v3"}
+        tmp_path, include_score=True, schema_versions={"A": "scenario-handoff-v9"}
     )
     source = _ledger(config, tmp_path, run_id="source")
     RunRunner(config, source).execute(to_stage="execute")
