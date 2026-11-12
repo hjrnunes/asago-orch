@@ -734,8 +734,9 @@ the launcher runs it as a subprocess, and everything lands in
    for the item's evidence and detections, and reads the report's last
    finished attempt for its own delivery records check: that attempt's
    `notes.evaluation_trace` snapshot, beside the
-   bundle's `ipi-episodes.json` (see "The delivery checks"); a report that
-   seals its trace under another key fails the receipt. Orch reads no
+   bundle's `ipi-episodes.json` (see "The delivery checks"); a report whose
+   finished attempt seals its trace under the retired key `episode_trace`
+   fails the receipt. Orch reads no
    other Garak format. The consumer refuses a report outside
    the receipt's directory, so both files live in the item's
    `generation_capture/`: the receipt beside `bundle/reports/<SCN>.report.jsonl`.
@@ -837,8 +838,8 @@ The parse runs orch's delivery checks against the seal as well: the report's
 last finished attempt gives the snapshot, and the bundle's `ipi-episodes.json`
 gives the injection spec. A mismatch fails the item (see "The delivery
 checks"), the item keeps the result in
-`boundary/delivery-checks.json`, and a report that seals its trace under
-another key fails the receipt outright.
+`boundary/delivery-checks.json`, and a report whose finished attempt seals
+its trace under the retired key `episode_trace` fails the receipt outright.
 The launcher writes `execution-receipt.json` from it: the adapter supplies
 `tool`, `bundle_digest`, `target`, `attempts`, and `native`; the launcher's
 `receipt.json` supplies the execution status and incomplete reason. A run the

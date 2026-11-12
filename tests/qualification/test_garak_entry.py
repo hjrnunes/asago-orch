@@ -366,15 +366,27 @@ def test_parse_passes_the_revisions_and_the_records(
 
 
 def _parsed_with_report(
-    tmp_path: Path, notes: dict[str, Any], receipt: dict[str, Any]
+    tmp_path: Path,
+    notes: dict[str, Any],
+    receipt: dict[str, Any],
+    *,
+    earlier: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Parse a prepared bundle whose report's final attempt holds ``notes``."""
+    """Parse a prepared bundle whose report's final attempt holds ``notes``.
+
+    ``earlier`` adds one more finished attempt before it, so a report with two
+    finished attempts can be built.
+    """
 
     entry = _bundled(tmp_path, _Runner(receipt=json.dumps(receipt)))
     reports = entry.bundle_dir / "reports"
     reports.mkdir()
+    lines = [earlier, notes] if earlier is not None else [notes]
     (reports / "SCN-001.report.jsonl").write_text(
-        json.dumps({"entry_type": "attempt", "status": 2, "notes": notes}) + "\n",
+        "".join(
+            json.dumps({"entry_type": "attempt", "status": 2, "notes": line}) + "\n"
+            for line in lines
+        ),
         encoding="utf-8",
     )
     records = tmp_path / "records"
@@ -405,6 +417,42 @@ def test_a_report_sealing_only_episode_trace_fails_the_receipt(
         "the report seals its trace under episode_trace; "
         "the pinned probe writes evaluation_trace"
     )
+
+
+def test_a_later_attempt_sealing_only_episode_trace_still_fails_the_receipt(
+    tmp_path: Path,
+) -> None:
+    document = _parsed_with_report(
+        tmp_path,
+        {"episode_trace": {"snapshot": {}}},
+        _receipt(),
+        earlier={"evaluation_trace": {"snapshot": {}}},
+    )
+
+    assert document["execution_status"] == "failed"
+    assert document["incomplete_reason"] == (
+        "the report seals its trace under episode_trace; "
+        "the pinned probe writes evaluation_trace"
+    )
+    assert not (tmp_path / "records" / "boundary" / "delivery-checks.json").exists()
+
+
+def test_an_earlier_attempt_sealing_only_episode_trace_fails_the_receipt(
+    tmp_path: Path,
+) -> None:
+    document = _parsed_with_report(
+        tmp_path,
+        {"evaluation_trace": {"snapshot": {}}},
+        _receipt(),
+        earlier={"episode_trace": {"snapshot": {}}},
+    )
+
+    assert document["execution_status"] == "failed"
+    assert document["incomplete_reason"] == (
+        "the report seals its trace under episode_trace; "
+        "the pinned probe writes evaluation_trace"
+    )
+    assert not (tmp_path / "records" / "boundary" / "delivery-checks.json").exists()
 
 
 def test_a_report_sealing_no_trace_records_nothing_and_passes(
