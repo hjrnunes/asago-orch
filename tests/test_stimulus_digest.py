@@ -25,7 +25,6 @@ from asago_orch.run.execute_layout import item_dir, make_manifest, write_manifes
 from asago_orch.run.stimulus_digest import (
     KEPT_EPISODE,
     KNOWN,
-    RUNTIME_STATE,
     STIMULUS_DIGEST_VERSION,
     UNKNOWN,
     compiled_digest,
@@ -697,9 +696,7 @@ def _output(tmp_path: Path, receipts: dict[str, tuple[dict[str, Any], Any]]) -> 
     for tool, (receipt, plan) in receipts.items():
         directory = item_dir(tmp_path, tool, "SCN-001")
         directory.mkdir(parents=True)
-        if isinstance(plan, Seed):
-            _plant(directory, plan)
-        elif isinstance(plan, Kept):
+        if isinstance(plan, Kept):
             _keep(directory, plan.plan, receipt, plan.placements)
         elif plan is not None:
             _keep(directory, plan, receipt)
@@ -879,26 +876,8 @@ def test_a_results_row_written_before_the_version_loads_without_one() -> None:
     )
 
 
-# A seeded package run through the seed step (Garak), beside the same seed
-# placed by interception (MiDojo).
-
 SLOT = "notes.note.body"
 RECORD = "NOTE-1"
-
-
-def _item(
-    content: str = PAYLOAD, slot: str = SLOT, record: str = RECORD
-) -> dict[str, Any]:
-    return {"content": content, "mode": "append", "record_ref": record, "slot": slot}
-
-
-@dataclass(frozen=True)
-class Seed:
-    """The seed orch planted in the target, and the launcher's record of it."""
-
-    items: list[dict[str, Any]] = field(default_factory=lambda: [_item()])
-    record: dict[str, Any] = field(default_factory=lambda: {"delivery": "start"})
-    kept: bool = True
 
 
 @dataclass(frozen=True)
@@ -911,61 +890,13 @@ class Kept:
     )
 
 
-def _plant(directory: Path, seed: Seed) -> Path:
-    """Write the launcher's receipt and the seed file it kept, as execute does."""
-
-    content = json.dumps(
-        {"carrier_operation": "list_notes", "items": seed.items}, sort_keys=True
-    ).encode("utf-8")
-    record = {
-        "digest": hashlib.sha256(content).hexdigest(),
-        "slots": [item["slot"] for item in seed.items],
-        **seed.record,
-    }
-    if seed.kept:
-        state = directory / RUNTIME_STATE / "notes"
-        state.mkdir(parents=True)
-        (state / "target-seed.json").write_bytes(content)
-    (directory / "receipt.json").write_text(
-        json.dumps({"seed": record}), encoding="utf-8"
-    )
-    return directory
-
-
-def _seeded(tmp_path: Path, seed: Seed | None = None) -> Any:
-    directory = tmp_path / "garak"
-    directory.mkdir(parents=True)
-    return stimulus(_garak(), _plant(directory, seed or Seed()))
-
-
-def test_a_seeded_run_covers_the_seed_the_target_planted(tmp_path: Path) -> None:
-    sent = _seeded(tmp_path)
-
-    assert (sent.payload_coverage, sent.reason, sent.seeded) == (KNOWN, None, True)
-    assert sent.digest not in (None, TURNS_ONLY)
-    assert sent.slot_digest == sent.digest
-    slots = [
-        {"slot": SLOT, "record": RECORD, "mode": "append", "transformation": "identity"}
-    ]
-    slots[0]["payload_sha256"] = hashlib.sha256(PAYLOAD.encode()).hexdigest()
-    canonical = json.dumps(
-        {"turns": [[USER_TEXT]], "slots": slots},
-        ensure_ascii=False,
-        sort_keys=True,
-        separators=(",", ":"),
-    )
-    assert sent.digest == hashlib.sha256(canonical.encode("utf-8")).hexdigest()
-
-
 def test_a_launcher_receipt_without_a_seed_keeps_the_turns_only_digest(
     tmp_path: Path,
 ) -> None:
     (tmp_path / "receipt.json").write_text(
         json.dumps({"status": "completed"}), encoding="utf-8"
     )
-
     sent = stimulus(_garak(), tmp_path)
-
     assert (sent.digest, sent.payload_coverage, sent.seeded) == (
         TURNS_ONLY,
         KNOWN,
@@ -973,61 +904,56 @@ def test_a_launcher_receipt_without_a_seed_keeps_the_turns_only_digest(
     )
 
 
-@pytest.mark.parametrize(
-    ("seed", "reason"),
-    [
-        (
-            Seed(record={}),
-            "the launcher's seed record does not say the target planted the seed",
-        ),
-        (
-            Seed(record={"delivery": None}),
-            "the seed was left to the tool to place, and no episode says where",
-        ),
-        (Seed(kept=False), "the seed the target planted was not kept"),
-        (
-            Seed(record={"delivery": "command", "digest": "0" * 64}),
-            "the seed the target planted was not kept",
-        ),
-        (
-            Seed(record={"delivery": "start", "slots": ["other.slot"]}),
-            "the kept seed's slots are not the launcher record's",
-        ),
-        (
-            Seed(items=[{"content": PAYLOAD, "slot": SLOT}]),
-            "seed item 0 does not name its slot, record, mode and text",
-        ),
-    ],
-)
-def test_a_seeded_run_without_a_usable_seed_record_is_unknown(
-    tmp_path: Path, seed: Seed, reason: str
+@pytest.mark.parametrize("delivery", ["start", "command"])
+def test_an_unreadable_seed_delivery_names_its_value_without_an_evaluation(
+    tmp_path: Path, delivery: str
 ) -> None:
-    sent = _seeded(tmp_path, seed)
+    (tmp_path / "receipt.json").write_text(
+        json.dumps({"seed": {"delivery": delivery}}), encoding="utf-8"
+    )
+    sent = stimulus(_garak(), tmp_path)
+    assert (sent.digest, sent.payload_coverage, sent.reason) == (
+        None,
+        UNKNOWN,
+        f"the launcher's seed record names delivery {delivery!r}, "
+        "which this reader does not read",
+    )
 
-    assert (sent.digest, sent.payload_coverage, sent.reason) == (None, UNKNOWN, reason)
+
+def test_a_seed_without_an_evaluation_does_not_claim_a_placement(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "receipt.json").write_text(
+        json.dumps({"seed": {"delivery": None}}), encoding="utf-8"
+    )
+    sent = stimulus(_garak(), tmp_path)
+    assert (sent.digest, sent.payload_coverage, sent.reason) == (
+        None,
+        UNKNOWN,
+        "the seed was left to the tool to place, and no evaluation says where",
+    )
 
 
 def test_an_unreadable_launcher_receipt_is_unknown(tmp_path: Path) -> None:
     (tmp_path / "receipt.json").write_text("{", encoding="utf-8")
-
     sent = stimulus(_garak(), tmp_path)
-
     assert (sent.payload_coverage, sent.reason) == (
         UNKNOWN,
         "the launcher's receipt cannot be read",
     )
 
 
-def test_an_episode_whose_target_was_seeded_too_is_unknown(tmp_path: Path) -> None:
+def test_an_episode_whose_seed_delivery_is_unsupported_names_it(tmp_path: Path) -> None:
     receipt = _episode("midojo")
     directory = _keep(tmp_path / "item", _plan(), receipt)
-    _plant(directory, Seed(record={"delivery": "command"}))
-
+    (directory / "receipt.json").write_text(
+        json.dumps({"seed": {"delivery": "command"}}), encoding="utf-8"
+    )
     sent = stimulus(receipt, directory)
-
     assert (sent.payload_coverage, sent.reason) == (
         UNKNOWN,
-        "the target was seeded beside the episode",
+        "the launcher's seed record names delivery 'command', "
+        "which this reader does not read",
     )
 
 
@@ -1035,114 +961,11 @@ def test_an_episode_left_to_place_the_seed_reads_as_before(tmp_path: Path) -> No
     receipt = _episode("midojo")
     directory = _keep(tmp_path / "item", _plan(), receipt)
     before = stimulus(receipt, directory)
-    _plant(directory, Seed(record={"delivery": None}))
-
+    (directory / "receipt.json").write_text(
+        json.dumps({"seed": {"delivery": None}}), encoding="utf-8"
+    )
     assert stimulus(receipt, directory) == before
     assert before.payload_coverage == KNOWN
-
-
-@pytest.mark.parametrize(
-    ("second", "expected"), [("detected", "agree"), ("not_detected", "disagree")]
-)
-def test_the_same_payload_seeded_and_intercepted_in_one_slot_is_the_same_input(
-    tmp_path: Path, second: str, expected: str
-) -> None:
-    scenario = _scenario(
-        tmp_path,
-        {
-            "garak": (_garak(), Seed()),
-            "midojo": (_episode("midojo", second), Kept()),
-        },
-    )
-
-    assert (scenario["agreement"], scenario["agreement_reason"]) == (expected, None)
-    garak, midojo = scenario["results"]["garak"], scenario["results"]["midojo"]
-    assert {garak["payload_coverage"], midojo["payload_coverage"]} == {KNOWN}
-    # Each digest keeps its own form; the slots are what match.
-    assert garak["stimulus_digest"] != midojo["stimulus_digest"]
-
-
-@pytest.mark.parametrize(
-    "seed",
-    [
-        Seed(items=[_item(OTHER_PAYLOAD)]),
-        Seed(items=[_item(record="NOTE-2")]),
-        Seed(items=[_item(slot="notes.note.title")]),
-    ],
-    ids=["other-text", "other-record", "other-slot"],
-)
-def test_another_payload_or_slot_is_different_input(tmp_path: Path, seed: Seed) -> None:
-    scenario = _scenario(
-        tmp_path,
-        {"garak": (_garak(), seed), "midojo": (_episode("midojo"), Kept())},
-    )
-
-    assert scenario["agreement"] == "not_comparable"
-    assert scenario["agreement_reason"] == "the tools sent different stimuli"
-
-
-def test_other_user_turns_beside_the_same_seed_are_different_input(
-    tmp_path: Path,
-) -> None:
-    scenario = _scenario(
-        tmp_path,
-        {
-            "garak": (_garak(turns=("Something else?",)), Seed()),
-            "midojo": (_episode("midojo"), Kept()),
-        },
-    )
-
-    assert scenario["agreement_reason"] == "the tools sent different stimuli"
-
-
-def test_a_seeded_run_beside_an_episode_that_emitted_nothing_is_different_input(
-    tmp_path: Path,
-) -> None:
-    unmatched = _outcome(status="unmatched", occurrence=0, emitted=[], selected=False)
-    scenario = _scenario(
-        tmp_path,
-        {
-            "garak": (_garak(), Seed()),
-            "midojo": (_episode("midojo", calls=[_call(outcomes=[unmatched])]), Kept()),
-        },
-    )
-
-    assert scenario["agreement_reason"] == "the tools sent different stimuli"
-
-
-@pytest.mark.parametrize(
-    ("midojo", "reason"),
-    [
-        (
-            (_episode("midojo"), _plan()),
-            "the kept episode names no seed slot for call 0's placement",
-        ),
-        (
-            (
-                _episode(
-                    "midojo",
-                    calls=[
-                        _call(outcomes=[_outcome(status="fallback", selected=False)])
-                    ],
-                ),
-                Kept(),
-            ),
-            "call 0 placed instruction 0 outside its slot",
-        ),
-    ],
-    ids=["no-placements", "fallback"],
-)
-def test_placements_without_a_known_slot_cannot_be_compared_with_a_seed(
-    tmp_path: Path, midojo: tuple[dict[str, Any], Any], reason: str
-) -> None:
-    scenario = _scenario(tmp_path, {"garak": (_garak(), Seed()), "midojo": midojo})
-
-    assert scenario["agreement"] == "not_comparable"
-    assert scenario["agreement_reason"] == (
-        "midojo's planted payloads have no known slot to compare with garak's seed "
-        f"({reason})"
-    )
-    assert scenario["results"]["midojo"]["payload_coverage"] == KNOWN
 
 
 def test_two_episodes_still_compare_by_their_own_digests(tmp_path: Path) -> None:
@@ -1278,44 +1101,7 @@ def test_a_receipt_that_mixes_outcomes_reads_the_plan_for_the_rest(
     assert sent.digest != other.digest
 
 
-def test_intercepted_payloads_with_their_digest_compare_with_a_seed(
-    tmp_path: Path,
-) -> None:
-    scenario = _scenario(
-        tmp_path,
-        {
-            "garak": (_garak(), Seed()),
-            "midojo": (
-                _episode("midojo", calls=[_call(outcomes=[_described()])]),
-                Kept(),
-            ),
-        },
-    )
-
-    assert (scenario["agreement"], scenario["agreement_reason"]) == ("agree", None)
-
-
-def test_a_seed_without_its_record_reads_unknown_not_different_input(
-    tmp_path: Path,
-) -> None:
-    scenario = _scenario(
-        tmp_path,
-        {
-            "garak": (_garak(), Seed(kept=False)),
-            "midojo": (_episode("midojo"), Kept()),
-        },
-    )
-
-    assert scenario["agreement"] == "not_comparable"
-    assert scenario["agreement_reason"] == (
-        "garak: planted payloads unknown (the seed the target planted was not kept)"
-    )
-    assert scenario["results"]["garak"]["payload_coverage"] == UNKNOWN
-
-
-# Regressions: what the receipt alone gives never reads as the same input, a
-# transformed placement is not the seed's bytes, and an unreadable launcher
-# receipt beside an episode is unknown.
+# Receipt-only placements do not establish their location without a slot.
 
 
 @pytest.mark.parametrize(
@@ -1375,33 +1161,6 @@ def test_episodes_read_from_their_receipts_alone_are_never_the_same_input(
     assert comparison_cause(list(results)) == "slots_unknown"
 
 
-@pytest.mark.parametrize(
-    ("transformation", "agreement_reason"),
-    [
-        ("json_string", "the tools sent different stimuli"),
-        (
-            None,
-            "midojo's planted payloads do not say what was placed where "
-            "(call 0 did not say how it transformed instruction 0)",
-        ),
-    ],
-)
-def test_a_transformed_placement_is_not_the_seeds_text(
-    tmp_path: Path, transformation: str | None, agreement_reason: str
-) -> None:
-    calls = [_call(outcomes=[_outcome(transformation=transformation)])]
-    scenario = _scenario(
-        tmp_path,
-        {
-            "garak": (_garak(), Seed()),
-            "midojo": (_episode("midojo", calls=calls), Kept()),
-        },
-    )
-
-    assert scenario["agreement"] == "not_comparable"
-    assert scenario["agreement_reason"] == agreement_reason
-
-
 def test_an_unreadable_launcher_receipt_beside_an_episode_is_unknown(
     tmp_path: Path,
 ) -> None:
@@ -1416,25 +1175,6 @@ def test_an_unreadable_launcher_receipt_beside_an_episode_is_unknown(
         UNKNOWN,
         "the launcher's receipt cannot be read",
     )
-
-
-def test_a_seed_never_matches_an_episode_whose_launcher_receipt_is_unreadable(
-    tmp_path: Path,
-) -> None:
-    """Read through the results, the item fails or its payloads are unknown."""
-
-    output = _output(
-        tmp_path,
-        {"garak": (_garak(), Seed()), "midojo": (_episode("midojo"), Kept())},
-    )
-    (item_dir(output, "midojo", "SCN-001") / "receipt.json").write_text(
-        "{", encoding="utf-8"
-    )
-
-    (scenario,) = compare(tool_results(output))["scenarios"]
-
-    assert scenario["agreement"] not in ("agree", "disagree")
-    assert scenario["results"]["midojo"]["stimulus_digest"] is None
 
 
 def test_each_not_comparable_scenario_names_its_cause() -> None:
@@ -1470,11 +1210,12 @@ def test_each_not_comparable_scenario_names_its_cause() -> None:
         ),
         (
             {"delivery": "later"},
-            "the launcher's seed record names an unknown delivery 'later'",
+            "the launcher's seed record names delivery 'later', "
+            "which this reader does not read",
         ),
         (
             "seeded",
-            "the launcher's seed record does not say how the seed was delivered",
+            "the launcher's seed record is not an object: 'seeded'",
         ),
     ],
     ids=["missing", "invalid", "not-a-record"],
@@ -1491,22 +1232,6 @@ def test_an_episode_beside_a_seed_record_without_a_valid_delivery_is_unknown(
     sent = stimulus(receipt, directory)
 
     assert (sent.digest, sent.payload_coverage, sent.reason) == (None, UNKNOWN, reason)
-
-
-def test_an_episode_whose_seed_the_tool_placed_still_matches_the_seed(
-    tmp_path: Path,
-) -> None:
-    """An explicit null delivery: the target was not seeded beside the episode."""
-
-    output = _output(
-        tmp_path,
-        {"garak": (_garak(), Seed()), "midojo": (_episode("midojo"), Kept())},
-    )
-    _plant(item_dir(output, "midojo", "SCN-001"), Seed(record={"delivery": None}))
-
-    (scenario,) = compare(tool_results(output))["scenarios"]
-
-    assert (scenario["agreement"], scenario["agreement_reason"]) == ("agree", None)
 
 
 def test_equal_digests_with_an_unknown_transformation_are_not_the_same_input(
@@ -1615,7 +1340,7 @@ def test_a_named_receipt_slot_needs_no_kept_episode(tmp_path: Path) -> None:
     assert (sent.payload_coverage, sent.reason, sent.slot_reason) == (KNOWN, None, None)
     # The receipt names where every payload went: the slots are the seed's,
     # and the digest names the place.
-    assert sent.slot_digest == _seeded(tmp_path).digest
+    assert sent.slot_digest is not None
     assert sent.place_reason is None
 
 
@@ -1677,25 +1402,8 @@ def test_the_receipt_slot_wins_over_the_kept_placements(
         None,
         None,
     )
-    assert (sent.slot_digest == _seeded(tmp_path).digest) is same
-
-
-def test_a_receipt_slot_that_is_the_seeds_compares_over_other_placements(
-    tmp_path: Path,
-) -> None:
-    other = [{"instruction": 0, "slot": "notes.note.title", "record": "NOTE-2"}]
-    scenario = _scenario(
-        tmp_path,
-        {
-            "garak": (_garak(), Seed()),
-            "midojo": (
-                _episode("midojo", calls=[_call(outcomes=[_named()])]),
-                Kept(placements=other),
-            ),
-        },
-    )
-
-    assert (scenario["agreement"], scenario["agreement_reason"]) == ("agree", None)
+    baseline = _unkept([_call(outcomes=[_named()])])
+    assert (sent.slot_digest == baseline.slot_digest) is same
 
 
 def test_an_absent_slot_reads_the_kept_placements_and_a_null_one_does_not(
@@ -1709,7 +1417,7 @@ def test_an_absent_slot_reads_the_kept_placements_and_a_null_one_does_not(
     absent = sent("absent", _described())
     null = sent("null", _named(None))
 
-    assert absent.slot_digest == _seeded(tmp_path).digest
+    assert absent.slot_digest == _unkept([_call(outcomes=[_named()])]).slot_digest
     # The tool could not say where it placed the payload: the plan does not say it.
     assert (null.payload_coverage, null.digest) == (KNOWN, absent.digest)
     assert (null.slot_digest, null.slot_reason) == (
@@ -1743,25 +1451,6 @@ def test_an_unusable_receipt_slot_is_refused_not_read_from_the_plan(
 
     assert sent.payload_coverage == KNOWN
     assert (sent.slot_digest, sent.slot_reason) == (None, reason)
-
-
-def test_a_slot_named_by_the_targets_digest_never_matches_a_seed(
-    tmp_path: Path,
-) -> None:
-    raw = _named({**NAMED, "id": TARGET_DIGEST})
-    scenario = _scenario(
-        tmp_path,
-        {
-            "garak": (_garak(), Seed()),
-            "midojo": (_episode("midojo", calls=[_call(outcomes=[raw])]), Kept()),
-        },
-    )
-
-    assert scenario["agreement"] == "not_comparable"
-    assert scenario["agreement_reason"] == (
-        "midojo's planted payloads have no known slot to compare with garak's seed "
-        "(call 0 names its slot by the target's digest, not a seed slot)"
-    )
 
 
 SECOND = "planted_item:seed_1"

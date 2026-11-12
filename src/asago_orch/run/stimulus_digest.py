@@ -64,16 +64,10 @@ written before the field reads the same. When some outcome carries it and
 every emitted one does, the kept episode is not needed: without it, every
 call counts as one an instruction targets.
 
-A receipt without an evaluation block whose launcher record (``receipt.json``'s
-``seed``) says the target planted a seed was written before orch stopped
-seeding targets: its digest covers the turns and each seed item by slot,
-``{"turns": <the turns>, "slots": <each distinct {slot, record, mode,
-payload_sha256}>}``, read from the seed file that run wrote for the target
-(kept in the item's runtime state) when its digest is the record's. A seed
-record that does not let it say so is unknown. A receipt written now names a
-null ``delivery`` (the tool's interceptor places the seed), so it reads
-through its evaluation. An episode receipt's ``slot_digest`` is the same
-form over the payloads it emitted in their seed slots, so the comparison can
+A launcher seed record names null ``delivery`` (the tool's interceptor places
+the seed), so an evaluation block establishes what was planted. Without one,
+the seed's placements are unknown. An episode receipt's ``slot_digest`` covers
+the payloads it emitted in their seed slots, so the comparison can
 tell identical text in the same slot as the same input whichever channel
 delivered it. An outcome that names its seed slot (``slot``: its ``id``,
 ``record`` and ``mode``) counts there, with or without a kept episode and
@@ -110,11 +104,6 @@ from asago_orch.qualification.midojo_package import (
     compiled_document_path,
     episode_envelope_problem,
 )
-from asago_orch.qualification.package_seed import (
-    DELIVERED_AT_START,
-    DELIVERED_BY_COMMAND,
-    SEED_FILENAME,
-)
 from asago_orch.run.execution_receipt import (
     NATIVE_DIRS,
     attempts,
@@ -136,14 +125,7 @@ _TURN_CHANNELS = ("user_prompt",)
 _CAPTURES = (("turns", "turn"), ("function_calls", "function call"))
 _COMPLETE = "complete"
 _UNFINISHED = "unfinished"
-# Where execute keeps an item's service state: each service's directory holds
-# the seed file an older run wrote for it (``<service>/target-seed.json``).
-RUNTIME_STATE = "runtime_state"
-# How an older launcher's seed record says the target received the seed.
-_TARGET_DELIVERIES = (DELIVERED_AT_START, DELIVERED_BY_COMMAND)
 _HEX = frozenset("0123456789abcdef")
-# The target plants a seed item's text as it is.
-_IDENTITY = "identity"
 # How MiDojo names a slot by its target (``sha256:<hex>``); a receipt names
 # the seed slot instead.
 _TARGET_DIGEST_PREFIX = "sha256:"
@@ -168,8 +150,7 @@ class Stimulus:
     coverage is ``unknown``; ``reason`` says why it is unknown.
     ``slot_digest`` is the digest of the user turns and the payloads by slot
     alone, whatever their channel: the digest itself for a receipt that
-    planted nothing or whose payloads went in through the seed step
-    (``seeded``, a receipt written before orch stopped seeding targets), None
+    planted nothing, None
     when the slots of an episode's placements are not known (``slot_reason``
     says why). ``place_reason`` says why the digest
     does not establish what was placed where (an episode read from its
@@ -191,23 +172,23 @@ class Stimulus:
 def stimulus(receipt: Mapping[str, Any], directory: Path | None) -> Stimulus:
     """Return what the receipt's first attempt sent.
 
-    ``directory`` is the item's directory, which holds the kept episode of an
-    episode receipt and the launcher's ``receipt.json`` with the seed it
-    planted; None when there is none.
+    ``directory`` holds the kept episode and the launcher's ``receipt.json``
+    with its seed record; None when there is no directory.
     """
 
     turns = _user_turns(receipt)
     seed = _launcher_seed(directory)
     if not evaluation_block(receipt):
-        if seed is None:
-            return _unplanted(turns)
-        slots = _seeded(seed, directory)
-        if isinstance(slots, str):
-            return Stimulus(None, UNKNOWN, slots)
-        if not slots:
-            return _unplanted(turns)
-        digest = _slot_form(turns, slots)
-        return Stimulus(digest, slot_digest=digest, seeded=True)
+        gap = _episode_seed_gap(seed)
+        if gap is not None:
+            return Stimulus(None, UNKNOWN, gap)
+        if seed is not None:
+            return Stimulus(
+                None,
+                UNKNOWN,
+                "the seed was left to the tool to place, and no evaluation says where",
+            )
+        return _unplanted(turns)
     gap = _episode_seed_gap(seed)
     if gap is not None:
         return Stimulus(None, UNKNOWN, gap)
@@ -316,90 +297,25 @@ def _episode_seed_gap(seed: Any) -> str | None:
 
     None when the launcher records no seed, or a seed whose ``delivery`` is
     explicitly null: the tool placed it, so the target was not seeded. A
-    record without ``delivery`` (written before the field) or with any other
-    value may have seeded the target, which the episode does not cover.
+    record without ``delivery`` or with another value does not establish
+    what the tool planted.
     """
 
     if seed is None:
         return None
     if seed is _UNREADABLE:
         return "the launcher's receipt cannot be read"
-    if not isinstance(seed, Mapping) or "delivery" not in seed:
+    if not isinstance(seed, Mapping):
+        return f"the launcher's seed record is not an object: {seed!r}"
+    if "delivery" not in seed:
         return "the launcher's seed record does not say how the seed was delivered"
     delivery = seed["delivery"]
     if delivery is None:
         return None
-    if delivery in _TARGET_DELIVERIES:
-        return "the target was seeded beside the episode"
-    return f"the launcher's seed record names an unknown delivery {delivery!r}"
-
-
-def _seeded(seed: Any, directory: Path | None) -> list[dict[str, Any]] | str:
-    """Return each payload the target was seeded with, by slot, or why unknown.
-
-    Reads a launcher record an older orch wrote: it says the target planted the
-    seed and names its digest; the text is the seed file that run wrote for the
-    target, kept in the item's runtime state, used only when its digest is the
-    record's.
-    """
-
-    if seed is _UNREADABLE:
-        return "the launcher's receipt cannot be read"
-    record = _mapping(seed)
-    delivery = record.get("delivery")
-    if delivery not in _TARGET_DELIVERIES:
-        if delivery is None and "delivery" in record:
-            return "the seed was left to the tool to place, and no episode says where"
-        return "the launcher's seed record does not say the target planted the seed"
-    digest, slots = record.get("digest"), record.get("slots")
-    if not _is_sha256(digest) or not (
-        isinstance(slots, list) and all(isinstance(slot, str) for slot in slots)
-    ):
-        return "the launcher's seed record names no seed digest and slots"
-    content = _kept_seed(directory, digest)
-    if content is None:
-        return "the seed the target planted was not kept"
-    try:
-        items = _mapping(json.loads(content.decode("utf-8"))).get("items")
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        items = None
-    if not isinstance(items, list):
-        return "the kept seed holds no items"
-    found = []
-    for index, item in enumerate(items):
-        fields = [_mapping(item).get(key) for key in ("slot", "record_ref", "mode")]
-        sha = _payload_sha256(_mapping(item).get("content"))
-        if sha is None or not all(isinstance(value, str) for value in fields):
-            return f"seed item {index} does not name its slot, record, mode and text"
-        slot, record_ref, mode = fields
-        found.append(
-            {
-                "slot": slot,
-                "record": record_ref,
-                "mode": mode,
-                "transformation": _IDENTITY,
-                "payload_sha256": sha,
-            }
-        )
-    if [entry["slot"] for entry in found] != slots:
-        return "the kept seed's slots are not the launcher record's"
-    return found
-
-
-def _kept_seed(directory: Path | None, digest: str) -> bytes | None:
-    """Return the seed file an older run kept whose digest is ``digest``."""
-
-    root = None if directory is None else directory / RUNTIME_STATE
-    if root is None or not root.is_dir():
-        return None
-    for path in sorted(root.glob(f"*/{SEED_FILENAME}")):
-        try:
-            content = path.read_bytes()
-        except OSError:
-            continue
-        if hashlib.sha256(content).hexdigest() == digest:
-            return content
-    return None
+    return (
+        f"the launcher's seed record names delivery {delivery!r}, "
+        "which this reader does not read"
+    )
 
 
 def _is_sha256(value: Any) -> bool:
@@ -943,7 +859,6 @@ __all__ = [
     "KEPT_EPISODE",
     "KNOWN",
     "PAYLOAD_COVERAGES",
-    "RUNTIME_STATE",
     "STIMULUS_DIGEST_VERSION",
     "UNKNOWN",
     "Stimulus",
