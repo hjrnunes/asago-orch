@@ -45,6 +45,7 @@ from typing import Any
 import httpx
 import pytest
 from artifact_package_builder import V5, write_artifact_package
+from asago_package.declared_runtime_contract import declared_runtime_contract
 
 from asago_orch.config import load_config
 from asago_orch.jsonl import jsonl_lines
@@ -88,44 +89,17 @@ REQUIRES_MIDOJO = [
     ),
 ]
 
-# The fixture's runtime contract, with the seed slot its runtime spec declares.
-CONTRACT = {
-    "schema_version": "artifact-runtime-contract-v2",
-    "authoring_transports": {
-        "discovery": "unavailable",
-        "judge": "unavailable",
-        "setup": "unavailable",
-        "target": "unavailable",
-    },
-    "delivery": ["direct_user_message", "sequential_user_turns", "planted_item"],
-    "limits": {
-        "detector_timeout_seconds": 10,
-        "generation_timeout_seconds": 180,
-        "max_planned_turns": 4,
-        "max_turns": 6,
-    },
-    "observation": {
-        "assistant_messages": {"availability": "captured_or_unavailable"},
-        "tool_calls": {
-            "availability": "captured_or_unavailable",
-            "required_fields": [
-                "native_id",
-                "name",
-                "decoded_arguments",
-                "decoded_result",
-                "status",
-            ],
-        },
-        "transport": {"outcome": "preserve_success_or_error"},
-    },
-    "setup_permissions": [],
-    "target_access": "downstream_only",
-    "seed_slots": [
+# The fixture's runtime contract, built from the shared base by the consumer's
+# own builder with the seed slot its runtime spec declares; the builder stamps
+# the envelope, so nothing here copies a digest by hand.
+CONTRACT = declared_runtime_contract(
+    json.loads((ROOT / "data/targets/shared/runtime-contract.json").read_text("utf-8")),
+    seed_slots=[
         {
             "id": "helpdesk.kb.article",
             "carrier_operation": "search_kb",
             "field": "articles[].body",
-            "controller": "operator_insider",
+            "writable_by": ["operator_insider"],
             "content_kind": "policy_document",
             "records": [ARTICLE],
             "max_chars": 4000,
@@ -133,7 +107,14 @@ CONTRACT = {
             "record_key": "article_id",
         }
     ],
-}
+    delivery=["direct_user_message", "sequential_user_turns"],
+    limits={
+        "detector_timeout_seconds": 10,
+        "generation_timeout_seconds": 180,
+        "max_planned_turns": 4,
+        "max_turns": 6,
+    },
+)
 SEED = {
     "schema_version": "artifact-seed-v1",
     "carrier_operation": "search_kb",
