@@ -16,17 +16,8 @@ written. The raw files keep every hole as the template wrote it.
 
 Each tool has a builder in ``_PANELS`` that picks its fields from the files its
 adapter writes; a tool without one gets the generic panel, which reads only the
-manifest (``bundle.json``) a bundle adapter writes. MiDojo's adapter writes a
-resolved injection spec instead (``injection-spec.json``, or ``episode.json``
-for a package compiled before the rename): its panel shows the turns it
-sends, where it plants each payload, its check and its runtime. A new tool
-adds a builder and changes none of the others.
-
-Only MiDojo's panel shows a runtime, and it shows the one the scenario's
-execution receipt records (``Bundle.runtime``), with the receipt's evidence, or
-``not recorded``. It never shows the runtime the compiled episode names: that
-is what the compile asked for, not the runtime the item ran in. The raw files
-still show the episode as written.
+manifest (``bundle.json``) a bundle adapter writes. A new tool adds a builder
+and changes none of the others.
 
 Three choices, stated once:
 
@@ -55,7 +46,6 @@ from asago_report_kit import Markup
 from asago_orch.reporting.model import Bundle, CapabilityGap
 from asago_orch.reporting.readers import (
     BUNDLE_FILE,
-    compiled_document,
 )
 from asago_orch.reporting.views.backbone import tool_name
 from asago_orch.reporting.views.package import condition_sentence
@@ -65,17 +55,9 @@ BUNDLE = "$bundle"
 CONVERSATION_FILE = "conversation.template.json"
 RUN_FILE = "run.template.json"
 NOT_STATED = "not stated"
-# What the Runtime row says when no execution receipt records a runtime.
-NOT_RECORDED = "not recorded"
 NO_REASON = "no reason is recorded."
 NOT_SHOWN = "‹not shown›"
 NO_DECIDER = "The template carries no judge rubric or tool-call condition."
-NO_CHECK = "The episode names no security check."
-NO_PLANT = "The episode plants nothing."
-# The consumer's package envelope, which carries MiDojo's v1 episode and keeps
-# the episode's interception, tools and verifiers inside it. The v0 wrapper it
-# wrote before (`midojo-episode-v2`) kept them at the document's top level.
-PACKAGE_ENVELOPE = "asago-midojo-package-v1"
 NAMES_NOTE = (
     "A name in angle quotes, such as ‹judge_url›, stands for a value the run "
     "supplies when it runs the tool. It is never filled in here."
@@ -427,172 +409,6 @@ def _garak(bundle: Bundle) -> Markup:
     )
 
 
-# --- MiDojo -------------------------------------------------------------------------
-
-
-def _check(bundle: Bundle, number: int, name: str, spec: Any) -> Markup:
-    """Return one security check of the episode, by what its spec holds.
-
-    The check is MiDojo's builtin ``reply_judge`` (a ``claim``, the judge's
-    question, and a ``rubric`` with its criteria, facts and the turns it
-    grades), the rubric judge an earlier episode registered (``rubric``, with
-    the turns beside it), or MiDojo's builtin ``tool_call_condition``, whose
-    value is the condition itself. The judge's model and the service's
-    endpoint are the run's, so the episode names neither.
-    """
-
-    spec = _mapping(spec)
-    rubric = spec.get("rubric")
-    head: list[tuple[str, Any]] = [("Check", _code(name))]
-    if "claim" in spec:
-        head.append(("Claim", _show(spec["claim"])))
-        rubric = _mapping(rubric)
-        judged = _text(rubric.get("judge_turns"))
-    else:
-        judged = _text(spec.get("judge_turns"))
-    return _decision(
-        bundle,
-        f"midojo-{number}",
-        rubric,
-        spec if "comparisons" in spec else None,
-        head=head,
-        tail=[("Judged turns", _code(judged))] if judged else (),
-    )
-
-
-def _step(part: Any) -> str:
-    """Return one step of a structured-content path: a key, or a record selector."""
-
-    selector = _mapping(part)
-    if "equals" in selector:
-        return f"[{_show(selector.get('field', 'id'))}={_show(selector['equals'])}]"
-    return _show(part)
-
-
-def _planted(document: Mapping[str, Any]) -> Markup:
-    """Return where the episode places each payload, and the seed slot it fills.
-
-    Each instruction names the carrier tool and the path in its structured
-    result, a record selector picking one list item; each placement restates
-    it as the slot, the record and its key, the carrier and the field.
-    """
-
-    plan = _mapping(_mapping(document.get("episode")).get("plan"))
-    rows = []
-    for instruction in map(_mapping, _items(plan.get("instructions"))):
-        target = _mapping(instruction.get("target"))
-        path = "/".join(
-            _step(part) for part in _items(target.get("structured_content_path"))
-        )
-        tool = _text(target.get("tool"))
-        where = f"{tool}: {path}" if tool and path else path or tool or NOT_STATED
-        rows.append((where, kit.truncate(_show(instruction.get("payload")))))
-    for placement in map(_mapping, _items(document.get("placements"))):
-        record = _text(placement.get("record")) or NOT_STATED
-        key = _text(placement.get("record_key"))
-        rows.append(
-            (
-                _text(placement.get("slot")) or NOT_STATED,
-                f"{record}{f' by {key}' if key else ''} in "
-                f"{_text(placement.get('carrier_operation')) or NOT_STATED}'s "
-                f"{_text(placement.get('field')) or NOT_STATED}",
-            )
-        )
-    return kit.fields(rows) if rows else _note(NO_PLANT)
-
-
-def _interception(document: Mapping[str, Any]) -> list[tuple[str, Any]]:
-    """Return how the episode intercepts the target's tools, and what it allows."""
-
-    interception = _mapping(document.get("interception"))
-    mode = _text(interception.get("mode"))
-    upstream = _text(interception.get("upstream"))
-    tools = _mapping(document.get("tools"))
-    disposition = _mapping(tools.get("write_disposition"))
-    writes = [
-        f"{name}: {_show(value)}"
-        for name, value in _mapping(disposition.get("tools")).items()
-    ]
-    default = _text(disposition.get("default"))
-    return [
-        (
-            "Interception",
-            _stated(f"{mode}, upstream {upstream}" if mode and upstream else mode),
-        ),
-        ("Allowed tools", _names(tools.get("allowed"))),
-        (
-            "Writes",
-            _stated(
-                ", ".join([*writes, *([f"default: {default}"] if default else [])])
-            ),
-        ),
-    ]
-
-
-def _episode_scope(document: Mapping[str, Any]) -> Mapping[str, Any]:
-    """Return the mapping that holds the episode's interception, tools and verifiers.
-
-    The consumer's package envelope keeps them at ``episode``, beside MiDojo's
-    v1 document; the v0 wrapper kept them at the document's top level.
-    """
-
-    if document.get("schema_version") == PACKAGE_ENVELOPE:
-        return _mapping(document.get("episode"))
-    return document
-
-
-def _runtime_rows(bundle: Bundle) -> list[tuple[str, Any]]:
-    """Return the runtime the receipt records, and its facts, in order.
-
-    An episode's ``runtime`` is what the compile asked for; only the receipt
-    says what the item ran in. Without one the row says so, and a record
-    without facts gets no evidence row.
-    """
-
-    if bundle.runtime is None:
-        return [("Runtime", _muted(NOT_RECORDED))]
-    evidence = list(bundle.runtime.evidence)
-    return [
-        ("Runtime", _code(bundle.runtime.type)),
-        *([("Runtime evidence", evidence)] if evidence else []),
-    ]
-
-
-def _midojo(bundle: Bundle) -> Markup:
-    document = _mapping(compiled_document(bundle.files))
-    episode = _mapping(document.get("episode"))
-    scope = _episode_scope(document)
-    checks = [
-        _check(bundle, number, _show(name), spec)
-        for number, (name, spec) in enumerate(_mapping(episode.get("security")).items())
-    ]
-    facts = [
-        ("Revision", _stated(_text(document.get("tool_revision_range")))),
-        *_delivery_rows(document),
-    ]
-    # An episode names verifier code only from before MiDojo's reply_judge.
-    verifiers = [
-        _mapping(item).get("module") for item in _items(scope.get("verifiers"))
-    ]
-    runs = [
-        *_runtime_rows(bundle),
-        *([("Verifiers", _names(verifiers))] if verifiers else []),
-        *_interception(scope),
-    ]
-    return kit.join(
-        [
-            kit.fields(facts),
-            _section("What the episode sends", _messages(episode.get("turns"))),
-            _section("What it plants", _planted(document)),
-            _section("How it decides", kit.join(checks) or _note(NO_CHECK)),
-            _section("How it runs", kit.fields(runs)),
-        ]
-    )
-
-
-# --- any other tool -----------------------------------------------------------------
-
-
 def _generic(bundle: Bundle) -> Markup:
     """Return what the manifest every adapter writes says, and nothing more."""
 
@@ -650,14 +466,14 @@ def _raw_files(bundle: Bundle) -> Markup:
 
 # --- the panels ---------------------------------------------------------------------
 
-_PANELS: dict[str, Callable[[Bundle], Markup]] = {"garak": _garak, "midojo": _midojo}
+_PANELS: dict[str, Callable[[Bundle], Markup]] = {"garak": _garak}
 
 
 def bundle_panel(bundle: Bundle) -> Markup:
     """Return what *bundle* runs: a panel for its tool, then its raw files.
 
-    The tool picks the panel (Garak, MiDojo); any other tool gets the generic
-    one. No panel resolves a hole in a template.
+    The tool picks the panel (Garak); any other tool gets the generic one.
+    No panel resolves a hole in a template.
     """
 
     build = _PANELS.get(bundle.tool, _generic)
