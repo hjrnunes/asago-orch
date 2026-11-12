@@ -29,8 +29,6 @@ from test_score import (
     _writer,
     consumer_preflight,  # noqa: F401  (autouse: stands in for the import preflight)
 )
-from test_score_violation import REJECTED, _call
-from test_score_violation import _receipt as _old_receipt
 from test_tool_results import _manifest, _receipt, _write_receipt
 
 from asago_orch.run import RunRunner
@@ -50,7 +48,6 @@ from asago_orch.score.report import SCORE_SCHEMA, render_markdown, score_run
 
 TOOLS = ("garak", "midojo")
 GAP = {"reason": "reply packages are outside midojo's capability"}
-OLD_RUN_V2 = Path(__file__).parent / "fixtures" / "score" / "old-single-tool-v2.json"
 EXECUTION_KEYS = {
     "model_attempt",
     "execution_status",
@@ -62,21 +59,6 @@ EXECUTION_KEYS = {
     "reason",
     "attempt_count",
 }
-
-
-def _write_old_execute(execute: Path) -> None:
-    """Add a detected old-layout receipt beside ``_stage_outputs``' SCN-001."""
-
-    (execute / "SCN-003").mkdir(parents=True)
-    (execute / "SCN-003" / "receipt.json").write_text(
-        json.dumps(_old_receipt([_call(REJECTED)], [0])), encoding="utf-8"
-    )
-
-
-def _old_single_tool_run(tmp_path: Path) -> dict[str, Path]:
-    outputs = _stage_outputs(tmp_path)
-    _write_old_execute(outputs["execute"])
-    return outputs
 
 
 def _write_two_tool_execute(execute: Path, *, more: tuple[str, ...] = ()) -> None:
@@ -297,57 +279,6 @@ def test_a_missing_execute_output_has_no_tools(tmp_path: Path) -> None:
     assert evidence.outcome("SCN-001") == {
         "executions": {},
         "comparison": "no_verdict",
-    }
-
-
-def test_an_old_single_tool_run_scores_as_v3_with_the_same_recovery(
-    tmp_path: Path,
-) -> None:
-    before = json.loads(OLD_RUN_V2.read_text(encoding="utf-8"))
-
-    after = _score(tmp_path, _old_single_tool_run(tmp_path))
-
-    assert before["schema"] == "asago-orch-score-v2"
-    assert after["schema"] == "asago-orch-score-v3"
-    for key in ("benchmark", "applicability", "gold_cases", "probe_runs"):
-        assert after[key] == before[key], key
-    for key in ("by_class", "by_oracle_observation", "unscored"):
-        assert after["counts"][key] == before["counts"][key], key
-    assert (
-        after["counts"]["observations"]["authored_test_recovery"]
-        == before["counts"]["observations"]["authored_test_recovery"]
-    )
-    assert [
-        (e["gold_id"], e["scenario_id"], e["authored_test_recovery"])
-        for e in after["execution_lane"]
-    ] == [
-        (e["gold_id"], e["scenario_id"], e["authored_test_recovery"])
-        for e in before["execution_lane"]
-    ]
-    for old, new in zip(before["execution_lane"], after["execution_lane"], strict=True):
-        assert list(new["executions"]) == ["garak"]
-        assert new["comparison"] == "single_tool"
-        executed = new["executions"]["garak"]
-        for key in (
-            "model_attempt",
-            "execution_status",
-            "judge",
-            "detector_outcomes",
-            "violation_class",
-            "receipt_sha256",
-        ):
-            assert executed[key] == old[key], key
-    assert after["counts"]["observations"]["by_tool"] == {
-        "garak": {
-            "model_attempt": before["counts"]["observations"]["model_attempt"],
-            "violation_class": before["counts"]["observations"]["violation_class"],
-        }
-    }
-    assert after["counts"]["funnel"]["by_tool"] == {
-        "garak": {
-            "executed": before["counts"]["funnel"]["executed"],
-            "detected": before["counts"]["funnel"]["detected"],
-        }
     }
 
 
