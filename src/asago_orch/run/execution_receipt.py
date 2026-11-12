@@ -54,7 +54,7 @@ NATIVE_DIRS = ("generation_capture",)
 PROXY_CALLS = Path("mcp_capture/calls.jsonl")
 GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
 # The reasons a tool's parse fails a run whose sealed evidence cannot be
-# trusted (MiDojo's episode or Garak's probe: a snapshot or verdict that is
+# trusted (a probe-sealed episode: a snapshot or verdict that is
 # missing, malformed or disagrees with itself or the episode, calls the MCP
 # proxy recorded that differ from the snapshot's forwarded calls, a placement
 # that put no payload in what the agent read, or a verdict whose grade ran a

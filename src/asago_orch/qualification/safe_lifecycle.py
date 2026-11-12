@@ -49,7 +49,8 @@ MAX_FREE_PORT = 65535
 # a MiDojo evaluation's session or control plane, and those that name the real
 # MCP server, a route past MiDojo's host interceptor (the set MiDojo withholds
 # from a host-mode agent, ``midojo.tool_endpoint.HOST_MODE_WITHHELD_ENV``). A
-# target and its gateway run plain; only MiDojo's runner holds a session.
+# target and its gateway run plain; only the probe's in-process control plane
+# holds a session.
 TOOL_SESSION_ENV = (
     "MIDOJO_SESSION_TOKEN",
     "MIDOJO_URL",

@@ -9,9 +9,9 @@ own work directory fills one there. The copies keep their names, so a compile
 reads ``target.yaml`` beside the two files it names, and the fingerprint
 covers the sources' digests (a copy's digest is its source's).
 
-MiDojo's episode compile and Garak's probe-source compile both read these
+The Garak probe-source compile reads these
 three files; this module is the one place that stages them. It also builds
-the one compile option both entries pass besides the target: the turns a
+the one compile option the entry passes besides the target: the turns a
 reply's judge grades.
 """
 
