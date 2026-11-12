@@ -135,7 +135,9 @@ class BundleEntry:
         manifest = read_manifest(self.compiled_template(package))
         names = manifest.get("values_required")
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
-            raise self.failure("compile", 0, "the template names no requires list")
+            raise self.failure(
+                "compile", 0, "the template names no values_required list"
+            )
         return names
 
     def prepare(

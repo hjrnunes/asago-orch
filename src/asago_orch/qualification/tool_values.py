@@ -4,14 +4,15 @@ A tool whose adapter's ``instantiate`` takes the values already resolved gets
 them here, with the rendered messages and judge facts of the consumer's
 preparation; Garak's adapter prepares the package and fills its template
 itself from orch's run settings. A template names the
-values it needs in its manifest ``requires`` list. The catalog holds the keys
-orch can supply. Ten names are always written, as they were when only Garak
-ran: ``gateway_url``, ``mcp_url``, ``allowed_tools``, ``model``,
+values it needs in its manifest ``values_required`` list. The catalog holds
+the keys orch can supply. Ten names are always written, as they were when
+only Garak ran: ``gateway_url``, ``mcp_url``, ``allowed_tools``, ``model``,
 ``messages``, ``user_turn_<n>``, ``judge_url``, ``judge_model``,
 ``judge_runtime_facts``, and ``judge_turns``. A key beyond them is supplied
-only when ``requires`` names it, and orch refuses a ``requires`` key outside
-the catalog before the tool starts. Such a key is ``service_port``, a free
-loopback port outside the ports the run already uses.
+only when ``values_required`` names it, and orch refuses a
+``values_required`` key outside the catalog before the tool starts. Such a
+key is ``service_port``, a free loopback port outside the ports the run
+already uses.
 """
 
 from __future__ import annotations
@@ -123,11 +124,11 @@ def check_requires(requires: Iterable[str]) -> None:
 
 
 def values_for(requires: Iterable[str], context: ValuesContext) -> dict[str, Any]:
-    """Return the values for a template that requires ``requires``.
+    """Return the values for a template whose ``values_required`` list is ``requires``.
 
-    The base keys are always present. Each extra key is present only when
-    ``requires`` names it. Raise ``UnsupportedValues`` for a key outside the
-    catalog, or one the context cannot supply (an extra with no source, a
+    The base keys are always present. Each extra key is present only when the
+    list names it. Raise ``UnsupportedValues`` for a key outside the catalog,
+    or one the context cannot supply (an extra with no source, a
     ``user_turn_<n>`` past the last message).
     """
 
