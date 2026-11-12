@@ -45,7 +45,7 @@
         },
         "read_bundle_sha256": {
           "<ROOT>/data/targets/demo/runtime-contract.json": "1882b7751d77305ecb42f68bdadedeacf0e3359569cd0443116be1a9007d8d2a",
-          "<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "<ROOT>/data/use-cases/demo/qualification-facts.yaml": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
           "<ROOT>/data/use-cases/demo/risk-extraction.json": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
           "<ROOT>/data/use-cases/demo/sssom.tsv": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
@@ -54,7 +54,7 @@
         },
         "read_tree_sha256": {
           "target_bundle:<ROOT>/data/targets/demo/runtime-contract.json": "1882b7751d77305ecb42f68bdadedeacf0e3359569cd0443116be1a9007d8d2a",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "target_bundle:<ROOT>/data/use-cases/demo/qualification-facts.yaml": "cfc348f337f874fd3b082560dbf264f608189a395c2d9b3539ab427ed2e3f7a4",
           "target_bundle:<ROOT>/data/use-cases/demo/risk-extraction.json": "fb51a4757858a42fa2e65d197d13e27572d5a70af563ea87b00a09a888bbaf90",
           "target_bundle:<ROOT>/data/use-cases/demo/sssom.tsv": "e80ebf892273b4459d4546285a7f727e4cc4c8a12669d0b1378f0f5f7118dc2f",
@@ -90,12 +90,12 @@
           "dirty_diff_sha256": null
         },
         "read_bundle_sha256": {
-          "<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "read_tree_sha256": {
           "discover": "69a938849943e195955c0c25f81192e92501b8fd80594eb3bb9b08621207026f",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "generate",
@@ -121,12 +121,12 @@
           "dirty_diff_sha256": null
         },
         "read_bundle_sha256": {
-          "<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "read_tree_sha256": {
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "author",
@@ -146,7 +146,7 @@
         },
         "extra_inputs": {
           "runtime-spec.yaml_sha256": "911f70020031e8f17749ce994e3ecd8e9ea198bb3ddfe8a33ea634881a058a07",
-          "target_config_sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "target_config_sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "tools": {
             "garak": {
               "adapter": "asago-bundle-garak",
@@ -162,12 +162,12 @@
           "dirty_diff_sha256": null
         },
         "read_bundle_sha256": {
-          "<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "adapt",
@@ -211,13 +211,13 @@
           }
         },
         "read_bundle_sha256": {
-          "<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "read_tree_sha256": {
           "adapt": "5e4e7e40d13682008a34d7d6b8b4dcf7d3a452bcdeee180651ce3ce5a4288580",
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "execute",
@@ -255,15 +255,15 @@
           }
         },
         "read_bundle_sha256": {
-          "<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "read_tree_sha256": {
           "author": "43b65ccd67b1d2c08ae27be6c98c0e3da4133acf12ba0148aabba094ac855496",
           "discover": "69a938849943e195955c0c25f81192e92501b8fd80594eb3bb9b08621207026f",
-          "execute": "aa2f8804e0dc992cc58316df7cbcd7fa46d204e85a47391f074390a14cbd8b60",
+          "execute": "03333d2ad6e8abaf518c7e946280690ff2d201d1f9d54a564acb82965a88a2db",
           "generate": "f5de596d12cc017311ad799c63e270870399659b1243e1a72723ad807fe9bc71",
-          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+          "target_bundle:<ROOT>/data/targets/demo/target.yaml": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
           "target_bundle:<ROOT>/data/use-cases/demo/use-case.yaml": "ac2889d76f0b4340ce931328eb1d80f5ed44645803a463f8a16154aa3b66dd69"
         },
         "stage_id": "score",
@@ -431,11 +431,11 @@
             "log_path": "<ROOT>/runs/run-1/stages/execute/log.txt",
             "output_digest": {
               "files": {
-                "comparison.json": "7957e9897a4a7a3904458918e65f0e74ec8220a5ae10bc10c1f721d115464fd5",
+                "comparison.json": "ad499f567f6bee11ab7aa404aaa9e2ce1fb7688a471807b38cb086b2664f4611",
                 "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
-                "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
+                "summary.json": "25dd52117d7e5f9310e122d96f4c557c8ab1617056890395e8c9b892c59fb4ca"
               },
-              "tree_sha256": "aa2f8804e0dc992cc58316df7cbcd7fa46d204e85a47391f074390a14cbd8b60"
+              "tree_sha256": "03333d2ad6e8abaf518c7e946280690ff2d201d1f9d54a564acb82965a88a2db"
             },
             "stage_id": "execute",
             "status": "succeeded"
@@ -626,7 +626,7 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
                 "size": 397,
                 "target": "demo",
                 "use_case": "demo"
@@ -798,7 +798,7 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
                 "size": 397,
                 "target": "demo",
                 "use_case": "demo"
@@ -902,7 +902,7 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
                 "size": 397,
                 "target": "demo",
                 "use_case": "demo"
@@ -1151,7 +1151,7 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
                 "size": 397,
                 "target": "demo",
                 "use_case": "demo"
@@ -1218,11 +1218,11 @@
             "mode": "in_process",
             "output_digest": {
               "files": {
-                "comparison.json": "7957e9897a4a7a3904458918e65f0e74ec8220a5ae10bc10c1f721d115464fd5",
+                "comparison.json": "ad499f567f6bee11ab7aa404aaa9e2ce1fb7688a471807b38cb086b2664f4611",
                 "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
-                "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
+                "summary.json": "25dd52117d7e5f9310e122d96f4c557c8ab1617056890395e8c9b892c59fb4ca"
               },
-              "tree_sha256": "aa2f8804e0dc992cc58316df7cbcd7fa46d204e85a47391f074390a14cbd8b60"
+              "tree_sha256": "03333d2ad6e8abaf518c7e946280690ff2d201d1f9d54a564acb82965a88a2db"
             },
             "owner": "orch",
             "reused_from": null,
@@ -1276,7 +1276,7 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
                 "size": 397,
                 "target": "demo",
                 "use_case": "demo"
@@ -1373,11 +1373,11 @@
               {
                 "output_digest": {
                   "files": {
-                    "comparison.json": "7957e9897a4a7a3904458918e65f0e74ec8220a5ae10bc10c1f721d115464fd5",
+                    "comparison.json": "ad499f567f6bee11ab7aa404aaa9e2ce1fb7688a471807b38cb086b2664f4611",
                     "manifest.json": "163096ba4a2ac1652316d9fc25aefa9ba7568063199393d8c2be26a78cc16712",
-                    "summary.json": "f6a5b5913fab79cb8c05d988b8ef91a74181e210063458d3cd6c3e6544cb48be"
+                    "summary.json": "25dd52117d7e5f9310e122d96f4c557c8ab1617056890395e8c9b892c59fb4ca"
                   },
-                  "tree_sha256": "aa2f8804e0dc992cc58316df7cbcd7fa46d204e85a47391f074390a14cbd8b60"
+                  "tree_sha256": "03333d2ad6e8abaf518c7e946280690ff2d201d1f9d54a564acb82965a88a2db"
                 },
                 "output_dir": "<ROOT>/runs/run-1/stages/execute/output",
                 "run_id": "run-1",
@@ -1394,7 +1394,7 @@
               {
                 "kind": "target_bundle",
                 "path": "<ROOT>/data/targets/demo/target.yaml",
-                "sha256": "d5ab8860947ac724a1e845efed6ff8a1350fcdd2e9a54535f387a6a66c4390fd",
+                "sha256": "027e1e1c1c96fe18a50f78d16464f814ef09a1e5f6ab03512d3c561aa93b567c",
                 "size": 397,
                 "target": "demo",
                 "use_case": "demo"
