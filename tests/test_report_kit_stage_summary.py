@@ -104,7 +104,7 @@ def test_the_status_vocabulary_is_the_kits() -> None:
 @pytest.mark.parametrize(
     ("path", "value", "error"),
     [
-        (["schema_version"], "stage-summary-v2", "schema_version:const"),
+        (["schema_version"], "stage-summary-v9", "schema_version:const"),
         (["status"], "danger", "status:enum"),
         (["alerts", 0, "status"], "error", "alerts/0/status:enum"),
         (["items", 0, "status"], "ok", "items/0/status:enum"),

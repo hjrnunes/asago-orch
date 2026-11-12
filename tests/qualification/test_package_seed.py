@@ -85,7 +85,7 @@ def _launch(root: Path, **changes: Any) -> TargetLaunch:
     [
         SEED,
         {**SEED, "schema_version": "mini-agents-seed-v1"},
-        {**SEED, "schema_version": "artifact-seed-v2"},
+        {**SEED, "schema_version": "artifact-seed-v9"},
         {"items": SEED["items"]},
     ],
 )
