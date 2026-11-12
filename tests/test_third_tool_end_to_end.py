@@ -247,16 +247,6 @@ def _receipt(
                     "assistant_messages": [f"{tool} reply"],
                     "tool_calls": [],
                 },
-                "runtime_observations": {
-                    "source": None,
-                    "processes": [],
-                    "network_calls_allowed": [],
-                    "network_calls_blocked": [],
-                    "files_created": [],
-                    "files_modified": [],
-                    "files_deleted": [],
-                    "security_findings": [],
-                },
                 "detections": [
                     {
                         "detector": detector,
@@ -779,10 +769,11 @@ def test_a_third_tool_runs_beside_garak(
     gapped = results[(FAKE_TOOL, "SCN-006")]
     assert (gapped.status, gapped.reason) == ("capability_gap", FAKEBENCH_GAP)
 
-    # The comparison names all three tools; the changed turn is not comparable.
+    # The comparison names both tools; the changed turn is not comparable, and
+    # a scenario only fakebench grades inconclusive leaves garak alone.
     expected = {
         "SCN-001": "agree",
-        "SCN-002": "agree",
+        "SCN-002": "single_tool",
         "SCN-003": "disagree",
         "SCN-004": "agree",
         "SCN-005": "not_comparable",

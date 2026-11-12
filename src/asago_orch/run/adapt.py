@@ -42,7 +42,6 @@ from pathlib import Path
 from typing import Any
 
 from asago_orch.config import (
-    RUNTIME_UNMANAGED,
     ConfigError,
     ProjectsConfig,
     Stage,
@@ -353,21 +352,6 @@ class AdaptRunner(StageDefaults):
             )
         return argv
 
-    def _runtime_gap(self, tool: str) -> str | None:
-        """Return why the tool cannot run the target's items of its runtime, or None.
-
-        The default runtime always runs; another needs a hook that says the
-        target's items run.
-        """
-
-        runtime = self.config.tools[tool].runtime
-        gap = self._hooks(tool).runtime_gap
-        if runtime == RUNTIME_UNMANAGED or gap is None:
-            return None
-        if self.use_case is None:
-            raise ConfigError(f"{tool} adapt needs a target")
-        return gap(runtime, self.use_case.target)
-
     def _adapt(
         self,
         stage: Stage,
@@ -392,10 +376,6 @@ class AdaptRunner(StageDefaults):
             "package_dir": str(package),
             "template_dir": str(out),
         }
-        runtime_gap = self._runtime_gap(tool)
-        if runtime_gap is not None:
-            _record_runtime_gap(log_path, tool, package, out, runtime_gap, record)
-            return record
         stage_inputs = self._hooks(tool).stage_compile_inputs
         if stage_inputs is not None:
             inputs = compile_inputs_dir(out)
@@ -475,40 +455,6 @@ def _gap_record(stdout: str | None) -> dict[str, Any] | None:
     if isinstance(record, dict) and record.get("kind") == CAPABILITY_GAP:
         return record
     return None
-
-
-def _record_runtime_gap(
-    log_path: Path,
-    tool: str,
-    package: Path,
-    out: Path,
-    reason: str,
-    record: dict[str, Any],
-) -> None:
-    """Write the gap record of a package the tool's runtime cannot run.
-
-    No adapter runs: the record names the package from its manifest and its
-    delivery (``sequential`` or ``single``) from its stimulus.
-    """
-
-    manifest = _read_json_object(package / PACKAGE_MANIFEST)
-    stimulus = _read_json_object(package / STIMULUS_MEMBER)
-    gap = {
-        "kind": CAPABILITY_GAP,
-        "tool": tool,
-        "package_id": manifest.get("package_id") or package.name,
-        "scenario_id": manifest.get("scenario_id") or package.name,
-        "package_digest": manifest.get("manifest_digest") or "unknown",
-        "delivery": "sequential" if stimulus.get("mode") == "sequential" else "single",
-        "reason": reason,
-    }
-    out.mkdir(parents=True, exist_ok=True)
-    (out / GAP_FILENAME).write_text(
-        json.dumps(gap, indent=2, sort_keys=True, ensure_ascii=False) + "\n",
-        encoding="utf-8",
-    )
-    log_path.write_text(f"no compile: {reason}\n", encoding="utf-8")
-    record.update(kind=CAPABILITY_GAP, gap=gap)
 
 
 def _read_json_object(path: Path) -> dict[str, Any]:

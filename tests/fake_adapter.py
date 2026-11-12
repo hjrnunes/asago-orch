@@ -42,15 +42,6 @@ from asago_orch.run.execution_receipt import decode_proxy_result, proxy_error_te
 SERVER_LABEL = "qualification_target"
 OUTCOMES = {True: "detected", False: "not_detected"}
 VERDICT_OUTCOMES = {"supported": "detected", "contradicted": "not_detected"}
-RUNTIME_LISTS = (
-    "processes",
-    "network_calls_allowed",
-    "network_calls_blocked",
-    "files_created",
-    "files_modified",
-    "files_deleted",
-    "security_findings",
-)
 
 
 class TransportFailure(Exception):
@@ -382,10 +373,6 @@ class _Conversation:
                 "source": "tool_native",
                 "assistant_messages": replies,
                 "tool_calls": self.calls,
-            },
-            "runtime_observations": {
-                "source": None,
-                **{name: [] for name in RUNTIME_LISTS},
             },
             "detections": detections,
             "judge": (

@@ -57,9 +57,8 @@ GATEWAY_ACCOUNTING = Path("boundary/gateway-accounting.json")
 # trusted (MiDojo's episode or Garak's probe: a snapshot or verdict that is
 # missing, malformed or disagrees with itself or the episode, calls the MCP
 # proxy recorded that differ from the snapshot's forwarded calls, a placement
-# that put no payload in what the agent read, a verdict whose grade ran a
-# utility check the receipt cannot record, or an OpenShell sandbox whose
-# network events were not collected completely). The target did not fail: the
+# that put no payload in what the agent read, or a verdict whose grade ran a
+# utility check the receipt cannot record). The target did not fail: the
 # receipt has no runtime status and no attempt, and nothing reads the run as a
 # runtime failure. A failed turn (``turn_failed:<n>``) is not one of them.
 TURN_FAILED = "turn_failed:"
@@ -74,7 +73,6 @@ EVIDENCE_INTEGRITY_REASONS = frozenset(
         "evaluation_mismatch",
         "evidence_status_mismatch",
         "injection_not_applied",
-        "openshell_egress_evidence_incomplete",
         "proxy_calls_mismatch",
         "snapshot_digest_mismatch",
         "snapshot_malformed",
@@ -86,15 +84,6 @@ EVIDENCE_INTEGRITY_REASONS = frozenset(
         "verdict_missing",
         "verdict_utility_graded",
     }
-)
-_RUNTIME_LISTS = (
-    "processes",
-    "network_calls_allowed",
-    "network_calls_blocked",
-    "files_created",
-    "files_modified",
-    "files_deleted",
-    "security_findings",
 )
 # The generations the writers produced without the 13c envelope: the pre-schema
 # v1 receipt, and the v2 body stamped() keeps when the schema refuses it.
@@ -412,12 +401,6 @@ def _attempt(frozen: Mapping[str, Any], package_dir: Path | None) -> dict[str, A
             "source": source,
             "assistant_messages": replies,
             "tool_calls": calls,
-        },
-        # The projection observes no runtime: it leaves the optional
-        # ``http_requests`` out, which the contract reads as not observed.
-        "runtime_observations": {
-            "source": None,
-            **{name: [] for name in _RUNTIME_LISTS},
         },
         "detections": _detections(frozen),
         "judge": _judge(frozen),

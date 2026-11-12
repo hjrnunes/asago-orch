@@ -14,7 +14,6 @@ import pytest
 from adapt_support import FakeCompile, adapt_config, ledger_with_packages
 
 from asago_orch.config import (
-    RUNTIME_UNMANAGED,
     ConfigError,
     Tool,
 )
@@ -205,15 +204,6 @@ def test_the_garak_hooks_pass_the_staged_config_when_a_target_is_set() -> None:
         str(directory / "target.yaml"),
     )
     assert hooks.stage_compile_inputs is stage_compile_inputs
-    # Garak runs a planted package's episode through its own probe on the
-    # unmanaged runtime: an item of any other runtime is a named gap, so the
-    # item is recorded without a compile and no sandbox starts.
-    assert hooks.runtime_gap is not None
-    assert hooks.runtime_gap(RUNTIME_UNMANAGED, _target("airbnb")) is None
-    gap = hooks.runtime_gap("openshell", _target("airbnb"))
-    assert gap is not None
-    assert "garak openshell" in gap
-    assert "unmanaged runtime" in gap
 
 
 def test_the_garak_staging_copies_the_three_files_byte_for_byte(

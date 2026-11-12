@@ -120,10 +120,6 @@ _COMMAND_PLACEHOLDERS = frozenset({"python", "port", "mcp_url"})
 _COMMAND_PLACEHOLDER = re.compile(r"\{([^{}]*)\}")
 _ENVIRONMENT_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
-# Where a tool's items run the target. Every tool now runs the unmanaged
-# runtime (orch starts the target and the gateway on the host); the name stays
-# because a tool's runtime record and a recorded run's reader still use it.
-RUNTIME_UNMANAGED = "unmanaged"
 # The producer's model profiles file, relative to its checkout: the profiles
 # the launcher resolves for the target and the judge.
 DEFAULT_PROFILES_FILE = "config/model-profiles.yaml"
@@ -236,8 +232,6 @@ class Tool:
     # The directory, relative to the checkout, holding this tool's copy of the
     # tool-call-condition vectors; doctor compares it with the producer lock.
     condition_vectors: str = ""
-    # Where the tool's items run the target: the unmanaged runtime.
-    runtime: str = RUNTIME_UNMANAGED
 
     def require(self) -> Path:
         """Return the interpreter, or raise when it is absent."""
