@@ -43,7 +43,6 @@ from asago_orch.qualification.package_loader import (
     ArtifactPackageError,
     load_artifact_package,
 )
-from asago_orch.qualification.package_seed import SEED_FILENAME
 from asago_orch.qualification.safe_lifecycle import capture_process_identity
 from asago_orch.qualification.target_launch import TargetLaunch
 
@@ -881,7 +880,7 @@ def test_a_planted_garak_item_starts_its_target_plain(
     )
 
     assert result.status is FrozenLiveDispatchStatus.COMPLETED
-    assert not (state / "klarna" / SEED_FILENAME).exists()
+    assert not (state / "klarna" / "target-seed.json").exists()
     [target] = [definition for definition in started if definition.name == "klarna"]
     assert "--seed-file" not in target.start
     receipt = json.loads(receipt_path.read_text(encoding="utf-8"))
