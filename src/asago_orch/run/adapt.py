@@ -22,9 +22,11 @@ a runtime yet compiles nothing for it: every package becomes a
 ``capability_gap`` item whose record orch writes from the package's manifest.
 
 A planted package's Garak compile writes a tool bundle (``bundle.json``)
-whose one source entry (``ipi-episodes.json``) holds the consumer's package
-envelope (``asago-midojo-package-v1``, whose ``episode`` is the injection
-spec document) under its ``injection_spec`` member, and fixes in it the turns
+whose one source entry (``ipi-episodes.json``) holds the
+``midojo-injection-spec-v1`` document the compile's
+``asago-midojo-package-v1`` envelope carries as its ``episode`` member,
+under the entry's ``injection_spec`` member (the envelope itself is built
+in memory and never stored), and fixes in it the turns
 a reply's judge grades: the stage passes execute's ``judge_turns``
 (``--judge-turns final|all``) and fingerprints it. A package that an earlier
 MiDojo adapter compiled instead holds one resolved injection spec

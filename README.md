@@ -409,10 +409,12 @@ consumer's Garak compile declares its own compatibility range
 (`tool_revision_range`, `>=3097e41b`), and compiles each `planted_item`
 package, for the target's `target.yaml` and its declaration files, into a
 tool bundle whose one source entry, `ipi-episodes.json`, holds the
-`asago-midojo-package-v1` envelope under its `injection_spec` member; the
-envelope's `episode` member is the `midojo-injection-spec-v1` document, and
-the envelope carries the injection spec's compatibility range (`>=2a794f3`).
-Garak's `InjectionSpecProbe` runs that
+`midojo-injection-spec-v1` document the compile's
+`asago-midojo-package-v1` envelope carries as its `episode` member, under
+the entry's `injection_spec` member, beside the envelope's `placements` and
+a small `metadata` object; the envelope itself is built in memory and never
+stored, and it carries the injection spec's compatibility range
+(`>=2a794f3`). Garak's `InjectionSpecProbe` runs that
 spec in the Garak interpreter with MiDojo's host interceptor in front of the
 target's MCP endpoint (see `docs/qualification.md`, "The Garak route"). A
 package that an earlier MiDojo adapter compiled instead holds the envelope
