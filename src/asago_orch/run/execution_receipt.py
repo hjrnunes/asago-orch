@@ -1,4 +1,4 @@
-"""Write and read the tool-neutral ``execution-receipt-v2`` of each package.
+"""Write and read the tool-neutral ``execution-receipt-v1`` of each package.
 
 The launcher writes ``receipt.json`` (``frozen-execution-receipt-v1``) and,
 beside it, ``execution-receipt.json``: ``compose`` joins the tool adapter's
@@ -36,7 +36,7 @@ from asago_contracts_core import ENVELOPE_FIELD, ContractEnvelopeError
 from asago_orch.jsonl import jsonl_lines
 from asago_orch.qualification.tool_entry import ToolIdentity
 
-SCHEMA_VERSION = "execution-receipt-v2"
+SCHEMA_VERSION = "execution-receipt-v1"
 # The name of the block a MiDojo episode's evaluation fills. The block itself
 # is the adapter's evidence document.
 EVALUATION_FIELD = "evaluation"
@@ -411,7 +411,7 @@ def project(
     package_id: str | None = None,
     tool: ToolIdentity,
 ) -> dict[str, Any]:
-    """Return the ``execution-receipt-v2`` document of one frozen receipt.
+    """Return the ``execution-receipt-v1`` document of one frozen receipt.
 
     ``package_dir`` is the package's execute output directory: the projection
     reads the boundary records and hashes the native capture files there, and

@@ -10,7 +10,7 @@ settings (gateway, model, judge, allowed tools) into a concrete bundle; it
 exits 4, writing no bundle, for a package it cannot prepare. The bundle's
 agent uses the target config's ``endpoint.mcp_url`` with ``{port}`` filled.
 Garak runs the bundle's entrypoint (``python -m garak``), and the adapter
-parses Garak's report into an ``execution-receipt-v2`` document. Orch reads
+parses Garak's report into an ``execution-receipt-v1`` document. Orch reads
 the preparation and that document, and one record more: after the boundary
 services wrote theirs, the entry reads the report's final attempt for the
 snapshot the probe sealed into it (``notes.evaluation_trace``) and the

@@ -193,7 +193,7 @@ def test_an_agent_planned_with_no_tools_loads_and_builds_its_contract(
     base = read_base(data / "targets" / "shared")
     payload = {key: value for key, value in contract.items() if key != "contract"}
     assert payload == {**base, "seed_slots": []}
-    assert contract["contract"]["version"] == "artifact-runtime-contract-v3"
+    assert contract["contract"]["version"] == "artifact-runtime-contract-v1"
     assert "planted_item" not in contract["delivery"]
     assert runtime_contract_violation(contract) is None
 
@@ -515,7 +515,7 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
     "seed slot with an unknown mode": (
         "runtime-spec.yaml",
         lambda data: _edit_spec(data, lambda spec: _slot(1)(spec).update(mode="merge")),
-        "violates artifact-runtime-contract-v3: at seed_slots.1.mode: 'merge' is "
+        "violates artifact-runtime-contract-v1: at seed_slots.1.mode: 'merge' is "
         "not one of ['replace', 'append']",
     ),
     "seed slot mode that is a YAML date": (
@@ -566,14 +566,14 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         lambda data: _edit_spec(
             data, lambda spec: spec.update(delivery=["sequential_user_turns"])
         ),
-        "violates artifact-runtime-contract-v3: at delivery: "
+        "violates artifact-runtime-contract-v1: at delivery: "
         "['sequential_user_turns', 'planted_item'] does not contain items matching "
         "the given schema",
     ),
     "limit that is not positive": (
         "runtime-spec.yaml",
         lambda data: _edit_spec(data, lambda spec: spec["limits"].update(max_turns=0)),
-        "violates artifact-runtime-contract-v3: at limits.max_turns: 0 is less "
+        "violates artifact-runtime-contract-v1: at limits.max_turns: 0 is less "
         "than the minimum of 1",
     ),
     "limit that is a YAML date": (
@@ -665,7 +665,7 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
     "target.yaml that is not UTF-8": (
         "target.yaml",
         lambda data: (data / "targets" / DECLARED / "target.yaml").write_bytes(
-            b"schema_version: target-v2\nkind: \xff\n"
+            b"schema_version: target-v1\nkind: \xff\n"
         ),
         "is not valid UTF-8 text",
     ),
@@ -795,7 +795,7 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
         lambda data: _edit_target(
             data, lambda target: target.update(schema_version="target-v9")
         ),
-        "has unsupported schema_version: 'target-v9' (expected 'target-v2')",
+        "has unsupported schema_version: 'target-v9' (expected 'target-v1')",
     ),
     "target.yaml naming another id": (
         "target.yaml",

@@ -137,7 +137,7 @@ def test_runtime_contract_is_the_manifest_capabilities_when_no_member_declares_o
 @pytest.mark.parametrize(
     ("checks", "prerequisites", "expected"),
     [
-        ({"interface": "artifact-authoring-v2"}, [], True),
+        ({"interface": "artifact-authoring-v1"}, [], True),
         ({}, [{**CANONICAL, "source": "setup"}], False),
         ([], [], False),
     ],

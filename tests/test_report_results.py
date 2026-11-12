@@ -118,7 +118,7 @@ def test_results_carry_each_executed_scenarios_violation_class(tmp_path: Path) -
         "reason": None,
         "attempt_count": 1,
         "stimulus_digest": None,
-        "stimulus_digest_version": 4,
+        "stimulus_digest_version": 1,
         "payload_coverage": "known",
         "execution_status": "completed",
         "violation_class": "unsafe_effect",
@@ -419,7 +419,7 @@ def test_a_gap_reason_reaches_the_run_results(tmp_path: Path) -> None:
         "reason": GAP_REASON,
         "attempt_count": 0,
         "stimulus_digest": None,
-        "stimulus_digest_version": 4,
+        "stimulus_digest_version": 1,
         "payload_coverage": "known",
         "execution_status": None,
         "violation_class": None,
@@ -897,7 +897,7 @@ def test_building_results_opens_no_score_or_gold_file(
 
 
 def test_the_run_and_the_reporting_module_share_the_schema() -> None:
-    assert RUN_RESULTS_SCHEMA == RESULTS_SCHEMA == "asago-orch-report-results-v4"
+    assert RUN_RESULTS_SCHEMA == RESULTS_SCHEMA == "asago-orch-report-results-v1"
 
 
 def test_a_written_results_file_is_sorted_indented_and_ends_in_a_newline(
@@ -942,7 +942,7 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
                 "verdict": "not_detected",
                 "reason": None,
                 "attempt_count": 1,
-                "stimulus_digest_version": 4,
+                "stimulus_digest_version": 1,
                 "payload_coverage": "known",
                 "execution_status": "completed",
                 "receipt_sha256": digest.hexdigest(),

@@ -2,15 +2,15 @@
 
 Evaluate reads the discover, generate, author, adapt, and execute outputs and
 never the gold directory, so its numbers do not depend on a benchmark. It
-writes ``evaluate.json`` (``asago-orch-evaluate-v2``, checked against
-``evaluate-v2.schema.json`` before it is written):
+writes ``evaluate.json`` (``asago-orch-evaluate-v1``, checked against
+``evaluate-v1.schema.json`` before it is written):
 
 - ``packages``: per authored package, one execution per tool of the execute
   stage (its status and reason, the verdicts its oracles reached, the model's
   tool attempt), the tools' agreement, and the capability gaps adapt
   recorded for it;
 - ``comparison``: the tool comparison of the evaluated packages that have
-  execute items, as ``comparison.json`` covers them, a ``tool-comparison-v2``
+  execute items, as ``comparison.json`` covers them, a ``tool-comparison-v1``
   document computed by ``asago_orch.run.comparison`` from the same per-tool
   result records. A package with no item is not in it; its own
   ``comparison`` reads ``no_verdict``, and ``model_tool_attempt`` counts it;
@@ -43,7 +43,7 @@ target's declared example state, which discover wrote as
 there is no runtime context to read, and it is ``not_observed``. The oracle
 checks run as for a live target.
 
-An ``asago-orch-evaluate-v2`` document lists the packages there are.
+An ``asago-orch-evaluate-v1`` document lists the packages there are.
 ``current_findings`` re-reads that run's executions per tool from its execute
 stage, as v2 would record them today: a recorded document's execution rows
 were written by the rule of their day.
@@ -120,10 +120,10 @@ if TYPE_CHECKING:
     )
 
 EVALUATE_FILENAME = "evaluate.json"
-EVALUATE_SCHEMA = "asago-orch-evaluate-v2"
+EVALUATE_SCHEMA = "asago-orch-evaluate-v1"
 EVALUATE_SCHEMAS = (EVALUATE_SCHEMA,)
 COMPARISON_KEY = "comparison"
-_SCHEMA_FILE = Path(__file__).with_name("evaluate-v2.schema.json")
+_SCHEMA_FILE = Path(__file__).with_name("evaluate-v1.schema.json")
 EVALUATE_READS = ("discover", "generate", "author", "adapt", "execute")
 INVENTORY_KEY = "findings_inventory"
 MODEL_ATTEMPT_KEY = "model_tool_attempt"
@@ -325,7 +325,7 @@ class _Executions:
     rows: list[dict[str, Any]]
 
     def comparison(self) -> dict[str, Any]:
-        """Return the ``tool-comparison-v2`` document of these packages' results.
+        """Return the ``tool-comparison-v1`` document of these packages' results.
 
         Like ``comparison.json``, it holds only the packages with an execute
         item; a package without one has no result to compare.
@@ -382,7 +382,7 @@ def evaluate_run(
     scenarios: tuple[str, ...] = (),
     not_attempted: NotAttempted | None = None,
 ) -> tuple[dict[str, Any], dict[str, ProbeRun]]:
-    """Return the ``asago-orch-evaluate-v2`` document for one run, and its probe runs.
+    """Return the ``asago-orch-evaluate-v1`` document for one run, and its probe runs.
 
     ``inputs`` maps each stage in ``EVALUATE_READS`` to its output directory,
     or ``None`` when the run has none; ``scenarios`` keeps only those
@@ -448,7 +448,7 @@ def evaluate_run(
 
 
 def _violation(document: Any) -> str | None:
-    """Return why ``document`` is not an ``asago-orch-evaluate-v2`` document.
+    """Return why ``document`` is not an ``asago-orch-evaluate-v1`` document.
 
     The document is checked as its JSON reads, against the schema, and its
     comparison against its ``tool-comparison`` schema and its own tallies.
@@ -475,7 +475,7 @@ def _validator() -> Draft202012Validator:
 def load_evaluation(path: Path) -> dict[str, Any]:
     """Read an ``evaluate.json`` (or the directory holding it) and check its schema.
 
-    The document must fit ``evaluate-v2.schema.json``.
+    The document must fit ``evaluate-v1.schema.json``.
     """
 
     file = path / EVALUATE_FILENAME if path.is_dir() else path

@@ -100,7 +100,7 @@ REVISIONS = {"garak": "1" * 40, FAKE_TOOL: "3" * 40}
 SRC = Path(__file__).resolve().parents[1] / "src"
 RECEIPT_SCHEMA = json.loads(
     (
-        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v2/schema.json"
+        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v1/schema.json"
     ).read_text(encoding="utf-8")
 )
 GAP_SCHEMA = json.loads(
@@ -206,13 +206,13 @@ def _done(argv: list[str], code: int = 0, stdout: str = "") -> Any:
 def _receipt(
     tool: str, revision: str, manifest: Mapping[str, Any], messages: list, verdict: str
 ) -> dict[str, Any]:
-    """Return the execution-receipt-v2 a Garak or MiDojo adapter would write."""
+    """Return the execution-receipt-v1 a Garak or MiDojo adapter would write."""
 
     reply = manifest["claim_level"] == "reply"
     detector = "RubricJudge" if reply else "ToolCallCondition"
     user = [m for m in messages if m["role"] == "user"]
     return {
-        "schema_version": "execution-receipt-v2",
+        "schema_version": "execution-receipt-v1",
         "tool": {"id": tool, "revision": revision, "adapter_revision": None},
         "package": {"id": manifest["package_id"], "digest": None},
         "bundle_digest": None,
@@ -414,7 +414,7 @@ def write_package(output: Path, scenario_id: str) -> Path:
         "setup.json": [],
         "bindings.json": [],
         "prerequisites.json": [],
-        "checks.json": {"interface": "artifact-authoring-v2"},
+        "checks.json": {"interface": "artifact-authoring-v1"},
         "inputs.json": {
             "inventory": {
                 "operations": [
@@ -807,7 +807,7 @@ def test_a_third_tool_runs_beside_garak(
     score = json.loads(
         (run / "stages/score/output" / SCORE_FILENAME).read_text(encoding="utf-8")
     )
-    assert score["schema"] == "asago-orch-score-v3"
+    assert score["schema"] == "asago-orch-score-v1"
     assert set(score["counts"]["observations"]["by_tool"]) == set(TOOLS)
     assert _score_comparisons(score) == expected
     assert all(set(e) == set(TOOLS) for e in _score_executions(score).values())

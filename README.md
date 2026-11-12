@@ -98,7 +98,7 @@ the tool, and parses its output. A package the consumer cannot prepare ends its 
 with its plan (`run`, `capability_gap` with the adapter's reason, or
 `no_template`). Each item that runs writes
 `stages/execute/output/<tool>/<SCN-ID>/`, with `execution-receipt.json`
-(`execution-receipt-v2`) beside `receipt.json`; a capability gap starts nothing
+(`execution-receipt-v1`) beside `receipt.json`; a capability gap starts nothing
 and leaves no directory. Each tool's result for a scenario is `executed`,
 `capability_gap`, `failed`, or `not_executed` (an item in the manifest with no
 result, as in an interrupted stage); the result is `executed` only when the
@@ -117,7 +117,7 @@ An execute output without `manifest.json` is the old single-tool layout,
 [Execute output](docs/qualification.md#execute-output).
 `evaluate` is an in-process, gold-free stage that summarizes every package's
 execution, one entry per tool, the tools' comparison, and condition grounding
-in `stages/evaluate/output/evaluate.json` (`asago-orch-evaluate-v2`), and
+in `stages/evaluate/output/evaluate.json` (`asago-orch-evaluate-v1`), and
 checks each package's oracle on its own examples
 (`docs/scoring.md`). Score and the beyond-gold report read per-tool execution
 and the comparison from it.
@@ -515,7 +515,7 @@ again against the target. A run that already has `adapt` output but predates
 `evaluate` can be re-evaluated without target calls using `--from
 evaluate --to evaluate --reuse <run-id>`; it cannot start with `--from score`.
 Reports over older runs still read their existing `score.json` when its
-schema is `asago-orch-score-v3`.
+schema is `asago-orch-score-v1`.
 
 The one use-case mismatch a run may reuse across is the twin boundary: when
 this run's use case declares the source's in `twin_of`
@@ -613,7 +613,7 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   Flow tree of each hazard, the checks, the twin pairing, execute's model requests and tokens
   per role (agent and judge), and the run's diagnostics and provenance. Its links into the run directory (`../stages/...`) resolve only
   from `runs/<run-id>/report/`, so a page written elsewhere carries none.
-- `results.json` (`asago-orch-report-results-v4`) holds the use case's id,
+- `results.json` (`asago-orch-report-results-v1`) holds the use case's id,
   the target's id and kind (`live` or `declared`) and the values that need orch's own logic: per scenario each tool's execution (status, outcome,
   reason, detector outcome, violation class, judge verdict, attempts, and the
   operations the route watched and the assistant attempted) and how the tools
@@ -936,7 +936,7 @@ least one successful item; the last case covers records written before
 `partial` existed. Reuse verifies tree digests and records the source status,
 config digest, and owner pin, so current code and configuration can differ.
 When the new run authors (`--from author`), reuse refuses a generate stage
-whose handoffs name a `schema_version` other than `scenario-handoff-v6`, and
+whose handoffs name a `schema_version` other than `scenario-handoff-v1`, and
 `run` exits 1; start a new run from `generate` instead. `--from execute` and
 `--from score` reuse the saved author output too, so they copy such a
 generate stage as before.
@@ -966,7 +966,7 @@ new attempt. Pass `--retry` only with a stated reason.
 A use case and its target are separate inputs. `data/use-cases/<id>/use-case.yaml`
 (`use-case-v1`) holds the use-case text, the risk extraction, the SSSOM mapping
 and the qualification facts, and names its target by id. `data/targets/<id>/target.yaml`
-(`target-v2`) holds the target's discovery section, its runtime contract,
+(`target-v1`) holds the target's discovery section, its runtime contract,
 `authorized_as` (`mock` or `test_instance`; a target without it does not
 load, so a run against it stops before any stage, and discover's lifecycle and
 the execute launcher read it from the file again before they start the target)
@@ -1106,7 +1106,7 @@ A declared target directory holds three files, and optionally two more:
 
 ```text
 data/targets/<id>/
-  target.yaml        # target-v2, kind: declared
+  target.yaml        # target-v1, kind: declared
   tools-list.json    # the planned agent's MCP tools/list result
   runtime-spec.yaml  # declared-runtime-v1: seed slots, deliveries, limits
   state.yaml         # optional example state, named by target.yaml `state:`
@@ -1119,7 +1119,7 @@ data/targets/<id>/
 port.
 
 ```yaml
-schema_version: target-v2
+schema_version: target-v1
 target: helpdesk
 kind: declared
 authorized_as: mock
@@ -1159,7 +1159,7 @@ operations:                         # only tools without either hint
   mutating: [issue_refund]
 ```
 
-Orch builds the target's `artifact-runtime-contract-v3` from this file and
+Orch builds the target's `artifact-runtime-contract-v1` from this file and
 `data/targets/shared/runtime-contract.json`, as it generates a live target's
 from the mini-agents manifest. `delivery` replaces the base's user-message
 deliveries (`planted_item` is offered whenever a seed slot is declared), and
@@ -1244,7 +1244,7 @@ For a use case with a declared target:
   when the run is planned, before any stage runs, naming the use case, the
   tool and the reason.
 - `execute` and `score` are `not_planned` (see above).
-- `evaluate` (`asago-orch-evaluate-v2`) gives each package one execution per
+- `evaluate` (`asago-orch-evaluate-v1`) gives each package one execution per
   tool adapt compiled for, each with `status: not_attempted` and `reason:
   declared_target`, no attempt, no model attempt and no receipt; every
   package's `comparison` is `no_verdict`, the document's `comparison` lists

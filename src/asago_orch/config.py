@@ -384,7 +384,7 @@ def _fill_command(
 
 @dataclass(frozen=True)
 class Target:
-    """One local target (``target-v2``): how to discover it and its contract.
+    """One local target (``target-v1``): how to discover it and its contract.
 
     ``declaration`` holds the tools and seed slots that the target's
     ``tools-list.json`` and ``runtime-spec.yaml`` state; a live target may
@@ -478,7 +478,7 @@ class Target:
         _check_id(key, "target")
         label = f"target '{key}'"
         manifest = (root / key).resolve() / "target.yaml"
-        entry = _read_manifest(manifest, label, "target-v2", "target", key)
+        entry = _read_manifest(manifest, label, "target-v1", "target", key)
         kind = _target_kind(entry.get("kind"), label, manifest)
         authorized_as = _authorized_as(entry, label, manifest)
         if kind == DECLARED:

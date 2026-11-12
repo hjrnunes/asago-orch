@@ -123,7 +123,7 @@ def _write_package(
         "setup.json": [],
         "bindings.json": [],
         "prerequisites.json": [],
-        "checks.json": {"interface": "artifact-authoring-v2"},
+        "checks.json": {"interface": "artifact-authoring-v1"},
         "inputs.json": {
             "inventory": {
                 "facts": [],

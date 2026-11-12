@@ -359,7 +359,7 @@ def test_evaluate_v2_carries_each_tools_execution_and_the_comparison(
     packages = {item["scenario_id"]: item for item in document["packages"]}
     rows = {row["scenario_id"]: row for row in document[INVENTORY_KEY]}
 
-    assert document["schema"] == EVALUATE_SCHEMA == "asago-orch-evaluate-v2"
+    assert document["schema"] == EVALUATE_SCHEMA == "asago-orch-evaluate-v1"
     # SCN-001: the tools disagree; no tool's verdict wins.
     disagree = packages["SCN-001"]
     assert list(disagree["executions"]) == ["garak", "midojo"]
@@ -467,7 +467,7 @@ def test_an_evaluate_v2_document_with_mixed_digest_versions_loads(
             directory=None,
             stimulus_digest_version=version,
         )
-        for tool, version in (("garak", 1), ("midojo", 2))
+        for tool, version in (("garak", 9), ("midojo", 1))
     ]
     document[COMPARISON_KEY] = compare(mixed)
     path = tmp_path / "mixed.json"
@@ -478,7 +478,7 @@ def test_an_evaluate_v2_document_with_mixed_digest_versions_loads(
     (scenario,) = loaded[COMPARISON_KEY]["scenarios"]
     assert scenario["agreement"] == "not_comparable"
     assert scenario["agreement_reason"] == (
-        "stimulus digest versions differ (garak v1, midojo v2)"
+        "stimulus digest versions differ (garak v9, midojo v1)"
     )
 
 

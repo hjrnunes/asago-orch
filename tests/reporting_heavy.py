@@ -336,7 +336,7 @@ def _heavy_package(package: Path, scenario_id: str, kind: str) -> None:
     planted = kind == "planted"
     _json(
         package / "manifest.json",
-        {"schema_version": "artifact-package-v5", "scenario_id": scenario_id},
+        {"schema_version": "artifact-package-v1", "scenario_id": scenario_id},
     )
     _json(
         package / "plan.json",
@@ -658,7 +658,7 @@ def _write_coverage(generate: Path, ids: list[str]) -> None:
     _json(
         generate / "policy-coverage.json",
         {
-            "schema_version": "policy-coverage-v2",
+            "schema_version": "policy-coverage-v1",
             "policy": {
                 "risk_extraction": "risk-extraction.json",
                 "digest": "0" * 64,

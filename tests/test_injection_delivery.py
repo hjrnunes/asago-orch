@@ -66,7 +66,7 @@ from asago_orch.run.score import (
 from asago_orch.run.tool_results import model_attempt, tool_results
 
 CONTRACT = (
-    RECEIPT_CONTRACTS_DIR / "execution-receipt" / "execution-receipt-v2/schema.json"
+    RECEIPT_CONTRACTS_DIR / "execution-receipt" / "execution-receipt-v1/schema.json"
 )
 TOOLS = ("garak", "midojo")
 # The keys of a comparison entry before the rule; a kept verdict adds none.

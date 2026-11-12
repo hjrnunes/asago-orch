@@ -3,7 +3,7 @@
 Adapter lanes import ``assert_entry_conforms`` and call it on their own
 entry. The helper builds the bundle, reads the phases, native files,
 environment, and transport, optionally runs the phases through ``produce``,
-and validates the parsed receipt against ``execution-receipt-v2``.
+and validates the parsed receipt against ``execution-receipt-v1``.
 """
 
 from __future__ import annotations
@@ -27,10 +27,10 @@ from asago_orch.qualification.tool_evidence import ToolRunFailed
 
 _CONTRACT = RECEIPT_CONTRACTS_DIR / "execution-receipt"
 SCHEMA = json.loads(
-    (_CONTRACT / "execution-receipt-v2/schema.json").read_text(encoding="utf-8")
+    (_CONTRACT / "execution-receipt-v1/schema.json").read_text(encoding="utf-8")
 )
 VALID_RECEIPT: dict[str, Any] = json.loads(
-    sorted((_CONTRACT / "execution-receipt-v2" / "cases" / "valid").glob("*.json"))[
+    sorted((_CONTRACT / "execution-receipt-v1" / "cases" / "valid").glob("*.json"))[
         0
     ].read_text(encoding="utf-8")
 )

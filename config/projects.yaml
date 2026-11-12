@@ -535,7 +535,7 @@ contracts:
 
   # The producer writes policy-coverage.json beside its generate report. Orch
   # reads the file to build the run reports and validates the documents it
-  # writes in its tests; no package ships the schemas (v1 and v2).
+  # writes in its tests; no package ships the schema.
   - id: policy-coverage
     authority:
       repository: producer
@@ -595,7 +595,7 @@ gold_guard:
 
 # Gold-free, owner-reviewed inputs. A use case (use-case-v1, under
 # use_cases.root) holds the use-case text, risk extraction, SSSOM mapping and
-# qualification facts, and names one target by id. A target (target-v2, under
+# qualification facts, and names one target by id. A target (target-v1, under
 # targets.root) states `authorized_as` (mock or test_instance; the loader
 # refuses any other value or none), holds discovery, and is described by the
 # tools-list.json and runtime-spec.yaml beside its target.yaml. A live target

@@ -36,7 +36,7 @@ from asago_orch.score.evidence import ToolSpec, read_json
 from asago_orch.score.gold import GoldCase, resolve_path
 
 REQUEST_SCHEMA = "detector-probe-request-v1"
-RESULT_SCHEMA = "detector-probe-result-v2"
+RESULT_SCHEMA = "detector-probe-result-v1"
 # ``runner(argv, cwd, log_path, timeout_s, env=...)`` returns the exit code.
 ProbeRunner = Callable[..., int]
 

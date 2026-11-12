@@ -307,7 +307,7 @@ def test_a_use_case_resolves_its_inputs_and_its_targets_file(
 
 def _bundle_document(**changes: Any) -> dict[str, Any]:
     document: dict[str, Any] = {
-        "schema_version": "target-v2",
+        "schema_version": "target-v1",
         "target": "demo",
         "kind": "live",
         "authorized_as": "mock",
@@ -994,7 +994,7 @@ def test_a_live_target_manifest_that_is_not_utf8_names_the_file(
 ) -> None:
     target = tmp_path / "demo"
     target.mkdir()
-    (target / "target.yaml").write_bytes(b"schema_version: target-v2\nkind: \xff\n")
+    (target / "target.yaml").write_bytes(b"schema_version: target-v1\nkind: \xff\n")
 
     with pytest.raises(ConfigError) as error:
         Target.load(tmp_path, "demo")

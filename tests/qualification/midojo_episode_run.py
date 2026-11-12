@@ -537,7 +537,7 @@ def write_target_config(root: Path) -> Path:
     directory.mkdir(parents=True)
     manifest = directory / "target.yaml"
     manifest.write_text(
-        "schema_version: target-v2\n"
+        "schema_version: target-v1\n"
         "target: helpdesk\n"
         "kind: live\n"
         "authorized_as: mock\n"

@@ -1,6 +1,6 @@
 """Build a target's runtime contract with the consumer's builder, and check it.
 
-A target's ``artifact-runtime-contract-v3`` is the shared base contract
+A target's ``artifact-runtime-contract-v1`` is the shared base contract
 (``data/targets/shared/runtime-contract.json``) with the deliveries, limits and
 seed slots of the target's ``runtime-spec.yaml`` applied
 (``asago_orch.declared_target``). The shared base is the builder's input, not a

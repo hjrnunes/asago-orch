@@ -1,4 +1,4 @@
-"""Build the launcher's evidence packet from a parsed ``execution-receipt-v2``.
+"""Build the launcher's evidence packet from a parsed ``execution-receipt-v1``.
 
 Every tool's adapter returns that document, so these builders read no tool
 format. They read the document's attempts (``asago_orch.run.execution_receipt``)

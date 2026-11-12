@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from reporting_support import write_component_tree
 from run_record_builder import create_run_record
-from test_beyond_gold import SSSOM, RunFixture, _write_evaluate_v2
+from test_beyond_gold import SSSOM, RunFixture, _write_evaluate
 from test_score import (
     TARGET,
     _config,
@@ -304,7 +304,7 @@ def _scored_run(
     run.package("SCN-001")
     run_dir = run.finish()
     if source != "score":
-        _write_evaluate_v2(run, {"garak": {}}, "single_tool")
+        _write_evaluate(run, {"garak": {}}, "single_tool")
     if source == "evaluate-only":
         (run_dir / "stages/score/output/score.json").unlink()
     (run_dir / "run.json").write_text("{}", encoding="utf-8")

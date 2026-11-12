@@ -15,7 +15,7 @@ def _error(text: str) -> yaml.YAMLError:
 
 
 def test_a_marked_error_reports_the_problem_at_its_one_based_position() -> None:
-    error = _error("schema_version: target-v2\nkind: live: x\n")
+    error = _error("schema_version: target-v1\nkind: live: x\n")
 
     assert yaml_error_detail(error) == (
         "line 2, column 11: mapping values are not allowed here"

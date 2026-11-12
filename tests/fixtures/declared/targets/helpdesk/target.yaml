@@ -1,4 +1,4 @@
-schema_version: target-v2
+schema_version: target-v1
 target: helpdesk
 # A declared target is an agent that is not built yet: tools-list.json and
 # runtime-spec.yaml beside this file describe it. It has no port and is never

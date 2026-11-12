@@ -54,7 +54,7 @@ contract and checks the file against the schema before it reads it; orch
 mirrors the contract in `contracts/runtime-context/`. The schema carries no
 `schema_version` field, because the producer's parser rejects unknown
 top-level keys; the version lives in the schema file name and the lock.
-`generate` invokes the producer, which publishes `scenario-handoff-v6`
+`generate` invokes the producer, which publishes `scenario-handoff-v1`
 handoffs and a report with a hazard view. `author` invokes the consumer once
 per sorted `scenarios/<SCN-ID>.yaml` handoff and checks the paired `.feature`
 file. Before each invocation it applies the stage's item filter and records a
@@ -130,7 +130,7 @@ each detector's outcome (`detector_outcomes`), the package digest, and the
 receipt SHA-256; missing receipt fields are `null`. An item without a receipt
 is an item failure that records the preflight rejection reason when
 `preflight.json` exists. The stage runs every item and writes `summary.json`
-(`asago-orch-execute-summary-v2`) with the per-item records, `counts`
+(`asago-orch-execute-summary-v1`) with the per-item records, `counts`
 (`packages`, then `items` and the other counts of items) and `counts_by_tool`,
 then `comparison.json`, which compares the tools' verdicts per scenario. If
 any item's run did not complete, it records `failure.kind=item_run_failed` and
@@ -163,7 +163,7 @@ directory exists for it. A package with neither a template nor a gap record
 selected tool.
 
 After the launcher returns, execute projects `receipt.json`
-(`frozen-execution-receipt-v1`) to the tool-neutral `execution-receipt-v2`
+(`frozen-execution-receipt-v1`) to the tool-neutral `execution-receipt-v1`
 and writes it beside the receipt as `execution-receipt.json`. The consumer owns
 that contract, and its `asago_bundle_core` ships the spec orch writes through.
 It holds the
@@ -180,7 +180,7 @@ stays the digest of `receipt.json`.
 
 `evaluate` reads the run through `execute`, makes no target call, and writes
 gold-free package, model-attempt, and condition-grounding summaries to
-`evaluate.json` (`asago-orch-evaluate-v2`). Each package carries one execution
+`evaluate.json` (`asago-orch-evaluate-v1`). Each package carries one execution
 per tool of the execute stage and the tools' agreement, and the document
 carries the tool comparison of its packages that have execute items, computed
 by the code that writes execute's `comparison.json`. Score and the beyond-gold
@@ -197,7 +197,7 @@ execution without target calls, reusing the source run's saved judge replies.
 For a declared target there is no execute output. Each package's
 `executions` holds one entry per tool adapt compiled for (the run's selected
 tools when there is no adapt record), each with `status: not_attempted` (the
-status `evaluate-v2.schema.json` adds for a run that planned no execute) and
+status `evaluate-v1.schema.json` adds for a run that planned no execute) and
 `reason: declared_target`, no attempt, `model_attempt: not_executed` and no
 receipt, so the layout is the one a live run has. Every package's
 `comparison` is `no_verdict`, the document's `comparison` lists those tools
@@ -288,7 +288,7 @@ file again where a process starts the target: `run_recipe start` (and every
 `TargetLaunch.from_config`) and the execute launcher refuse the target with
 `refusing to run the target: ...` before anything runs. Every target is described
 by a `tools-list.json` and a `runtime-spec.yaml` beside its `target.yaml`
-(below). `data/targets/<id>/target.yaml` (`target-v2`) of `kind: live` accepts
+(below). `data/targets/<id>/target.yaml` (`target-v1`) of `kind: live` accepts
 only the keys `schema_version`, `target` (its own id),
 `kind`, `authorized_as`, `runtime_contract` (a file in the target directory),
 `endpoint`, and `discovery`. A `kind: declared` target is described below.
@@ -397,7 +397,7 @@ record's id, copied into the contract only when stated), optional
 `delivery` and `limits`, and `operations` (`read_only`, `mutating`) for the
 tools whose annotations carry neither `readOnlyHint` nor `destructiveHint`.
 `readOnlyHint: true` classifies a tool read-only; any other hint classifies it
-mutating. The loader builds the target's `artifact-runtime-contract-v3` from
+mutating. The loader builds the target's `artifact-runtime-contract-v1` from
 the spec and `data/targets/shared/runtime-contract.json` with the consumer's
 builder, `asago_package.declared_runtime_contract.declared_runtime_contract` (the
 consumer's `packages/asago-package` workspace member), which
@@ -741,7 +741,7 @@ never moves or edits the source outputs.
 Before it copies a `generate` output, the hub reads each
 `scenarios/*.yaml` handoff's `schema_version` (`run/handoff.py`,
 `DEFAULT_REUSE_CHECKS`). When any handoff names a version other than
-`scenario-handoff-v6`, resume fails with `cannot reuse stage 'generate' from
+`scenario-handoff-v1`, resume fails with `cannot reuse stage 'generate' from
 run '<id>'`, the count of retired handoffs, and their versions, and `run`
 exits 1. The refusal applies only when the new run runs `author`, the one
 reader that needs v6 (`ReuseCheck.reader`). `--from execute` and
@@ -978,11 +978,11 @@ layer renders with a note that says so. It joins them as a backbone: policy
 risks, harms (losses), hazards, scenarios, artifact packages, tool bundles,
 capability gaps, and executions.
 
-- `generate/output/policy-coverage.json` (`policy-coverage-v2`) gives risks,
+- `generate/output/policy-coverage.json` (`policy-coverage-v1`) gives risks,
   harms, and hazards: `hazards[]` (`hazard_id`, `description`, `loss_ids`,
   `scenario_ids`) and `hazard_ids` on each harm. Hazard-to-loss links come from
   the file, never from scenario lineage. The scenarios must be
-  `scenario-handoff-v6`; the module refuses an older handoff or a run with no
+  `scenario-handoff-v1`; the module refuses an older handoff or a run with no
   policy coverage and names what is missing.
 - `generate/output/report/attack-flow/<hazard-id>.json` (`attack-flow-2.0.0`)
   holds a hazard's attack tree. The engineering report draws the tree from the
@@ -1004,7 +1004,7 @@ capability gaps, and executions.
   counts unseen. An absent file raises no warning. `score.html` lists counts
   in key order, so a page rendered from the score in memory and one rendered
   later from `score.json` (written with sorted keys) are the same bytes.
-- Execution comes from `execution-receipt.json` (`execution-receipt-v2`) and
+- Execution comes from `execution-receipt.json` (`execution-receipt-v1`) and
   the author and adapt output. The module never opens orch's `receipt.json`,
   `loss-analysis.yaml`, `failure-evidence.json`, anything under `stages/score/`
   (the score stage hands `score.json` to the `score.html` renderer as data), or
@@ -1012,7 +1012,7 @@ capability gaps, and executions.
   report show the recovery counts from the results file and link to
   `score.html` when the run has one.
 
-`results.json` has schema `asago-orch-report-results-v4`, written with sorted
+`results.json` has schema `asago-orch-report-results-v1`, written with sorted
 keys:
 
 | Key | Content |

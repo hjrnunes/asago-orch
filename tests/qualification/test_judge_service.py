@@ -61,7 +61,7 @@ from asago_orch.run.receipts import classify
 
 SCHEMA = json.loads(
     (
-        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v2/schema.json"
+        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v1/schema.json"
     ).read_text()
 )
 

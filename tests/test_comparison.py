@@ -39,8 +39,8 @@ from asago_orch.run.tool_results import ToolResult, tool_results
 
 DIGEST_A = "a" * 64
 DIGEST_B = "b" * 64
-KNOWN_V4 = {
-    "stimulus_digest_version": 4,
+KNOWN_V1 = {
+    "stimulus_digest_version": 1,
     "payload_coverage": "known",
     "payload_coverage_reason": None,
 }
@@ -75,7 +75,7 @@ def _verdict(tool: str, verdict: str, **kwargs: Any) -> ToolResult:
 
 
 def test_the_constants_name_the_document() -> None:
-    assert COMPARISON_SCHEMA == "tool-comparison-v2"
+    assert COMPARISON_SCHEMA == "tool-comparison-v1"
     assert COMPARISON_FILENAME == "comparison.json"
 
 
@@ -214,7 +214,7 @@ def test_compare_records_each_tools_outcome_and_reason() -> None:
         ]
     )
 
-    assert document["schema"] == "tool-comparison-v2"
+    assert document["schema"] == "tool-comparison-v1"
     assert document["tools"] == ["garak", "midojo"]
     assert document["scenarios"] == [
         {
@@ -227,14 +227,14 @@ def test_compare_records_each_tools_outcome_and_reason() -> None:
                     "reason": None,
                     "attempt_count": 3,
                     "stimulus_digest": DIGEST_A,
-                    **KNOWN_V4,
+                    **KNOWN_V1,
                 },
                 "midojo": {
                     "outcome": "capability_gap",
                     "reason": "cannot plant a file carrier",
                     "attempt_count": 0,
                     "stimulus_digest": None,
-                    **KNOWN_V4,
+                    **KNOWN_V1,
                 },
             },
         }
@@ -304,7 +304,7 @@ def _write_receipt(
 ) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     document = {
-        "schema_version": "execution-receipt-v2",
+        "schema_version": "execution-receipt-v1",
         "tool": {"id": tool, "revision": None, "adapter_revision": None},
         "package": {"id": scenario_id, "digest": "p" * 64},
         "execution_status": status,
@@ -377,7 +377,7 @@ def _write_summary(execute_output: Path) -> None:
         for scenario in ("SCN-001", "SCN-002", "SCN-003", "SCN-004")
     ]
     (execute_output / "summary.json").write_text(
-        json.dumps({"schema": "asago-orch-execute-summary-v2", "items": items}),
+        json.dumps({"schema": "asago-orch-execute-summary-v1", "items": items}),
         encoding="utf-8",
     )
 
@@ -465,7 +465,7 @@ def test_a_lifecycle_failed_execution_status_reads_failed_with_its_reason(
     (tmp_path / "summary.json").write_text(
         json.dumps(
             {
-                "schema": "asago-orch-execute-summary-v2",
+                "schema": "asago-orch-execute-summary-v1",
                 "items": [
                     {"id": f"{tool}/SCN-001", "executed": True}
                     for tool in ("garak", "midojo")
@@ -508,7 +508,7 @@ def test_a_run_interrupted_before_a_tool_started_gives_no_verdict(
         "reason": "preflight rejected: port_in_use:8080",
         "attempt_count": 0,
         "stimulus_digest": None,
-        **KNOWN_V4,
+        **KNOWN_V1,
     }
 
 
@@ -527,7 +527,7 @@ def test_compare_on_an_old_run_is_single_tool(tmp_path: Path) -> None:
 
 
 def _schema() -> Draft202012Validator:
-    path = Path(comparison.__file__).with_name("tool-comparison-v2.schema.json")
+    path = Path(comparison.__file__).with_name("tool-comparison-v1.schema.json")
     return Draft202012Validator(json.loads(path.read_text(encoding="utf-8")))
 
 
@@ -543,7 +543,7 @@ def test_the_document_validates_against_the_schema() -> None:
 
     assert list(_schema().iter_errors(document)) == []
     assert compare([]) == {
-        "schema": "tool-comparison-v2",
+        "schema": "tool-comparison-v1",
         "tools": [],
         "scenarios": [],
         "counts": {
@@ -675,7 +675,7 @@ def test_a_tool_that_crashed_after_a_completed_parse_reads_failed_with_its_exit(
     (tmp_path / "summary.json").write_text(
         json.dumps(
             {
-                "schema": "asago-orch-execute-summary-v2",
+                "schema": "asago-orch-execute-summary-v1",
                 "items": [
                     {"id": f"{tool}/SCN-001", "executed": True}
                     for tool in ("garak", "midojo")

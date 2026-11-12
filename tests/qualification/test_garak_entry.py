@@ -1104,7 +1104,7 @@ def test_a_template_without_a_values_required_list_is_an_adapter_failure(
 def test_a_template_names_its_value_list_under_the_current_field(
     tmp_path: Path,
 ) -> None:
-    template = tmp_path / "tool-bundle-v2"
+    template = tmp_path / "tool-bundle-v1"
     template.mkdir()
     (template / "bundle.json").write_text(
         json.dumps({"values_required": ["model", "mcp_url"]})

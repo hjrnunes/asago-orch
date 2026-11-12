@@ -876,7 +876,7 @@ def _preflight_record(validation: PreServiceValidation) -> dict[str, Any]:
     request = validation.request
     route = validation.route
     return {
-        "schema": "fresh-package-offline-preflight-v2",
+        "schema": "fresh-package-offline-preflight-v1",
         "status": "passed",
         "created_at": datetime.now(UTC).isoformat(),
         "target": request.target,
@@ -898,7 +898,7 @@ def _rejection_record(
 ) -> dict[str, Any]:
     package = getattr(rejection, "package", None)
     return {
-        "schema": "fresh-package-offline-preflight-v2",
+        "schema": "fresh-package-offline-preflight-v1",
         "status": "rejected",
         "created_at": datetime.now(UTC).isoformat(),
         "target": request.target,

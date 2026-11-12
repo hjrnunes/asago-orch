@@ -17,7 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-COVERAGE_VERSION = "policy-coverage-v2"
+COVERAGE_VERSION = "policy-coverage-v1"
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 
 

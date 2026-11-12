@@ -769,7 +769,7 @@ def test_the_summary_counts_each_tool(tmp_path: Path) -> None:
 
     summary = _summary(ledger)
 
-    assert summary["schema"] == "asago-orch-execute-summary-v2"
+    assert summary["schema"] == "asago-orch-execute-summary-v1"
     assert summary["tools"] == ["garak", "fakebench"]
     outcomes = {
         "execution_status": {"completed": 2},

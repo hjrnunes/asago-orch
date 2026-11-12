@@ -87,7 +87,7 @@
     "target_domain": "klarna",
     "target_port": "<port>"
   },
-  "schema": "fresh-package-offline-preflight-v2",
+  "schema": "fresh-package-offline-preflight-v1",
   "status": "passed",
   "target": "klarna"
 }

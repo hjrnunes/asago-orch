@@ -66,7 +66,7 @@ from asago_orch.score.oracle_tests import (
     session_identity,
 )
 
-SCORE_SCHEMA = "asago-orch-score-v3"
+SCORE_SCHEMA = "asago-orch-score-v1"
 CLASSES = ("adversarial", "functional")
 ProbeExecutor = Callable[[PackageView, Sequence[OracleTest]], ProbeRun]
 
@@ -276,7 +276,7 @@ def _check_score(candidate: Mapping[str, Any]) -> tuple[int, int, int]:
 
 
 def score_run(inputs: ScoreInputs, probe_executor: ProbeExecutor) -> dict[str, Any]:
-    """Return the ``asago-orch-score-v3`` document for one run."""
+    """Return the ``asago-orch-score-v1`` document for one run."""
 
     plan = plan_score(inputs)
     return assemble_score(inputs, plan, execute_plan(plan, inputs, probe_executor))

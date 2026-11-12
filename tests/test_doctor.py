@@ -533,7 +533,7 @@ def test_doctor_names_the_one_mirror_of_two_that_is_missing(tmp_path: Path) -> N
 
 # --- each tool's copy of the condition vectors ------------------------------
 
-VERSION = "tool-call-condition-v2"
+VERSION = "tool-call-condition-v1"
 EVALUATE = b'{"vectors": [1, 2]}\n'
 VALIDATE = b'{"vectors": [3]}\n'
 VECTORS = {
