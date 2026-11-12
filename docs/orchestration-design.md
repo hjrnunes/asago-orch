@@ -759,8 +759,7 @@ treats the missing stage by what the new run does with it:
   --reuse <run>`.
 
 A source run with `adapt` output but saved before `evaluate` cannot resume with
-`--from score`; use `--from evaluate --reuse <run>`. Older runs need `--from
-adapt`, while reports still render from their existing `score.json`.
+`--from score`; use `--from evaluate --reuse <run>`.
 
 ## Stage coverage
 

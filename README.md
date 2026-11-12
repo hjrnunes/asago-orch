@@ -513,8 +513,6 @@ A run saved before the `adapt` stage resumes with `--from adapt --reuse
 again against the target. A run that already has `adapt` output but predates
 `evaluate` can be re-evaluated without target calls using `--from
 evaluate --to evaluate --reuse <run-id>`; it cannot start with `--from score`.
-Reports over older runs still read their existing `score.json` when its
-schema is `asago-orch-score-v1`.
 
 The one use-case mismatch a run may reuse across is the twin boundary: when
 this run's use case declares the source's in `twin_of`

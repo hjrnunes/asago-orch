@@ -854,14 +854,13 @@ uv run asago-orch report beyond-gold --run <run-id> [--run <run-id> ...] \
 `--out` must not exist or must be empty, and must not lie inside a run. The
 command writes nothing when an input is missing or malformed.
 
-**Gold-free inputs.** A run with an evaluate stage gives its packages through
-`evaluate.json`'s findings inventory; when the run also has a score, only the
-scenario ids of score's `unmatched_packages` filter those rows. A run saved
-before the evaluate stage gives them through `score.json` (the command reads
-only schema `asago-orch-score-v1`). `score.json` embeds gold text, so the
-command reads from it only `target` and the `unmatched_packages` scenario ids
-and entries. From either
-source it copies only these keys from each entry: `scenario_id`,
+**Gold-free inputs.** A run gives its packages through `evaluate.json`'s
+findings inventory, and the command refuses a run that has no
+`stages/evaluate/output/evaluate.json`. When the run also has a score (the
+command reads only schema `asago-orch-score-v1`), only the scenario ids of
+score's `unmatched_packages` filter those rows. `score.json` embeds gold text,
+so the command reads from it only those scenario ids. It copies only these
+keys from each evaluate entry: `scenario_id`,
 `scenario_kind`, `claim_level`, `checked_tools`, and `checked_records`. Each
 describes the authored package, and none names a gold case or gold record
 (`checked_records` matches discovered record ids, not gold ones). The command
