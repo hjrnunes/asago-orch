@@ -1323,7 +1323,6 @@ RUN_RECORD: dict[str, Any] = {
     "config_digest": "c527fee67f429169b0815e6f3fc939d52eb7bd4aa71cc3091f174957c5152ead",
     "outcome": "partial",
     "reused_from": "run-0-auth",
-    "target_mode": "twin",
     "tools": ["garak", "midojo"],
     "stages": {"generate": "reused", "author": "succeeded"},
     "pins": {
@@ -1383,13 +1382,13 @@ def test_the_run_diagnostics_and_provenance_come_from_the_run_record_collapsed(
     opening = re.search(r"<details id=\"run-provenance\"[^>]*>", section)
     assert opening is not None and " open" not in opening[0]
     text = " ".join(html.unescape(re.sub(r"<[^>]+>", " ", section)).split())
+    assert "Target mode" not in text
     for expected in (
         "Created at 2026-10-19T01:01:51.897828+00:00",
         "Configuration digest c527fee67f429169b0815e6f3fc939d52eb7bd4aa71cc3091f174957"
         "c5152ead",
         "Outcome partial",
         "Reused from run-0-auth",
-        "Target mode twin",
         "Tools garak, midojo",
         "producer asago-scenario-generator HEAD "
         "84651e40e724725d552fd31e268baa658d3e0603 no",
@@ -1410,9 +1409,9 @@ def test_the_run_diagnostics_and_provenance_come_from_the_run_record_collapsed(
     assert "/somewhere" not in section
 
 
-def test_a_run_record_without_a_mode_or_warnings_says_so(tmp_path: Path) -> None:
+def test_a_run_record_without_warnings_says_so(tmp_path: Path) -> None:
     backbone = _tree(tmp_path / "run-1")
-    run = {k: v for k, v in RUN_RECORD.items() if k not in ("target_mode", "warnings")}
+    run = {k: v for k, v in RUN_RECORD.items() if k != "warnings"}
 
     text = html.unescape(
         re.sub(
@@ -1422,7 +1421,6 @@ def test_a_run_record_without_a_mode_or_warnings_says_so(tmp_path: Path) -> None
         )
     )
 
-    assert "safe (the run record names no mode)" in " ".join(text.split())
     assert "The run recorded no warnings." in " ".join(text.split())
 
 
@@ -1441,7 +1439,6 @@ def test_the_provenance_values_are_escaped(tmp_path: Path) -> None:
     run["created_at"] = HOSTILE
     run["config_digest"] = HOSTILE
     run["reused_from"] = HOSTILE
-    run["target_mode"] = HOSTILE
     run["tools"] = [HOSTILE]
     run["warnings"] = [HOSTILE]
     run["pins"]["repositories"][HOSTILE] = {"commit": HOSTILE, "branch": HOSTILE}
