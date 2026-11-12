@@ -556,12 +556,14 @@ exempts an explicit `false`.
 
 An injection-free MiDojo episode reads as not delivered, and that is
 intended. MiDojo grades an episode whose plan holds no injection
-`injection_delivered: false`, yet orch executes no such episode: the
-consumer's compile of a planted-item package (the injection-spec library the
-Garak adapter runs) refuses a
-package without a seed or with a seed that has no items (adapt records the
-item as failed, so execute never runs it), and records every other package (a
-functional one included) as a capability gap, which this rule does not touch.
+`injection_delivered: false`, yet orch executes no such episode: a planted
+package is the only one the Garak compile turns into an episode, and the
+injection-spec library that compiles it refuses one without a seed or whose
+seed has no items — a `CompileError` the adapter exits 1 on, so adapt records
+the item as failed and execute never runs it. A package that does not plant
+its attack compiles to a Garak conversation bundle whose receipt carries no
+evaluation verdict, which this rule does not touch; one Garak cannot deliver
+at all is a capability gap, which the rule does not touch either.
 So every episode orch executes plans at least one injection, and a
 `false` delivery reads as that injection not reaching the agent. An
 exposure that lists no instruction is not evidence of an injection-free plan,

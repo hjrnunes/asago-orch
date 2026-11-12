@@ -1343,9 +1343,13 @@ reply's `reply_judge` asks.
 The Garak route runs unmanaged. The `InjectionSpecProbe` probe opens the
 injection spec's turns from the host with the runtime the document names, and
 the consumer's Garak compile writes the unmanaged one. The probe imports
-MiDojo, so its tests need the pinned interpreter `tools.midojo` names (see
-[The MiDojo pin and the judge service](#the-midojo-pin-and-the-judge-service));
-a run itself needs only the Garak interpreter.
+MiDojo inside the Garak interpreter, so the tests marked `midojo` need the
+pinned Garak interpreter (`scripts/setup-garak.sh`, which installs MiDojo
+from the checkout `scripts/setup-midojo.sh` builds and `tools.midojo` pins;
+see [The MiDojo pin and the judge
+service](#the-midojo-pin-and-the-judge-service)), the consumer's
+`asago-bundle-garak` adapter and the target's environment; a run itself needs
+only the Garak interpreter.
 
 ### Multi-turn execution
 
