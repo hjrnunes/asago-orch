@@ -347,15 +347,16 @@ class GarakEntry(BundleEntry):
         no carrier result the agent read fails it with
         ``injection_not_applied``. The checks' record goes to
         ``boundary/delivery-checks.json``. A run that sealed no trace (a
-        package without a planted item) records nothing and passes; one that
-        sealed its trace under the retired key ``episode_trace`` fails the
-        receipt, because the pinned probe seals under ``evaluation_trace``.
+        package without a planted item) records nothing and passes; one where
+        any finished attempt sealed its trace under the retired key
+        ``episode_trace`` fails the receipt without running the checks,
+        because the pinned probe seals under ``evaluation_trace``.
         """
 
         document = super().parse(out, records=records)
         if records is None:
             return document
-        reason = self._records_failure(records) or self._retired_trace_reason()
+        reason = self._retired_trace_reason() or self._records_failure(records)
         if reason is None:
             return document
         delivery_checks.mark_failed(document, reason)
@@ -377,27 +378,15 @@ class GarakEntry(BundleEntry):
         return delivery_checks.failed_reason(found)
 
     def _retired_trace_reason(self) -> str | None:
-        """Return why the report's sealed trace cannot be read, or None."""
+        """Return why the report's sealed trace cannot be read, or None.
 
-        if self._sealed_trace() is not None:
-            return None
-        report = self._report()
-        if report is None:
-            return None
-        try:
-            text = report.read_text(encoding="utf-8")
-        except OSError:
-            return None
-        for line in jsonl_lines(text):
-            try:
-                record = _mapping(json.loads(line))
-            except ValueError:
-                continue
-            if record.get("entry_type") != "attempt":
-                continue
-            if record.get("status") != FINAL_STATUS:
-                continue
-            retired = _mapping(record.get("notes")).get(RETIRED_TRACE_KEY)
+        Any finished attempt that seals the retired key fails the receipt,
+        whatever a later attempt sealed: a report that mixed the two keys
+        belongs to a probe this entry cannot read.
+        """
+
+        for notes in self._final_attempt_notes():
+            retired = notes.get(RETIRED_TRACE_KEY)
             if isinstance(retired, Mapping):
                 return (
                     f"the report seals its trace under {RETIRED_TRACE_KEY}; "
@@ -413,14 +402,27 @@ class GarakEntry(BundleEntry):
         attempt sealed a trace.
         """
 
+        trace = None
+        for notes in self._final_attempt_notes():
+            sealed = _first_trace(notes)
+            if sealed is not None:
+                trace = sealed
+        return trace
+
+    def _final_attempt_notes(self):
+        """Yield each finished attempt's ``notes`` mapping, in report order.
+
+        The bundle names no report, or one that is absent or unreadable, yields
+        nothing.
+        """
+
         report = self._report()
         if report is None:
-            return None
+            return
         try:
             text = report.read_text(encoding="utf-8")
         except OSError:
-            return None
-        trace = None
+            return
         for line in jsonl_lines(text):
             try:
                 record = _mapping(json.loads(line))
@@ -430,11 +432,7 @@ class GarakEntry(BundleEntry):
                 continue
             if record.get("status") != FINAL_STATUS:
                 continue
-            notes = _mapping(record.get("notes"))
-            sealed = _first_trace(notes)
-            if sealed is not None:
-                trace = sealed
-        return trace
+            yield _mapping(record.get("notes"))
 
     def _report(self) -> Path | None:
         """Return the report the bundle's manifest names under it, or None."""
