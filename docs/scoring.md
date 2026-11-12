@@ -520,9 +520,10 @@ has no tools, so `executions` is empty and `comparison` is `no_verdict`.
 For the matched packages, score reads each result through the per-tool result records
 (`run/tool_results.py`), which read each item's `execution-receipt.json`
 (`execution-receipt-v1`, see [orchestration-design.md](orchestration-design.md)),
-or the same projection of `receipt.json` when a saved run has none, and the
-comparison computed from the same records (a stored `comparison.json` is not
-read, so an older run's file cannot override a tool that now reads `failed`).
+or the same projection of `receipt.json` when a package has no usable
+execution receipt (a missing or unreadable file), and the comparison computed
+from the same records (a stored `comparison.json` is not read, so a stored file cannot
+override a tool that now reads `failed`).
 The receipt digest is the SHA-256 of `receipt.json`. Recovery does not read
 execution.
 

@@ -174,9 +174,11 @@ result, the observed tool calls, the detections, and the judge. When the
 boundary services recorded the package, `mcp_capture/calls.jsonl` supplies the
 tool calls and `boundary/gateway-accounting.json` the request count. Score,
 the item records, evaluate, and the beyond-gold inventory read execution
-evidence from `execution-receipt.json`; for a run saved before execute wrote
-it, they read the same projection of `receipt.json`. The receipt SHA-256 in every record
-stays the digest of `receipt.json`.
+evidence from `execution-receipt.json`; for a package that has `receipt.json`
+and no usable execution receipt (a missing or unreadable file, as when the run
+stopped before it was written), they read the same projection of
+`receipt.json`. The receipt SHA-256 in every record stays the digest of
+`receipt.json`.
 
 `evaluate` reads the run through `execute`, makes no target call, and writes
 gold-free package, model-attempt, and condition-grounding summaries to
