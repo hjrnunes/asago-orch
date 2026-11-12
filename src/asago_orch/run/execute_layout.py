@@ -1,14 +1,4 @@
-"""Read the execute output of a run: one item per (tool, scenario).
-
-Two layouts exist. A run whose execute output holds ``manifest.json``
-(``asago-orch-execute-manifest-v1``) uses the per-tool layout: each item's
-record is in ``execute/output/<tool>/<SCN>/`` and the manifest lists every
-item execute expected, run or not. A run without a manifest uses the old
-layout: ``execute/output/<SCN>/`` holding ``receipt.json`` and, for newer
-runs, ``execution-receipt.json``, one tool per run. Every reader that needs to
-know which tool ran an item goes through this module, so the layout is read in
-one place.
-"""
+"""Read execute output through its manifest: one item per (tool, scenario)."""
 
 from __future__ import annotations
 
@@ -24,14 +14,7 @@ from jsonschema.exceptions import best_match
 
 from asago_orch.qualification.child_protocol import write_private_json
 from asago_orch.qualification.tool_entry import ToolIdentity
-from asago_orch.run.execution_receipt import (
-    load_execution_receipt,
-    read_execution_receipt,
-)
-
-# Runs that predate execution-receipt.json were all Garak runs; only this module
-# says so.
-LEGACY_TOOL = ToolIdentity("garak")
+from asago_orch.run.execution_receipt import load_execution_receipt
 
 # Execute writes its summary last, so an interrupted run has none.
 SUMMARY_FILENAME = "summary.json"
@@ -149,14 +132,21 @@ def write_manifest(execute_output: Path, document: Mapping[str, Any]) -> Path:
 
 
 def read_manifest(execute_output: Path) -> dict[str, Any] | None:
-    """Return the execute output's manifest, or None for the old layout.
+    """Return the manifest, or None for an output with no item directories.
 
-    A manifest that is there but unreadable or invalid is a ``ValueError``:
-    it never reads as the old layout.
+    Reject directories without a manifest and manifests that are unreadable
+    or invalid.
     """
 
     path = execute_output / MANIFEST_FILENAME
     if not path.exists():
+        if execute_output.is_dir() and any(
+            child.is_dir() for child in execute_output.iterdir()
+        ):
+            raise ValueError(
+                f"{execute_output}: no {MANIFEST_FILENAME} ({MANIFEST_SCHEMA}); "
+                "this reader reads only the per-tool execute layout"
+            )
         return None
     try:
         document = json.loads(path.read_text(encoding="utf-8"))
@@ -168,68 +158,23 @@ def read_manifest(execute_output: Path) -> dict[str, Any] | None:
     return document
 
 
-def item_at(directory: Path) -> ExecutedItem:
-    """Return the item whose record is in ``directory``.
-
-    The tool is the one the directory's ``execution-receipt.json`` names; a
-    directory without one is a legacy item.
-    """
-
-    document: Any = read_execution_receipt(directory)
-    tool = document.get("tool") if isinstance(document, dict) else None
-    named = tool.get("id") if isinstance(tool, dict) else None
-    return ExecutedItem(
-        tool=named if isinstance(named, str) and named else LEGACY_TOOL.tool_id,
-        scenario_id=directory.name,
-        directory=directory,
-    )
-
-
 def executed_items(execute_output: Path) -> tuple[ExecutedItem, ...]:
-    """Return every item of ``execute_output``.
-
-    With a manifest, one item per manifest entry in its order, with the
-    directory when ``<tool>/<SCN>/`` exists. Without one, every scenario
-    directory of the old layout, sorted by name.
-    """
+    """Return manifest items in order, including items without directories."""
 
     if not execute_output.is_dir():
         return ()
     manifest = read_manifest(execute_output)
-    if manifest is not None:
-        return tuple(
-            _manifest_item(execute_output, entry["tool"], entry["scenario_id"])
-            for entry in manifest["items"]
-        )
+    if manifest is None:
+        return ()
     return tuple(
-        item_at(directory)
-        for directory in sorted(execute_output.iterdir())
-        if directory.is_dir()
+        _manifest_item(execute_output, entry["tool"], entry["scenario_id"])
+        for entry in manifest["items"]
     )
 
 
 def _manifest_item(execute_output: Path, tool: str, scenario_id: str) -> ExecutedItem:
     directory = item_dir(execute_output, tool, scenario_id)
     return ExecutedItem(tool, scenario_id, directory if directory.is_dir() else None)
-
-
-def old_layout_tool(execute_output: Path, named: str | None = None) -> str:
-    """Return the one tool of an old-layout execute output.
-
-    The tool its scenario directories name; else ``named`` (what a
-    ``summary.json`` item records); else the legacy tool.
-    """
-
-    for item in executed_items(execute_output):
-        return item.tool
-    return named or LEGACY_TOOL.tool_id
-
-
-def scenario_item(execute_output: Path, scenario_id: str) -> ExecutedItem | None:
-    """Return the old-layout item of ``scenario_id``, or None without a directory."""
-
-    directory = execute_output / scenario_id
-    return item_at(directory) if directory.is_dir() else None
 
 
 def item_receipt(item: ExecutedItem) -> dict[str, Any] | None:

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from execute_fixture import write_execute_manifest
 from jsonschema import Draft202012Validator
 from test_stimulus_digest import (
     NAMED,
@@ -512,9 +513,14 @@ def test_a_run_interrupted_before_a_tool_started_gives_no_verdict(
     }
 
 
-def test_compare_on_an_old_run_is_single_tool(tmp_path: Path) -> None:
-    _write_receipt(tmp_path / "SCN-001", "garak", "SCN-001", "detected")
-    _write_receipt(tmp_path / "SCN-002", "garak", "SCN-002", "not_detected")
+def test_compare_on_a_single_tool_run_is_single_tool(tmp_path: Path) -> None:
+    write_execute_manifest(tmp_path, ("SCN-001", "SCN-002"))
+    _write_receipt(
+        item_dir(tmp_path, "garak", "SCN-001"), "garak", "SCN-001", "detected"
+    )
+    _write_receipt(
+        item_dir(tmp_path, "garak", "SCN-002"), "garak", "SCN-002", "not_detected"
+    )
 
     document = compare(tool_results(tmp_path))
 
@@ -569,7 +575,10 @@ def test_the_schema_refuses_an_unknown_outcome_or_agreement() -> None:
 
 
 def _execute_output(tmp_path: Path) -> Path:
-    _write_receipt(tmp_path / "SCN-001", "garak", "SCN-001", "detected")
+    write_execute_manifest(tmp_path, ("SCN-001",))
+    _write_receipt(
+        item_dir(tmp_path, "garak", "SCN-001"), "garak", "SCN-001", "detected"
+    )
     return tmp_path
 
 

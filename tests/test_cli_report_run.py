@@ -49,6 +49,22 @@ def _argv(tmp_path: Path, *extra: str, command: str = "report") -> list[str]:
     ]
 
 
+def test_report_run_names_the_missing_execute_manifest_without_a_traceback(
+    tmp_path: Path,
+) -> None:
+    runs = _runs(tmp_path)
+    execute = runs / "run-1/stages/execute/output"
+    (execute / "manifest.json").unlink()
+
+    with pytest.raises(
+        SystemExit,
+        match=r"error: .*no manifest.json \(asago-orch-execute-manifest-v1\)",
+    ) as error:
+        main(_argv(tmp_path))
+
+    assert str(execute) in str(error.value)
+
+
 @pytest.mark.parametrize("command", ["report", "reports"])
 def test_report_run_writes_both_pages_and_results_into_out(
     tmp_path: Path, capsys, command: str

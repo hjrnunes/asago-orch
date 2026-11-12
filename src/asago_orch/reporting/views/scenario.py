@@ -35,7 +35,7 @@ from asago_orch.reporting.attack_flow import flow_tree, scenario_branch
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.layers import AUTHOR, missing_layers
 from asago_orch.reporting.model import AuthoringItem, Backbone, Harm, Hazard, Scenario
-from asago_orch.reporting.readers import RECEIPT_FILE, natural_key
+from asago_orch.reporting.readers import natural_key
 from asago_orch.reporting.results import RunResults
 from asago_orch.reporting.views.backbone import (
     DEVELOPER,
@@ -444,16 +444,14 @@ def _file_entries(scenario_id: str, backbone: Backbone) -> list[tuple[str, str]]
         )
         for tool in sorted(tools)
     ]
-    old_layout = f"{scenario_id}/{RECEIPT_FILE}"
     for execution in backbone.executions.get(scenario_id, ()):
-        # Each receipt's own path: ``<tool>/<SCN>/`` in the per-tool layout.
-        path = execution.receipt or old_layout
-        label = (
-            "Execution receipt"
-            if path == old_layout
-            else f"{tool_name(execution.tool or '')} execution receipt"
-        )
-        entries.append((f"{EXECUTE_OUTPUT}/{path}", label))
+        if execution.receipt:
+            entries.append(
+                (
+                    f"{EXECUTE_OUTPUT}/{execution.receipt}",
+                    f"{tool_name(execution.tool or '')} execution receipt",
+                )
+            )
     return entries
 
 

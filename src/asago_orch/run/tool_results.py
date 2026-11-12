@@ -3,7 +3,7 @@
 The comparison, score, the beyond-gold report, twin pairing and the run
 reports read execute output only through ``tool_results``, so a gap's or a
 failure's reason reaches each of them without re-deriving it. A record is
-built from the manifest (when the run has one), ``summary.json`` when present
+built from the manifest, ``summary.json`` when present
 (written last, so an interrupted run lacks it), and the item's receipt; the
 layout itself is read through ``execute_layout``.
 
@@ -36,7 +36,6 @@ from asago_orch.run.execute_layout import (
     ExecutedItem,
     executed_items,
     item_receipt,
-    old_layout_tool,
     read_manifest,
 )
 from asago_orch.run.execution_receipt import attempts
@@ -130,10 +129,9 @@ def tool_results(execute_output: Path) -> ToolResults:
     if not execute_output.is_dir():
         return ToolResults((), ())
     manifest = read_manifest(execute_output)
-    summary = _summary_items(execute_output)
-    if manifest is not None:
-        return _manifest_results(execute_output, manifest, summary)
-    return _old_layout_results(execute_output, summary)
+    if manifest is None:
+        return ToolResults((), ())
+    return _manifest_results(execute_output, manifest, _summary_items(execute_output))
 
 
 def result_receipt(result: ToolResult) -> dict[str, Any] | None:
@@ -206,7 +204,7 @@ def _manifest_results(
     summary: Sequence[Mapping[str, Any]],
 ) -> ToolResults:
     tools = manifest["tools"]
-    index = _summary_index(summary, tools[0] if len(tools) == 1 else None)
+    index = _summary_index(summary)
     plans = {
         (entry["tool"], entry["scenario_id"]): entry for entry in manifest["items"]
     }
@@ -220,33 +218,6 @@ def _manifest_results(
         else:
             results.append(_run_result(item, index.get((item.tool, item.scenario_id))))
     return ToolResults(results, tools)
-
-
-def _old_layout_results(
-    execute_output: Path, summary: Sequence[Mapping[str, Any]]
-) -> ToolResults:
-    named = next(
-        (item["tool"] for item in summary if isinstance(item.get("tool"), str)), None
-    )
-    tool = old_layout_tool(execute_output, named)
-    index = _summary_index(summary, tool)
-    results = {}
-    for item in executed_items(execute_output):
-        results[(item.tool, item.scenario_id)] = _run_result(
-            item, index.pop((item.tool, item.scenario_id), None)
-        )
-    for (item_tool, scenario_id), entry in index.items():
-        item = ExecutedItem(item_tool, scenario_id, None)
-        if is_capability_gap(entry):
-            gap = entry.get("gap")
-            reason = gap.get("reason") if isinstance(gap, Mapping) else None
-            results[(item_tool, scenario_id)] = _unrun(item, CAPABILITY_GAP, reason)
-        elif _summary_failed(entry):
-            results[(item_tool, scenario_id)] = _unrun(
-                item, FAILED, _summary_failure(item, entry)
-            )
-    found = list(results.values())
-    return ToolResults(found, tuple(dict.fromkeys(result.tool for result in found)))
 
 
 def _run_result(item: ExecutedItem, entry: Mapping[str, Any] | None) -> ToolResult:
@@ -426,22 +397,17 @@ def _summary_items(execute_output: Path) -> list[Mapping[str, Any]]:
 
 
 def _summary_index(
-    items: Sequence[Mapping[str, Any]], default_tool: str | None
+    items: Sequence[Mapping[str, Any]],
 ) -> dict[tuple[str, str], Mapping[str, Any]]:
-    """Key summary items by (tool, scenario).
-
-    An item id is ``<tool>/<SCN>`` (per-tool layout) or ``<SCN>`` (old
-    layout), whose tool is the item's ``tool`` field, else ``default_tool``.
-    """
+    """Key summary items by their ``<tool>/<SCN>`` ids."""
 
     index: dict[tuple[str, str], Mapping[str, Any]] = {}
     for item in items:
         item_id = _text(item.get("id"))
         if item_id is None:
             continue
-        tool, _, scenario_id = item_id.rpartition("/")
-        tool = tool or _text(item.get("tool")) or default_tool or ""
-        if tool:
+        tool, separator, scenario_id = item_id.partition("/")
+        if tool and separator and scenario_id:
             index[(tool, scenario_id)] = item
     return index
 
