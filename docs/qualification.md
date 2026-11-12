@@ -606,17 +606,16 @@ outcome without the key, a kept episode that names none or no kept
 episode; or a fallback placed it outside its slot) is `not_comparable` with
 a reason that says so
 (`<tool>'s planted payloads have no known slot to compare with <tool>'s
-seed (...)`), not that the tools sent different stimuli. Reading the named
-slot changed what a receipt that names one digests, so version 3 made it part
-of the digest; a receipt without named slots digests the bytes version 2 gave
-it. Version 4 changes only the turns: a receipt whose requests repeated
-earlier user messages (Garak's cumulative prompt) digests as the new-message
-form MiDojo writes.
+seed (...)`), not that the tools sent different stimuli. The named seed slot
+is part of the digest of a receipt that names one; a receipt without named
+slots digests the turns and payloads alone. A receipt whose requests
+repeated earlier user messages (Garak's cumulative prompt) digests as the
+new-message form MiDojo writes.
 
 **Garak and MiDojo send the same turns in different shapes.** Garak records
 the cumulative prompt of each request, so its second turn repeats the first
-turn's user message; MiDojo records only the new user message. Version 4
-digests the last user message of each turn, so SCN-002, SCN-003 and SCN-020
+turn's user message; MiDojo records only the new user message. The digest
+covers the last user message of each turn, so SCN-002, SCN-003 and SCN-020
 in the saved runs `gsx7-r1-klarna`, `gsx7-r2-klarna` and `gsx7-r3-klarna`
 have equal stimulus digests under both tools. SCN-011 stays `not_comparable`
 ("the tools sent different stimuli"): the agent called `retrieve_policy`

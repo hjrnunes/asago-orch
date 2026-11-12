@@ -12,7 +12,7 @@ recorded them. Execution is read only through the per-tool result records
 (``run.tool_results``) and the tools' comparison (``run.comparison``), in
 either execute layout.
 
-The results file is version 4: it names the run's use case and target and the
+The results file names the run's use case and target and the
 target's kind (``target_kind``, ``live`` or ``declared``), and each scenario carries one
 execution per tool (``executions``, a capability gap's or a failure's reason
 included) and the tools' ``comparison`` (agreement). Nothing in a scenario
