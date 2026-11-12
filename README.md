@@ -117,8 +117,8 @@ An execute output without `manifest.json` is the old single-tool layout,
 [Execute output](docs/qualification.md#execute-output).
 `evaluate` is an in-process, gold-free stage that summarizes every package's
 execution, one entry per tool, the tools' comparison, and condition grounding
-in `stages/evaluate/output/evaluate.json` (`asago-orch-evaluate-v2`; v1
-documents still read), and checks each package's oracle on its own examples
+in `stages/evaluate/output/evaluate.json` (`asago-orch-evaluate-v2`), and
+checks each package's oracle on its own examples
 (`docs/scoring.md`). Score and the beyond-gold report read per-tool execution
 and the comparison from it.
 It makes no target call; only its `judge` setting contacts a model.
@@ -417,10 +417,10 @@ a small `metadata` object; the envelope itself is built in memory and never
 stored, and it carries the injection spec's compatibility range
 (`>=2a794f3`). Garak's `InjectionSpecProbe` runs that
 spec in the Garak interpreter with MiDojo's host interceptor in front of the
-target's MCP endpoint (see `docs/qualification.md`, "The Garak route"). A
-package that an earlier MiDojo adapter compiled instead holds the envelope
-in `injection-spec.json` (`episode.json` before the rename), and orch still
-reads the v0 wrapper (`midojo-episode-v2`) those packages name.
+target's MCP endpoint (see `docs/qualification.md`, "The Garak route"). Orch
+reads a compiled package's document only from `injection-spec.json`, which
+holds the `asago-midojo-package-v1` envelope; a kept episode without that file
+has unknown payload coverage.
 
 Tests marked `midojo` need the pinned Garak interpreter
 (`scripts/setup-garak.sh`, which needs the MiDojo checkout
@@ -603,14 +603,13 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
 `generate` write none):
 
 - `summary.html` is for the people who own the policy. It follows the policy
-  risks to the harms, the hazards (with policy coverage v2), and the tests
+  risks to the harms, the hazards, and the tests
   written for them, in plain words, with what each test sends and the controls
   the policy sources name.
 - `engineering.html` is for the people who build and run the tests. It adds the
   scenario trace (test, artifact package, tool bundle, and execution with one
   row per tool and how the tools compare), the Attack
-  Flow tree of each hazard (each file on its own when the coverage predates
-  hazards), the checks, the twin pairing, execute's model requests and tokens
+  Flow tree of each hazard, the checks, the twin pairing, execute's model requests and tokens
   per role (agent and judge), and the run's diagnostics and provenance. Its links into the run directory (`../stages/...`) resolve only
   from `runs/<run-id>/report/`, so a page written elsewhere carries none.
 - `results.json` (`asago-orch-report-results-v4`) holds the use case's id,
@@ -618,9 +617,7 @@ creating the run (a dry run, an interrupted run, and a run that stopped before
   reason, detector outcome, violation class, judge verdict, attempts, and the
   operations the route watched and the assistant attempted) and how the tools
   compare, the twin pairing per tool (with each run's use case and target),
-  and the recovery counts. Version 3 files still load and name no use case;
-  so do version 2 files, and version 1 files as one tool; both of those read
-  as live targets. Each page's header names the use case beside the target,
+  and the recovery counts. Each page's header names the use case beside the target,
   and a record from before use cases shows its target id as both. The pages render it and compute nothing
   from it. A test that ran more than once shows its worst attempt on both
   pages; the engineering page lists every attempt. Neither page takes one
