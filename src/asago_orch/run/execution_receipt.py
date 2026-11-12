@@ -41,6 +41,10 @@ SCHEMA_VERSION = "execution-receipt-v1"
 # The name of the block a MiDojo episode's evaluation fills. The block itself
 # is the adapter's evidence document.
 EVALUATION_FIELD = "evaluation"
+# An earlier receipt generation kept the adapter's evidence under this name.
+# The readers read ``EVALUATION_FIELD``, so a body that still has it would
+# lose that evidence unseen.
+_RETIRED_EVIDENCE_FIELD = "episode"
 WRITER = "asago_orch.run.execution_receipt"
 WRITER_VERSION = "0.1.0"
 EXECUTION_RECEIPT_FILENAME = "execution-receipt.json"
@@ -682,13 +686,19 @@ def _read_through_spec(document: dict[str, Any], package_dir: Path) -> dict[str,
     """Return ``document`` after its installed spec accepted it.
 
     An unenveloped current body stays as written: :func:`stamped` keeps a body
-    the schema refuses as the failure evidence a failed adapter leaves. Every
-    other document reads through the installed spec set, so a refusal is the
-    reader's own.
+    the schema refuses as the failure evidence a failed adapter leaves, unless
+    the body still carries the retired evidence member. Every other document
+    reads through the installed spec set, so a refusal is the reader's own.
     """
 
     version = document.get("schema_version")
     if ENVELOPE_FIELD not in document and version in _LENIENT_VERSIONS:
+        if _RETIRED_EVIDENCE_FIELD in document:
+            raise ExecutionReceiptRefused(
+                f"{package_dir}: execution receipt refused: it has no envelope "
+                f"and keeps its evidence under {_RETIRED_EVIDENCE_FIELD!r}, "
+                f"not {EVALUATION_FIELD!r}"
+            )
         return document
     try:
         read_receipt(document)
