@@ -1,11 +1,9 @@
 """Inventory evaluated packages, excluding gold matches when score exists.
 
-Current runs carry their gold-free package rows in ``evaluate.json``. When a
+Runs carry their gold-free package rows in ``evaluate.json``. When a
 score exists, only its unmatched scenario IDs are used to filter those rows;
-without a score, every evaluated package is reported. Runs made before the
-evaluate stage remain readable through score's ``unmatched_packages``. From
-either source this module copies only the keys in ``SCORE_FIELDS``,
-the package's non-execution fields, as the package's ``score`` part.
+without a score, every evaluated package is reported. This module copies only
+the keys in ``SCORE_FIELDS`` as the package's non-execution ``score`` part.
 
 Each package's execution, one entry per tool, and the tools' comparison come
 from the per-tool result records (``run.tool_results``) and the scenario's
@@ -40,7 +38,6 @@ from asago_orch.beyond_gold.errors import ReportError
 from asago_orch.run.comparison import agreement, read_comparison
 from asago_orch.run.evaluate import (
     COMPARISON_KEY,
-    EVALUATE_SCHEMA,
     INVENTORY_KEY,
     NOT_ATTEMPTED,
     EvaluationError,
@@ -57,7 +54,6 @@ from asago_orch.run.tool_results import (
     model_attempt,
     result_receipt,
     tool_results,
-    tools_of,
 )
 from asago_orch.score.evidence import result_violation_class
 
@@ -104,9 +100,8 @@ class ScoredRun:
     ``results`` holds each scenario's per-tool results in the execute stage's
     tool order, and ``agreements`` each scenario's tool comparison, both
     recomputed from the receipts. ``tools`` are the execute stage's tools in
-    its order: the evaluate comparison's for a run with one, else the result
-    records'. ``not_attempted`` holds, per scenario, each tool's
-    ``not_attempted`` execution from an evaluate row: the one execution not
+    its order from the evaluate comparison. ``not_attempted`` holds each tool's
+    ``not_attempted`` execution from an evaluate row, per scenario: the one not
     read from a receipt, because the run attempted none.
     """
 
@@ -210,15 +205,10 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
     name = run_dir.name
     score_path = run_dir / SCORE_PATH
     evaluate_path = run_dir / EVALUATE_PATH
-    evaluation = _evaluation(evaluate_path, name) if evaluate_path.is_file() else None
-    if evaluation is not None:
-        target, entries = _evaluated_entries(run_dir, evaluation, score_path)
-    else:
-        if not score_path.is_file():
-            raise ReportError(f"{name}: no score output at {SCORE_PATH}")
-        score = _score_document(score_path, name)
-        target = _target(score, name)
-        entries = _unmatched(score, name)
+    if not evaluate_path.is_file():
+        raise ReportError(f"{name}: no evaluate output at {EVALUATE_PATH}")
+    evaluation = _evaluation(evaluate_path, name)
+    target, entries = _evaluated_entries(run_dir, evaluation, score_path)
     use_case, target = _identity(run_dir, target)
     packages = [{key: entry.get(key) for key in SCORE_FIELDS} for entry in entries]
     execute_output = run_dir / EXECUTE_OUTPUT
@@ -232,16 +222,6 @@ def read_scored_run(run_dir: Path) -> ScoredRun:
         scenario["scenario_id"]: scenario["agreement"]
         for scenario in compared.get("scenarios", ())
     }
-    if evaluation is None or evaluation["schema"] != EVALUATE_SCHEMA:
-        return ScoredRun(
-            run_dir,
-            use_case,
-            target,
-            packages,
-            results,
-            agreements,
-            tools=tools_of(found),
-        )
     return ScoredRun(
         run_dir,
         use_case,

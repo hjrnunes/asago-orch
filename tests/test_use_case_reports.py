@@ -18,7 +18,7 @@ from typing import Any
 import pytest
 from reporting_support import write_component_tree
 from run_record_builder import create_run_record
-from test_beyond_gold import SSSOM, RunFixture, _write_evaluate
+from test_beyond_gold import SSSOM, RunFixture
 from test_score import (
     TARGET,
     _config,
@@ -291,20 +291,17 @@ def test_the_score_page_and_markdown_name_the_use_case_beside_the_target(
 # --- beyond-gold report: the run listing and every artifact ------------------------
 
 
-# Where a run gives its packages: score.json alone (a run before the evaluate
-# stage), evaluate.json filtered by score.json, or evaluate.json alone.
-SOURCES = ("score", "evaluate", "evaluate-only")
+# Evaluated packages are filtered by score.json when it exists.
+SOURCES = ("evaluate", "evaluate-only")
 
 
 def _scored_run(
-    runs: Path, run_id: str, use_case: str | None, source: str = "score"
+    runs: Path, run_id: str, use_case: str | None, source: str = "evaluate"
 ) -> Path:
     # evaluate.json and score.json name the use case's id as their target.
     run = RunFixture(runs, run_id, target=use_case or TARGET)
     run.package("SCN-001")
     run_dir = run.finish()
-    if source != "score":
-        _write_evaluate(run, {"garak": {}}, "single_tool")
     if source == "evaluate-only":
         (run_dir / "stages/score/output/score.json").unlink()
     (run_dir / "run.json").write_text("{}", encoding="utf-8")

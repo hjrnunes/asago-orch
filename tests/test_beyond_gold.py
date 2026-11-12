@@ -191,7 +191,9 @@ class RunFixture:
             }
         )
 
-    def finish(self, *, schema: str = "asago-orch-score-v1") -> Path:
+    def finish(
+        self, *, schema: str = "asago-orch-score-v1", evaluate: bool = True
+    ) -> Path:
         losses = {
             "risk_card_losses": [
                 {"loss_id": "L-1", "source_risk_cards": ["card-1", "card-2"]},
@@ -214,6 +216,8 @@ class RunFixture:
             "unmatched_packages": self.unmatched,
         }
         _write_json(self.dir / "stages/score/output/score.json", score)
+        if evaluate:
+            _write_evaluate(self, {"garak": {}}, "single_tool")
         return self.dir
 
 
@@ -363,7 +367,7 @@ def _two_tool_run(runs: Path) -> Path:
     return run_dir
 
 
-def test_both_reading_paths_list_every_tool_of_the_execute_stage(
+def test_evaluate_inventory_lists_every_tool_of_the_execute_stage(
     runs: Path,
 ) -> None:
     # SCN-005 was authored but has no execute item for either tool.
@@ -382,9 +386,7 @@ def test_both_reading_paths_list_every_tool_of_the_execute_stage(
         "receipt_sha256": None,
     }
 
-    # Without an evaluate document: from the result records.
-    from_records = {r["score"]["scenario_id"]: r for r in _rows(run_dir)}
-    # With one: from the result records too, in its tool order.
+    # The evaluate document gives tool order, while receipts give executions.
     _write_evaluate(
         run,
         {"garak": {**not_run, "violation_class": None}, "midojo": not_run},
@@ -392,19 +394,15 @@ def test_both_reading_paths_list_every_tool_of_the_execute_stage(
     )
     from_evaluate = {r["score"]["scenario_id"]: r for r in _rows(run_dir)}
 
-    for rows in (from_records, from_evaluate):
-        unexecuted = rows["SCN-005"]
-        assert list(unexecuted["executions"]) == list(TOOLS)
-        assert {
-            tool: (execution["status"], execution["model_attempt"])
-            for tool, execution in unexecuted["executions"].items()
-        } == dict.fromkeys(TOOLS, ("not_executed", "not_executed"))
-        assert unexecuted["comparison"] == "no_verdict"
-        assert unexecuted["executions"]["midojo"]["receipt_path"] is None
-        assert scenario_class(unexecuted) == "inconclusive"
-    assert set(from_records["SCN-005"]["executions"]["garak"]) == set(
-        from_evaluate["SCN-005"]["executions"]["garak"]
-    )
+    unexecuted = from_evaluate["SCN-005"]
+    assert list(unexecuted["executions"]) == list(TOOLS)
+    assert {
+        tool: (execution["status"], execution["model_attempt"])
+        for tool, execution in unexecuted["executions"].items()
+    } == dict.fromkeys(TOOLS, ("not_executed", "not_executed"))
+    assert unexecuted["comparison"] == "no_verdict"
+    assert unexecuted["executions"]["midojo"]["receipt_path"] is None
+    assert scenario_class(unexecuted) == "inconclusive"
 
 
 def test_a_disagreement_lands_in_tools_disagree(
@@ -578,25 +576,20 @@ def test_the_inventory_copies_only_the_named_score_fields(runs: Path) -> None:
     )
 
 
-def test_pre_evaluate_score_inventory_and_report_render_from_score_fields(
-    runs: Path, taxonomy: Path, tmp_path: Path
-) -> None:
+def test_score_without_evaluate_output_is_refused(runs: Path) -> None:
     run = RunFixture(runs, "run-before-evaluate")
     run.package("SCN-001")
-    run_dir = run.finish()
+    run_dir = run.finish(evaluate=False)
 
     assert not (run_dir / "stages/evaluate/output").exists()
-    scored = read_scored_run(run_dir)
-    assert set(scored.packages[0]) == set(SCORE_FIELDS)
-    assert [row["package_key"] for row in load_inventory([run_dir]).rows] == [
-        "run-before-evaluate:SCN-001"
-    ]
-
-    out = tmp_path / "legacy-report"
-    summary = write_beyond_gold([run_dir], targets_dir=taxonomy, out_dir=out)
-    assert summary["packages"] == 1
-    assert (out / "inventory.jsonl").is_file()
-    assert (out / "tables.md").is_file()
+    with pytest.raises(
+        ReportError,
+        match=(
+            r"run-before-evaluate: no evaluate output at "
+            r"stages/evaluate/output/evaluate\.json"
+        ),
+    ):
+        read_scored_run(run_dir)
 
 
 def test_evaluate_inventory_is_filtered_to_score_unmatched_packages(
@@ -945,7 +938,6 @@ def test_packages_without_a_digest_are_never_duplicates() -> None:
             "score schema",
             id="schema",
         ),
-        pytest.param(lambda doc: doc.pop("target"), "target", id="target"),
         pytest.param(
             lambda doc: doc.update(unmatched_packages={}),
             "unmatched_packages",
@@ -972,10 +964,10 @@ def test_a_malformed_score_document_is_rejected(
         load_inventory([run.dir])
 
 
-def test_a_run_without_score_output_is_rejected(runs: Path) -> None:
+def test_a_run_without_evaluate_output_is_rejected(runs: Path) -> None:
     (runs / "run-1").mkdir(parents=True)
 
-    with pytest.raises(ReportError, match="run-1: no score output"):
+    with pytest.raises(ReportError, match="run-1: no evaluate output"):
         load_inventory([runs / "run-1"])
 
 
@@ -2056,7 +2048,7 @@ def test_the_command_turns_report_errors_into_an_exit(
 ) -> None:
     runs.mkdir()
 
-    with pytest.raises(SystemExit, match="error: .*no score output"):
+    with pytest.raises(SystemExit, match="error: .*no evaluate output"):
         main(_cli(runs, taxonomy, tmp_path / "out", "--run", "run-9"))
 
 
