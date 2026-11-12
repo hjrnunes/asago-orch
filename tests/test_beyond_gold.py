@@ -234,50 +234,6 @@ def _rows(*run_dirs: Path):
     return load_inventory(list(run_dirs)).rows
 
 
-def _write_evaluate(run: RunFixture) -> None:
-    """Write the evaluate document a single-tool evaluate wrote for ``run``."""
-
-    rows = [
-        {
-            **{key: package[key] for key in SCORE_FIELDS},
-            "executions": {},
-            "comparison": "single_tool",
-        }
-        for package in run.unmatched
-    ]
-    _write_json(
-        run.dir / "stages/evaluate/output/evaluate.json",
-        {
-            "schema": EVALUATE_SCHEMA,
-            "target": run.target,
-            "inputs": {
-                "stage_outputs": {},
-                "scenarios": [],
-                "oracle_checks": {},
-                "judge": None,
-            },
-            "packages": [],
-            "comparison": {
-                "schema": COMPARISON_SCHEMA,
-                "tools": [],
-                "scenarios": [],
-                "counts": dict.fromkeys(AGREEMENTS, 0),
-            },
-            "model_tool_attempt": {
-                "packages": len(rows),
-                "executed": len(rows),
-                "by_tool": {},
-                "comparison": {"single_tool": len(rows)},
-            },
-            "oracle_check_counts": dict.fromkeys(
-                ("agrees", "disagrees", "inconclusive", "not_checked"), 0
-            ),
-            "condition_grounding": {},
-            INVENTORY_KEY: rows,
-        },
-    )
-
-
 def _two_runs(runs: Path) -> tuple[Path, Path]:
     one = RunFixture(runs, "run-1")
     one.package("SCN-001", condition=_condition("CUST-1.id"))
@@ -650,7 +606,7 @@ def test_evaluate_inventory_is_filtered_to_score_unmatched_packages(
     run.package("SCN-001")
     run.package("SCN-002")
     run.finish()
-    _write_evaluate(run)
+    _write_evaluate_v2(run, {}, "single_tool")
     score_path = run.dir / "stages/score/output/score.json"
     score = json.loads(score_path.read_text(encoding="utf-8"))
     score["unmatched_packages"] = score["unmatched_packages"][1:]
@@ -670,7 +626,7 @@ def test_evaluate_inventory_keeps_every_package_without_score(runs: Path) -> Non
     run.package("SCN-001")
     run.package("SCN-002")
     run.finish()
-    _write_evaluate(run)
+    _write_evaluate_v2(run, {}, "single_tool")
     (run.dir / "stages/score/output/score.json").unlink()
 
     rows = _rows(run.dir)
@@ -699,9 +655,11 @@ def _evaluated_execution(package: dict[str, Any], **changes: Any) -> dict[str, A
 def _write_evaluate_v2(
     run: RunFixture, executions: dict[str, dict[str, Any]], comparison: str
 ) -> None:
-    """Write an evaluate v2 document whose rows give ``run``'s packages the
-    per-tool ``executions`` (tool -> changes to the receipt's fields) and
-    ``comparison``."""
+    """Write the evaluate document a single-tool or multi-tool evaluate wrote.
+
+    Each row gives ``run``'s packages the per-tool ``executions`` (tool ->
+    changes to the receipt's fields) and ``comparison``; an empty ``executions``
+    gives the single-tool shape."""
 
     tools = list(executions)
     rows = [
@@ -799,7 +757,7 @@ ROW_EXECUTION_KEYS = (
 
 
 def _store_evaluate_v2(run: RunFixture, rows: Iterable[dict[str, Any]]) -> None:
-    """Write an evaluate v2 document recording ``rows``' executions and
+    """Write an evaluate document recording ``rows``' executions and
     comparisons, as an evaluate stage would have recorded them."""
 
     _write_evaluate_v2(run, dict.fromkeys(TOOLS, {}), "no_verdict")
@@ -983,7 +941,7 @@ def test_packages_without_a_digest_are_never_duplicates() -> None:
     ("mutate", "message"),
     [
         pytest.param(
-            lambda doc: doc.update(schema="asago-orch-score-v1"),
+            lambda doc: doc.update(schema="asago-orch-score-v9"),
             "score schema",
             id="schema",
         ),

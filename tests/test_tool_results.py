@@ -86,7 +86,7 @@ def _write_receipt(directory: Path, document: dict[str, Any]) -> Path:
 def _write_summary(execute_output: Path, items: list[dict[str, Any]]) -> None:
     execute_output.mkdir(parents=True, exist_ok=True)
     (execute_output / "summary.json").write_text(
-        json.dumps({"schema": "asago-orch-execute-summary-v1", "items": items}),
+        json.dumps({"schema": "asago-orch-execute-summary-v2", "items": items}),
         encoding="utf-8",
     )
 

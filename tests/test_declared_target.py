@@ -782,9 +782,9 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
     "target.yaml of another schema": (
         "target.yaml",
         lambda data: _edit_target(
-            data, lambda target: target.update(schema_version="target-v1")
+            data, lambda target: target.update(schema_version="target-v9")
         ),
-        "has unsupported schema_version: 'target-v1' (expected 'target-v2')",
+        "has unsupported schema_version: 'target-v9' (expected 'target-v2')",
     ),
     "target.yaml naming another id": (
         "target.yaml",
