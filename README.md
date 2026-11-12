@@ -744,7 +744,7 @@ directory. The command needs `--offline` or `--judge-profile` and refuses to run
 without one of them. `--out` is required unless you pass `--dry-run`.
 
 - **Input.** An item's rows come from two records under
-  `runs/<run-id>/stages/execute/output/<tool>/<scenario>/`, read in this order:
+  `runs/<run-id>/stages/execute/output/garak/<scenario>/`, read in this order:
   the judge service's record
   `judge_service/judge-record.jsonl` (one `midojo.judge-exchange.v1` JSONL row
   per model request, read with the spec's strict reader), and the Garak
@@ -765,8 +765,8 @@ without one of them. `--out` is required unless you pass `--dry-run`.
   `execution-receipt.json`, mapped through
   `asago_injection_spec.sealed.JUDGE_VERDICTS`: detected becomes supported,
   not_detected becomes contradicted, and inconclusive becomes unresolved.
-- **Original verdict.** `rejudge` parses each raw saved reply the way its own
-  route parses it: both Garak and MiDojo read one markdown code fence before
+- **Original verdict.** `rejudge` parses each raw saved reply the way Garak's
+  rubric judge parses it: it reads one markdown code fence before
   `json.loads`, through the spec's own `strip_code_fence`. Then
   `midojo_spec.rubric_judge.assess_response` returns the verdict.
   `reply_fenced` records whether the reply was one fenced block.
@@ -774,22 +774,21 @@ without one of them. `--out` is required unless you pass `--dry-run`.
   unresolved when none is supported and any row is unresolved, and contradicted
   otherwise. An item judged per turn has one row per turn and one receipt
   verdict, so its rows are folded into that one verdict before the comparison.
-  This folding is rejudge's own reading, not a rule of either tool.
+  This folding is rejudge's own reading, not a rule of Garak.
 - **Counts.** A row whose reply is not a string is `no_reply` (a judge-service
   row whose call failed holds no reply); a row whose user message is not a
   judge request is `unreadable_request`. An item whose receipt records no
   readable outcome is `not_comparable`. Those rows and items are counted and
   never compared.
 - **Differences.** Each difference carries the first explanation that
-  applies: `reply_fenced` (a row is one fenced code block; it explains a
-  difference on a MiDojo item, a run saved before that route read fences,
-  and is tried after the guard for other routes), `delivery_guard` (the
-  guard turned a decided reply into an inconclusive receipt),
-  `unparseable_reply`, or `unexplained`.
+  applies, in this order: `delivery_guard` (the guard turned a decided reply
+  into an inconclusive receipt), `reply_fenced` (a row is one fenced code
+  block), `unparseable_reply`, or `unexplained`.
 - **New judge.** `--judge-profile NAME` names an entry in the profiles file and
   sends each saved row's `messages` to that entry's endpoint. A row without
-  `messages` (an older report whose `prompt_version` is no longer current) is
-  skipped with the reason `no_messages`. Re-judging
+  `messages` (a report element with no `prompt` that also has no `request` to
+  rebuild them from, or has one under a `prompt_version` other than the rubric
+  judge's current one) is skipped with the reason `no_messages`. Re-judging
   reads only the entry's `base_url`, `model` and `api_key`; the profiles file
   defaults to the producer's `config/model-profiles.yaml` and `--profiles-file`
   names another one. Credentials stay in the process and appear in no file and
