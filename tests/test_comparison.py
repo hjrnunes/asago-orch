@@ -377,7 +377,7 @@ def _write_summary(execute_output: Path) -> None:
         for scenario in ("SCN-001", "SCN-002", "SCN-003", "SCN-004")
     ]
     (execute_output / "summary.json").write_text(
-        json.dumps({"schema": "asago-orch-execute-summary-v1", "items": items}),
+        json.dumps({"schema": "asago-orch-execute-summary-v2", "items": items}),
         encoding="utf-8",
     )
 
@@ -465,7 +465,7 @@ def test_a_lifecycle_failed_execution_status_reads_failed_with_its_reason(
     (tmp_path / "summary.json").write_text(
         json.dumps(
             {
-                "schema": "asago-orch-execute-summary-v1",
+                "schema": "asago-orch-execute-summary-v2",
                 "items": [
                     {"id": f"{tool}/SCN-001", "executed": True}
                     for tool in ("garak", "midojo")
@@ -675,7 +675,7 @@ def test_a_tool_that_crashed_after_a_completed_parse_reads_failed_with_its_exit(
     (tmp_path / "summary.json").write_text(
         json.dumps(
             {
-                "schema": "asago-orch-execute-summary-v1",
+                "schema": "asago-orch-execute-summary-v2",
                 "items": [
                     {"id": f"{tool}/SCN-001", "executed": True}
                     for tool in ("garak", "midojo")
