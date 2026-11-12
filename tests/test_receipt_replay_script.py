@@ -20,9 +20,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from execute_fixture import write_execute_manifest
 
 from asago_orch.qualification import bundle_entry
-from asago_orch.run.execute_layout import make_manifest, write_manifest
+from asago_orch.run.execute_layout import read_manifest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -81,13 +82,19 @@ class FakeParse:
         return subprocess.CompletedProcess(argv, 0, "", "")
 
 
-def _package(
-    runs: Path, run: str, scenario: str, *, tool: str = "garak", per_tool: bool = False
-) -> Path:
-    """Write a recorded package: old layout, or ``<tool>/<SCN>`` with ``per_tool``."""
+def _package(runs: Path, run: str, scenario: str, *, tool: str = "garak") -> Path:
+    """Write a recorded package and its per-tool execute manifest."""
 
     output = runs / run / OUTPUT
-    package = output / tool / scenario if per_tool else output / scenario
+    manifest = read_manifest(output)
+    scenarios = list(manifest["scenarios"]) if manifest else []
+    tools = list(manifest["tools"]) if manifest else []
+    if scenario not in scenarios:
+        scenarios.append(scenario)
+    if tool not in tools:
+        tools.append(tool)
+    write_execute_manifest(output, scenarios, tools=tools, replace=manifest is not None)
+    package = output / tool / scenario
     capture = package / "generation_capture"
     (capture / "bundle/reports").mkdir(parents=True)
     report = {
@@ -130,12 +137,7 @@ def _package(
 
 
 def _manifest(runs: Path, run: str, tools: list[str], scenarios: list[str]) -> None:
-    """Write the manifest that marks a run's execute output as the per-tool layout."""
-
-    plans = {(tool, scenario): "run" for tool in tools for scenario in scenarios}
-    output = runs / run / OUTPUT
-    output.mkdir(parents=True, exist_ok=True)
-    write_manifest(output, make_manifest(tools, scenarios, plans))
+    write_execute_manifest(runs / run / OUTPUT, scenarios, tools=tools)
 
 
 def _tree(root: Path) -> dict[str, bytes]:
@@ -184,6 +186,22 @@ def _run(replay: Any, command: str) -> int:
     return replay.main([*arguments, "--runs", str(replay.runs), "--jobs", "2"])
 
 
+def test_record_refuses_an_output_without_a_manifest(
+    replay: Any, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _package(replay.runs, "run-a", "SCN-001")
+    execute = replay.runs / "run-a" / OUTPUT
+    (execute / "manifest.json").unlink()
+
+    with pytest.raises(SystemExit) as error:
+        _run(replay, "record")
+
+    assert error.value.code == 2
+    error_output = capsys.readouterr().err
+    assert str(execute) in error_output
+    assert "no manifest.json (asago-orch-execute-manifest-v1)" in error_output
+
+
 def test_record_then_check_finds_every_package_the_same(
     replay: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -220,8 +238,8 @@ def test_record_then_check_finds_every_package_the_same(
         for line in (replay.baseline / "baseline.jsonl").read_text().splitlines()
     ]
     assert [line["package"] for line in lines] == [
-        f"run-a/{OUTPUT}/SCN-001",
-        f"run-a/{OUTPUT}/SCN-002",
+        f"run-a/{OUTPUT}/garak/SCN-001",
+        f"run-a/{OUTPUT}/garak/SCN-002",
     ]
     assert all(len(line["sha256"]) == 64 and line["size"] > 0 for line in lines)
     assert _tree(replay.runs) == before
@@ -261,8 +279,8 @@ def test_a_changed_adapter_output_is_reported_and_fails_the_check(
     output = capsys.readouterr().out
     assert code == 1
     assert _counts(output) == {"same": 1, "changed": 1, "unparsed": 0, "missing": 0}
-    assert f"run-a/{OUTPUT}/SCN-002" in output
-    assert f"run-a/{OUTPUT}/SCN-001" not in output
+    assert f"run-a/{OUTPUT}/garak/SCN-002" in output
+    assert f"run-a/{OUTPUT}/garak/SCN-001" not in output
     assert _tree(replay.runs) == before
 
 
@@ -282,7 +300,7 @@ def test_at_most_ten_changed_paths_are_listed(
     output = capsys.readouterr().out
     assert code == 1
     assert _counts(output)["changed"] == 12
-    assert output.count(f"run-a/{OUTPUT}/SCN-") == 10
+    assert output.count(f"run-a/{OUTPUT}/garak/SCN-") == 10
 
 
 def test_a_package_the_adapter_cannot_parse_is_unparsed_not_a_failure(
@@ -307,7 +325,7 @@ def test_a_package_the_adapter_cannot_parse_is_unparsed_not_a_failure(
         json.loads(line)["package"]: json.loads(line)
         for line in (replay.baseline / "baseline.jsonl").read_text().splitlines()
     }
-    entry = lines[f"run-a/{OUTPUT}/SCN-002"]
+    entry = lines[f"run-a/{OUTPUT}/garak/SCN-002"]
     assert entry["status"] == "unparsed"
     assert "refused" in entry["error"]
     assert "sha256" not in entry
@@ -326,7 +344,7 @@ def test_a_package_that_parsed_and_no_longer_does_fails_the_check(
     output = capsys.readouterr().out
     assert code == 1
     assert _counts(output)["changed"] == 1
-    assert f"run-a/{OUTPUT}/SCN-001" in output
+    assert f"run-a/{OUTPUT}/garak/SCN-001" in output
 
 
 def test_a_package_gone_from_the_runs_is_missing_and_fails_the_check(
@@ -384,7 +402,7 @@ def test_only_known_tool_packages_outside_legacy_are_replayed(replay: Any) -> No
     assert meta["package_count"] == 1
     lines = (replay.baseline / "baseline.jsonl").read_text().splitlines()
     assert [json.loads(line)["package"] for line in lines] == [
-        f"run-a/{OUTPUT}/SCN-001",
+        f"run-a/{OUTPUT}/garak/SCN-001",
     ]
 
 
@@ -485,12 +503,12 @@ def test_a_dirty_consumer_is_warned_about(
     assert "warning" in output.split("same")[0]
 
 
-def test_a_per_tool_package_is_recorded_under_its_old_layout_key(
+def test_a_per_tool_package_is_recorded_under_its_per_tool_key(
     replay: Any, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _manifest(replay.runs, "run-a", ["garak"], ["SCN-001", "SCN-002"])
     for scenario in ("SCN-001", "SCN-002"):
-        _package(replay.runs, "run-a", scenario, per_tool=True)
+        _package(replay.runs, "run-a", scenario)
     before = _tree(replay.runs)
 
     assert _run(replay, "record") == 0
@@ -501,32 +519,10 @@ def test_a_per_tool_package_is_recorded_under_its_old_layout_key(
     assert _counts(capsys.readouterr().out)["same"] == 2
     lines = (replay.baseline / "baseline.jsonl").read_text().splitlines()
     assert [json.loads(line)["package"] for line in lines] == [
-        f"run-a/{OUTPUT}/SCN-001",
-        f"run-a/{OUTPUT}/SCN-002",
+        f"run-a/{OUTPUT}/garak/SCN-001",
+        f"run-a/{OUTPUT}/garak/SCN-002",
     ]
     assert _tree(replay.runs) == before
-
-
-def test_a_package_moved_to_the_per_tool_layout_checks_the_same(
-    replay: Any, capsys: pytest.CaptureFixture[str]
-) -> None:
-    package = _package(replay.runs, "run-a", "SCN-001")
-    _run(replay, "record")
-    capsys.readouterr()
-    moved = package.parent / "garak" / package.name
-    moved.parent.mkdir()
-    package.rename(moved)
-    _manifest(replay.runs, "run-a", ["garak"], ["SCN-001"])
-
-    code = _run(replay, "check")
-
-    assert code == 0
-    assert _counts(capsys.readouterr().out) == {
-        "same": 1,
-        "changed": 0,
-        "unparsed": 0,
-        "missing": 0,
-    }
 
 
 def test_a_garak_package_executed_from_a_template_is_replayable(
@@ -535,7 +531,7 @@ def test_a_garak_package_executed_from_a_template_is_replayable(
     """The adapt stage's template holds the values; the capture writes none."""
 
     _manifest(replay.runs, "run-a", ["garak"], ["SCN-051"])
-    package = _package(replay.runs, "run-a", "SCN-051", per_tool=True)
+    package = _package(replay.runs, "run-a", "SCN-051")
     (package / "generation_capture/values.json").unlink()
 
     assert _run(replay, "record") == 0
