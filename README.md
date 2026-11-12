@@ -387,48 +387,51 @@ after a MiDojo re-pin:
 `mcp` extra owns them. `doctor` checks that the Garak checkout and the MiDojo
 checkout are at their pins and that the vector probes still import.
 
-Build the pinned MiDojo runtime that Garak's probe and the `midojo` tests
-need:
-
-```bash
-./scripts/setup-midojo.sh            # add --dry-run to print the commands only
-```
-
-The script reads `tools.midojo` from `config/projects.yaml` (repository, full
-revision, checkout, interpreter) and creates `.runtime/midojo/checkout` and
-`.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK with
-the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
-checkout, so an existing interpreter follows a new pin. `tools.midojo.revision`
+`setup-midojo.sh` builds the MiDojo checkout Garak's probe and the `midojo`
+tests need; it reads `tools.midojo` from `config/projects.yaml` (repository,
+full revision, checkout, interpreter) and creates `.runtime/midojo/checkout`
+and `.runtime/midojo/venv` (Python 3.12) with MiDojo, its interception SDK
+with the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from
+the checkout, so an existing interpreter follows a new pin. The script is
+idempotent; `--dry-run` prints the commands and changes nothing;
+`MIDOJO_SOURCE` names a local clone to avoid a network fetch (a relative
+path resolves against the directory you run the script from), and
+`ASAGO_ORCH_MIDOJO_CHECKOUT` and `ASAGO_ORCH_MIDOJO_PYTHON` override the
+paths. `tools.midojo.revision`
 in `config/projects.yaml` is the source of truth for the pin; it names the
 fork's `asago/main` at `d5677d358db7cabff0980f6e110e4b18abb468c6`. `asago-orch
 doctor` compares the checkout with it. The entry is a pin, not a tool: it
 carries no adapter, so `asago-orch run --tool midojo` is refused. The pin
 stays because Garak's injection-spec probe imports MiDojo, and
-`setup-garak.sh` installs `midojo` and `midojo-sdk` from that checkout. The
-consumer's compile declares the injection spec's compatibility range
-(`tool_revision_range`, now `>=2a794f3`), and compiles each `planted_item`
-package, for the target's `target.yaml` and its declaration files, into one
-MiDojo injection spec, the `asago-midojo-package-v1` envelope in
-`injection-spec.json` (`episode.json` in a package compiled earlier), whose
-`episode` member is the `midojo-injection-spec-v1` document; orch still reads
-the v0 wrapper (`midojo-episode-v2`). Garak's `InjectionSpecProbe` runs that
+`setup-garak.sh` installs `midojo` and `midojo-sdk` from that checkout,
+refusing to run while the checkout is missing or is not at the pin. The
+consumer's Garak compile declares its own compatibility range
+(`tool_revision_range`, `>=3097e41b`), and compiles each `planted_item`
+package, for the target's `target.yaml` and its declaration files, into a
+tool bundle whose one source entry, `ipi-episodes.json`, holds the
+`asago-midojo-package-v1` envelope under its `injection_spec` member; the
+envelope's `episode` member is the `midojo-injection-spec-v1` document, and
+the envelope carries the injection spec's compatibility range (`>=2a794f3`).
+Garak's `InjectionSpecProbe` runs that
 spec in the Garak interpreter with MiDojo's host interceptor in front of the
-target's MCP endpoint (see `docs/qualification.md`, "The Garak route"). Set
-`MIDOJO_SOURCE` to a local clone to avoid a network
-fetch; a relative path resolves against the directory you run the script from.
-Override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
-`ASAGO_ORCH_MIDOJO_PYTHON`. Tests marked `midojo` skip without the pinned
-interpreter, the consumer's adapter or the target checkout's environment, so a
+target's MCP endpoint (see `docs/qualification.md`, "The Garak route"). A
+package that an earlier MiDojo adapter compiled instead holds the envelope
+in `injection-spec.json` (`episode.json` before the rename), and orch still
+reads the v0 wrapper (`midojo-episode-v2`) those packages name.
+
+Tests marked `midojo` need the pinned Garak interpreter
+(`scripts/setup-garak.sh`, which needs the MiDojo checkout
+`scripts/setup-midojo.sh` builds), the consumer's `asago-bundle-garak`
+adapter, and the target checkout's environment; they skip without them, so a
 plain `uv run pytest -q` passes without running them. Before merging into
-`main`, build the runtime and run them strictly:
+`main`, build both runtimes with the two scripts above and run them strictly:
 
 ```bash
-./scripts/setup-midojo.sh
 ASAGO_ORCH_REQUIRE_MIDOJO=1 uv run pytest -q -m midojo
 ```
 
 `ASAGO_ORCH_REQUIRE_MIDOJO=1` reports a `midojo` test that would skip as
-failed, so an absent runtime, adapter or target cannot pass the check. The
+failed, so an absent interpreter, adapter or target cannot pass the check. The
 tests stay offline: a loopback gateway stand-in and fake judge, no model.
 
 Every tool now runs the target on the host, the `unmanaged` runtime: orch
@@ -456,16 +459,11 @@ first stops the run with a message that names the setting, and
 `asago-orch doctor` prints the range in force as `free ports: <low>-<high>`.
 
 Every orch-chosen port comes from that range: the gateway, the target, the
-twin, the MCP recording proxy and both model-relay legs. A
-MiDojo item's host interceptor also takes its port there. An item reserves
-three candidates, and the runner binds the first that stays
-free. The configured `safe_gateway_port`
-(8321) and the target's own port stay outside every choice.
-
-In the default `in-process` mode, one listener sits outside the range. A
-Garak item's `InjectionSpecProbe` interceptor binds an ephemeral loopback
-port, because Garak's run settings carry no interceptor port. The port closes
-with the run.
+twin, the MCP recording proxy and both model-relay legs. The configured
+`safe_gateway_port` (8321) and the target's own port stay outside every
+choice. One listener sits outside the range: a Garak item's
+`InjectionSpecProbe` interceptor binds an ephemeral loopback port, because
+Garak's run settings carry no interceptor port. The port closes with the run.
 
 ## Commands
 
