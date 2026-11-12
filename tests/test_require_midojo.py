@@ -7,7 +7,7 @@ from typing import Any, Literal
 import pytest
 from conftest import REQUIRE_MIDOJO, pytest_runtest_makereport
 
-REASON = "the pinned MiDojo interpreter (scripts/setup-midojo.sh) is absent"
+REASON = "the pinned MiDojo checkout (scripts/setup-midojo.sh) is absent"
 
 
 class _Item:

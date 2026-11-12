@@ -2,10 +2,10 @@
 
 Configuration registers it with ``tools.fakebench.entry:
 fake_third_tool.entry``; importing this module registers the ``fakebench``
-entry. It is built on ``bundle_entry.BundleEntry``, as the Garak and MiDojo
-entries are: the adapter compiles, instantiates and parses, and this entry
-adds the one ``run`` phase (the bundle's ``entrypoint``, a shell script run as
-written, with no tool interpreter), the capture files and the native files.
+entry. It is built on ``bundle_entry.BundleEntry``, as the Garak entry is:
+the adapter compiles, instantiates and parses, and this entry adds the one
+``run`` phase (the bundle's ``entrypoint``, a shell script run as written,
+with no tool interpreter), the capture files and the native files.
 """
 
 from __future__ import annotations
