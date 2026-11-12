@@ -66,7 +66,6 @@ _TARGET_KEYS = (
     "runtime_contract",
     "endpoint",
     "discovery",
-    "runtime",
 )
 # A live target's ``declarations`` names the directory, inside a configured
 # repository, that holds its tools-list.json and runtime-spec.yaml; without it
@@ -231,8 +230,8 @@ class Tool:
     # name sits beside the consumer interpreter. Empty for a tool with none.
     adapter: str = ""
     # The module that registers this tool's orch-side entry on import.
-    # Empty for a configuration that names none: the built-in garak and
-    # midojo modules are then used.
+    # Empty for a configuration that names none: the built-in garak module
+    # is then used.
     entry: str = ""
     # The directory, relative to the checkout, holding this tool's copy of the
     # tool-call-condition vectors; doctor compares it with the producer lock.
@@ -418,10 +417,6 @@ class Target:
     # The repository whose checkout holds the declaration files, or None when
     # they lie beside target.yaml.
     declarations_repository: str | None = None
-    # A live target's ``runtime`` block: how a tool's runtime other than the
-    # default runs the target's agent, by runtime (``openshell``). The tool
-    # that runs the runtime reads its entry; empty when the target has none.
-    runtime: Mapping[str, Any] = field(default_factory=dict)
 
     @property
     def declaration_files(self) -> tuple[Path, Path]:
@@ -540,7 +535,6 @@ class Target:
             authorized_as=authorized_as,
             endpoint=endpoint,
             declarations_repository=repository,
-            runtime=_target_runtime(entry.get("runtime", {}), label, manifest),
         )
 
     @classmethod
@@ -1480,25 +1474,6 @@ def _input_path(base: Path, raw_path: Any, roots: Sequence[Path], where: str) ->
     if not input_path.is_file():
         raise ConfigError(f"{where} is missing: {input_path}")
     return input_path
-
-
-def _target_runtime(raw: Any, label: str, manifest: Path) -> dict[str, Any]:
-    """Return a live target's ``runtime`` block: a mapping of runtime to settings.
-
-    Each key is a runtime off the default (``unmanaged``); its settings are
-    the running tool's to read, so only their being a mapping is checked
-    here.
-    """
-
-    block = _as_mapping(raw, f"{label} ({manifest}) runtime")
-    for runtime, settings in block.items():
-        if runtime == RUNTIME_UNMANAGED:
-            raise ConfigError(
-                f"{label} ({manifest}) runtime names {runtime!r}, the default "
-                "runtime, not one off it"
-            )
-        _as_mapping(settings, f"{label} ({manifest}) runtime.{runtime}")
-    return block
 
 
 def _as_mapping(value: Any, where: str) -> dict[str, Any]:

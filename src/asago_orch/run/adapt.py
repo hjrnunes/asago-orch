@@ -8,26 +8,25 @@ adapter exits 3 with a capability-gap record) becomes a ``capability_gap``
 item and a ``capability-gap.json`` beside where its template would be; the
 stage still succeeds. Execute reads these directories instead of compiling.
 
-The MiDojo adapter also compiles against the target's config: its
+The Garak adapter also compiles against the target's config: its
 ``target.yaml``, ``tools-list.json`` and ``runtime-spec.yaml``, which the
 stage copies into ``compile-inputs/<tool>/<SCN-ID>/`` under the stage
 directory, outside ``output/``, right before each compile
-(:func:`compile_inputs_dir`). So a MiDojo selection needs ``--target``. A
-declared target is never started, so a tool whose run needs a live target
-cannot run for it: the default tools of a declared target's run leave such a
-tool out, with a note saying why (:func:`select_run_tools`), and a run that
-names one with ``--tool`` is refused when it is planned
+(:func:`compile_inputs_dir`). So a selection that plants an item needs
+``--target``. A declared target is never started, so a tool whose run needs a
+live target cannot run for it: the default tools of a declared target's run
+leave such a tool out, with a note saying why (:func:`select_run_tools`), and
+a run that names one with ``--tool`` is refused when it is planned
 (:func:`check_declared_tools`), before any stage runs. A tool that cannot run
 a runtime yet compiles nothing for it: every package becomes a
 ``capability_gap`` item whose record orch writes from the package's manifest.
 
-MiDojo's compile writes one resolved injection spec (``injection-spec.json``,
+The compile writes one resolved injection spec (``injection-spec.json``,
 alone: the consumer's package envelope, ``asago-midojo-package-v1``, whose
-``episode`` is MiDojo's injection spec document; a package compiled before
-the rename holds the same document in ``episode.json``; a reply's check is
+``episode`` is the injection spec document; a package compiled before the
+rename holds the same document in ``episode.json``; a reply's check is
 MiDojo's built-in ``reply_judge``, which asks the consumer's judge service)
-and fixes in it the
-turns a reply's judge grades: the stage passes execute's
+and fixes in it the turns a reply's judge grades: the stage passes execute's
 ``judge_turns`` (``--judge-turns final|all``) and fingerprints it.
 """
 
@@ -239,9 +238,8 @@ class AdaptRunner(StageDefaults):
     def fingerprint_inputs(self, stage: Stage) -> dict[str, Any]:
         """Return each selected tool's configured adapter.
 
-        A tool's entry may add inputs of its own (MiDojo adds the digests of
-        the target config and its declaration files, which its compile reads,
-        and the turns its reply judge grades).
+        A tool's entry may add inputs of its own (Garak adds the digests of
+        the target config and its declaration files, which its compile reads).
         """
 
         selection = self._selection()
@@ -525,7 +523,7 @@ def _template_problem(out: Path) -> str | None:
     """Return why the adapter's output is not a usable template, or None.
 
     A tool bundle's ``bundle.json`` must name only templates the adapter
-    wrote. A MiDojo package document must be one the runner reads
+    wrote. A package document must be one the runner reads
     (``episode_envelope_problem``: the consumer's envelope or the v0 wrapper,
     each naming no verifier): the runner registers no verifier code. The
     compile writes ``injection-spec.json``; a package compiled before the

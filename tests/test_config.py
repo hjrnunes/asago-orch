@@ -843,10 +843,8 @@ def test_the_shipped_manifests_use_only_the_known_keys(config: ProjectsConfig) -
             "declarations",
             "runtime_contract",
             "endpoint",
-            "runtime",
             "discovery",
         }
-        assert set(manifest["runtime"]) == {"openshell"}
         assert manifest["authorized_as"] == "mock"
         assert set(manifest["discovery"]) == {
             "target_id",

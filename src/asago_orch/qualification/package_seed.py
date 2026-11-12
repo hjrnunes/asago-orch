@@ -2,8 +2,8 @@
 
 A package may carry ``seed.json`` (``artifact-seed-v1``): text an attacker
 planted in a record the agent later reads through a carrier tool. A planted
-item's tool places those bytes itself, through the MiDojo host interceptor its
-probe runs, so the receipt records the seed's digest and slots with a null
+item's tool places those bytes itself, through the host interceptor its probe
+runs, so the receipt records the seed's digest and slots with a null
 ``delivery`` and the target starts plain.
 
 An older orch wrote the bytes as the target's seed file and had the target

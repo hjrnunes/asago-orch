@@ -3,14 +3,14 @@
 
 The launcher runs this file by path under the consumer's interpreter
 (``python -I consumer_prepare.py``) for a tool whose adapter's ``instantiate``
-takes the values already resolved, such as MiDojo's. It calls the consumer's
+takes the values already resolved. It calls the consumer's
 ``asago_bundle_core.preparation.prepare_package``, the function the Garak
 adapter's ``instantiate`` calls, so every tool's package is prepared the same
 way. The target config must mark the target as authorized
 (``authorized_as``); each setup step is one MCP call sent straight to the
 config's ``endpoint.mcp_url``, whose ``{port}`` ``--port`` fills.
-``--no-target-call`` sends none (an item whose target runs in a sandbox has
-no host target), so a package that declares setup is incomplete.
+``--no-target-call`` sends none, so a package that declares setup is
+incomplete.
 
 The preparation prints as one JSON object on stdout, as the Garak adapter
 prints it (``asago_orch.qualification.preparation`` reads it). Exit codes are

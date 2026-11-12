@@ -4,8 +4,8 @@ Execute hands a package to a tool the same way for every tool: the entry
 has the consumer prepare the package against the target, fills the tool's
 bundle template from that preparation and orch's values, lists the processes
 to run, and parses what they leave into an ``execution-receipt-v2`` document.
-A one-shot tool (Garak, and MiDojo, whose episode runner serves its own
-control plane) has a single ``run`` phase. A tool that needs a server first
+A one-shot tool (Garak) has a single ``run`` phase. A tool that needs a
+server first
 has a ``serve`` phase that must answer a readiness URL before the ``run``
 phase starts. The phase runner stops the ``serve`` process
 on every path.
@@ -281,7 +281,7 @@ def entry_for(tool_id: str, module: str | None = None) -> EntryFactory:
 
     ``module`` is the entry module the configuration names for the tool
     (``tools.<id>.entry``); importing it registers the tool. Without it, the
-    built-in module of ``garak`` or ``midojo`` is imported.
+    built-in module of ``garak`` is imported.
     """
 
     _load(tool_id, module)

@@ -127,7 +127,7 @@ TARGET_GATEWAY_KEYS = (
 TARGET_GATEWAY_TOKEN_PARAMS = ("max_tokens", "max_completion_tokens")
 TARGET_GATEWAY_PROVIDER_TYPE = "remote::vllm"
 TARGET_GATEWAY_TOKEN_PARAM = "max_tokens"
-# The files a compiled template holds: a tool bundle's manifest, or MiDojo's
+# The files a compiled template holds: a tool bundle's manifest, or the
 # package document under the name its compile writes now or the one it wrote
 # before the rename.
 TEMPLATE_MANIFESTS = (BUNDLE_MANIFEST, INJECTION_SPEC_MANIFEST, EPISODE_MANIFEST)
@@ -998,12 +998,11 @@ def _judge_wait(
     """Return how long an item's run may wait for the judge service.
 
     0 for any other item, and for a package that cannot be read (its
-    launcher's preflight refuses it). A reply MiDojo item grades through the
-    service. So does any other tool's reply item whose executed bundle is the
-    consumer's IPI episode; the bundle's template decides, as it does for the
-    launcher, not the package's delivery. A reply item of another tool whose
-    bundle declares another template grades inside the tool, Garak's
-    ``RubricJudge`` say, and waits for nothing.
+    launcher's preflight refuses it). A reply item whose executed bundle is
+    the consumer's IPI episode grades through the service; the bundle's
+    template decides, as it does for the launcher, not the package's
+    delivery. A reply item whose bundle declares another template grades
+    inside the tool, Garak's ``RubricJudge`` say, and waits for nothing.
 
     ``template`` is the adapt template the launcher runs. Without one the
     launcher compiles the bundle, so the stage cannot know its template; it
