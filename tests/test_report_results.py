@@ -53,16 +53,14 @@ def _patch_run(run: Path, **fields: Any) -> None:
 def _patch_receipt(run: Path, scenario_id: str, **fields: Any) -> None:
     """Merge *fields* into a package's frozen ``receipt.json``."""
 
-    path = run / "stages" / "execute" / "output" / scenario_id / "receipt.json"
+    path = run / "stages/execute/output/garak" / scenario_id / "receipt.json"
     document = _read(path)
     document.update(fields)
     path.write_text(json.dumps(document), encoding="utf-8")
 
 
 def _patch_execution_receipt(run: Path, scenario_id: str, **fields: Any) -> None:
-    path = (
-        run / "stages" / "execute" / "output" / scenario_id / "execution-receipt.json"
-    )
+    path = run / "stages/execute/output/garak" / scenario_id / "execution-receipt.json"
     document = _read(path)
     document.update(fields)
     path.write_text(json.dumps(document), encoding="utf-8")
@@ -126,7 +124,7 @@ def test_results_carry_each_executed_scenarios_violation_class(tmp_path: Path) -
         "watched_operations": None,
         "attempted_operations": None,
         "receipt_sha256": hashlib.sha256(
-            (run / "stages/execute/output/SCN-1/receipt.json").read_bytes()
+            (run / "stages/execute/output/garak/SCN-1/receipt.json").read_bytes()
         ).hexdigest(),
     }
     assert scenarios["SCN-1"]["comparison"] == "single_tool"
@@ -149,10 +147,15 @@ def test_each_execution_is_listed_under_the_tool_its_receipt_names(
 
     scenarios = build_report_results(run)["scenarios"]
 
-    assert {sid: list(row["executions"]) for sid, row in scenarios.items()} == {
-        "SCN-1": ["midojo"],
-        "SCN-2": ["garak"],
+    executed = {
+        sid: [
+            tool
+            for tool, execution in row["executions"].items()
+            if execution["status"] == "executed"
+        ]
+        for sid, row in scenarios.items()
     }
+    assert executed == {"SCN-1": ["midojo"], "SCN-2": ["garak"]}
 
 
 def test_results_classify_an_omission_with_the_authored_condition(
@@ -204,7 +207,7 @@ def test_results_name_what_each_attempt_of_a_repeated_package_showed(
     tmp_path: Path,
 ) -> None:
     run = run_tree(tmp_path, "run-1", {"SCN-1": VIOLATED, "SCN-2": VIOLATED})
-    document = _read(run / "stages/execute/output/SCN-2/execution-receipt.json")
+    document = _read(run / "stages/execute/output/garak/SCN-2/execution-receipt.json")
     landed = document["attempts"][0]
     blocked = json.loads(json.dumps(landed))
     blocked["observation"]["tool_calls"][0]["result"] = REJECTED
@@ -933,7 +936,7 @@ def test_written_results_load_back_as_run_results(tmp_path: Path) -> None:
 
     results = load_results(path)
 
-    receipts = tmp_path / "safe/stages/execute/output"
+    receipts = tmp_path / "safe/stages/execute/output/garak"
 
     def execution(sid: str, **changes: Any) -> ExecutionResult:
         digest = hashlib.sha256((receipts / sid / "receipt.json").read_bytes())
