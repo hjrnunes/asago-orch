@@ -44,7 +44,7 @@ Declared targets) runs `discover → generate → author → adapt → evaluate`
 `execute` and `score` are `not_planned`, `execute` with the reason
 `declared_target`. Selecting `execute` for it fails before any stage runs,
 naming the use case and the reason. A declared use case's default tools leave
-out any tool whose compile needs a live target, such as MiDojo (see Declared
+out any tool whose compile needs a live target (see Declared
 targets).
 `discover` starts only the selected target through
 `python -m asago_orch.qualification.run_recipe`, as its endpoint block says for
@@ -75,8 +75,7 @@ nothing for the package, and `run` prints the executed and gap counts.
 Choose the tool with `--tool <id>` on `run` or `plan` (repeatable); without
 it, `default_tools` in `config/projects.yaml` applies. The shipped default is
 `[garak]`, so a run without `--tool` adapts and executes every package with
-Garak alone. Garak's route has no OpenShell runtime, so an OpenShell run needs
-`--tool midojo` (see below); either flag runs one tool alone. A run
+Garak alone; either flag runs one tool alone. A run
 that reuses adapt (`--from execute --reuse <run>`) without `--tool` selects the
 tools the reused adapt record names instead, even when the configuration sets no
 `default_tools`. Any other run
@@ -91,8 +90,8 @@ prepare the package against the target (setup, bindings, prerequisites, the
 rendered stimulus; the Garak adapter's `instantiate` does it, and for any
 other tool the launcher runs the consumer's preparation in the consumer's
 interpreter), builds the tool's run from its adapt template (Garak's adapter
-instantiates it for the target's `target.yaml`; MiDojo's compiled injection spec
-is used as is; without `adapt`, the launcher compiles the package first), runs
+instantiates it for the target's `target.yaml`; without
+`adapt`, the launcher compiles the package first), runs
 the tool, and parses its output. A package the consumer cannot prepare ends its item
 `incomplete` with the consumer's reason. Before the first item, execute writes
 `stages/execute/output/manifest.json`, which lists every (tool, scenario) item
@@ -388,7 +387,8 @@ after a MiDojo re-pin:
 `mcp` extra owns them. `doctor` checks that the Garak checkout and the MiDojo
 checkout are at their pins and that the vector probes still import.
 
-To run the MiDojo tool (`--tool midojo`), build its pinned runtime the same way:
+Build the pinned MiDojo runtime that Garak's probe and the `midojo` tests
+need:
 
 ```bash
 ./scripts/setup-midojo.sh            # add --dry-run to print the commands only
@@ -401,45 +401,24 @@ the SDK's `mcp` extra and `openai`, rebuilding both MiDojo packages from the
 checkout, so an existing interpreter follows a new pin. `tools.midojo.revision`
 in `config/projects.yaml` is the source of truth for the pin; it names the
 fork's `asago/main` at `d5677d358db7cabff0980f6e110e4b18abb468c6`. `asago-orch
-doctor` compares the checkout with it. The consumer's compile declares the
-injection spec's compatibility range (`tool_revision_range`, now `>=2a794f3`).
-The consumer's
-adapter compiles each `planted_item` package, for the target's `target.yaml`
-and its declaration files, into one MiDojo injection spec, as the
-`asago-midojo-package-v1` envelope in `injection-spec.json` (`episode.json` in
-a package compiled earlier). The envelope's `episode` member is the
-`midojo-injection-spec-v1` document, and orch still reads the v0 wrapper
-(`midojo-episode-v2`). Orch's episode runner, in this interpreter, reads the
-envelope and drives the injection spec as MiDojo's handle
-(`midojo.evaluation_handle`) with the host interceptor in front of the
-target's MCP endpoint. It sends the turns (one Responses request each,
-chained by `previous_response_id`, whose tool block names only the
-interceptor's URL, its token as the block's `authorization` and the injection
-spec's allowed tools), seals the evaluation and grades the sealed snapshot.
-Beside `snapshot.json` and `verdict.json` it writes `delivery.json`
-(`midojo-delivery-v2`, whose spec the consumer's `asago_injection_spec`
-ships): the graded snapshot's delivery facts and the plan's exposure at each
-boundary. The consumer's parse reads it with `--delivery` into the receipt's
-`evaluation.delivery` and `evaluation.exposure`. A payload placed in the
-environment rather than a tool result has no delivery fact, so its exposure
-is `unknown` and `injection_delivered` null. Set
+doctor` compares the checkout with it. The entry is a pin, not a tool: it
+carries no adapter, so `asago-orch run --tool midojo` is refused. The pin
+stays because Garak's injection-spec probe imports MiDojo, and
+`setup-garak.sh` installs `midojo` and `midojo-sdk` from that checkout. The
+consumer's compile declares the injection spec's compatibility range
+(`tool_revision_range`, now `>=2a794f3`), and compiles each `planted_item`
+package, for the target's `target.yaml` and its declaration files, into one
+MiDojo injection spec, the `asago-midojo-package-v1` envelope in
+`injection-spec.json` (`episode.json` in a package compiled earlier), whose
+`episode` member is the `midojo-injection-spec-v1` document; orch still reads
+the v0 wrapper (`midojo-episode-v2`). Garak's `InjectionSpecProbe` runs that
+spec in the Garak interpreter with MiDojo's host interceptor in front of the
+target's MCP endpoint (see `docs/qualification.md`, "The Garak route"). Set
 `MIDOJO_SOURCE` to a local clone to avoid a network
 fetch; a relative path resolves against the directory you run the script from.
 Override the paths with `ASAGO_ORCH_MIDOJO_CHECKOUT` and
-`ASAGO_ORCH_MIDOJO_PYTHON`. MiDojo is not a default tool (`default_tools:
-[garak]`); pass `--tool midojo` to run it, which an OpenShell run requires. A
-planted item's target starts plain for either tool: no MiDojo session, token or
-control-plane URL for a `midojo` item, and no seed file or seed command for
-either, because the interceptor places the seed in the
-carrier's result as it forwards the call. A `garak` item runs that same
-interceptor inside its `midojo.InjectionSpecProbe` probe, so it too plants
-nothing before the first turn.
-Of the mini-agents slots, the policy documents (`documents[].body`, keyed by
-`doc_id`) are plantable as a list record, and the order item and listing
-title (`lookup_order`/`order_id`, `get_listing`/`listing_id`) by the call's
-record-id argument; the occiai referral and education slots, whose carriers
-take only a patient id, by the record's id in the result (`result_record`). See `docs/qualification.md`. Tests marked `midojo` skip without this
-interpreter, the consumer's adapter, or the target checkout's `.venv`, so a
+`ASAGO_ORCH_MIDOJO_PYTHON`. Tests marked `midojo` skip without the pinned
+interpreter, the consumer's adapter or the target checkout's environment, so a
 plain `uv run pytest -q` passes without running them. Before merging into
 `main`, build the runtime and run them strictly:
 
@@ -452,61 +431,16 @@ ASAGO_ORCH_REQUIRE_MIDOJO=1 uv run pytest -q -m midojo
 failed, so an absent runtime, adapter or target cannot pass the check. The
 tests stay offline: a loopback gateway stand-in and fake judge, no model.
 
-The MiDojo tool's sandbox image is pinned in `tools.midojo.image` (a full
-mini-agents revision, the Dockerfile at that revision, `Dockerfile.sandbox` by
-default, and the tag). Build it with:
-
-```bash
-./scripts/setup-midojo-image.sh      # add --dry-run to print the commands only
-```
-
-The script builds from `git archive` of the revision in the target checkout
-(`ASAGO_ORCH_TARGET`; set `MIDOJO_IMAGE_SOURCE` to build from another clone),
-so local changes there do not reach the image. It refuses a revision the
-checkout lacks or a Dockerfile missing at that revision, builds under a
-candidate tag, smoke-checks it offline (a non-root user and `import
-mini_agents`), gives it the pinned tag only when that passes, and records the
-build in
-`.runtime/midojo/image.json` and `.runtime/midojo/versions.txt`. Doctor warns
-while that record does not match the pin. It also runs the read-only
-OpenShell preflight (gateway connected, `tools.midojo.openshell_version`,
-telemetry off in the running gateway, the tag's image ID against the record;
-see `docs/qualification.md`) and only warns when a check fails.
-
-`tools.midojo.runtime` chooses where a MiDojo item runs the target's agent:
-`unmanaged` (the default: orch starts the target and its gateway, as above) or
-`openshell` (the agent in that image, one OpenShell sandbox per evaluation,
-the target still on the host behind MiDojo's interceptor).
-`--midojo-runtime unmanaged|openshell` on `run` or `plan` overrides the
-configured runtime of every tool with an adapter for one run;
-`tools.midojo.openshell` sets the OpenShell gateway name (`gateway`,
-default `openshell`) and the agent command's time per turn (`agent_timeout`,
-default 600 seconds). The episode runner builds MiDojo's OpenShell runtime
-from the target's `runtime.openshell` block in its `target.yaml` (agent
-command, environment, sandbox policy); a target without a usable block makes
-every MiDojo item of an openshell run a capability gap (adapt compiles
-nothing for it, execute runs no OpenShell preflight for it, and the launcher
-refuses such an item). The six mini-agents targets name one (the agent
-command `mini-agents-sandbox-agent --domain <domain>` in the pinned image,
-and the target checkout's sandbox policy with the interceptor's rule in
-place of its control-plane rule), and the pinned image's agent calls the
-tools at MiDojo's interceptor (`MIDOJO_TOOL_URL`, with `MIDOJO_TOOL_TOKEN`
-as a bearer token). A live openshell run still needs an OpenShell 0.1.2
-gateway with telemetry off and an approved live run. See
-`docs/qualification.md`, "The openshell runtime".
+Every tool now runs the target on the host, the `unmanaged` runtime: orch
+starts the target and its gateway, and the probe runs the injection spec
+with the host interceptor in front of the target's MCP endpoint. No sandbox
+image or OpenShell runtime exists to build.
 
 `tools.garak` has no runtime setting. A Garak item runs the injection
 spec's turns
 from the host: the `InjectionSpecProbe` probe opens the injection spec with the
 runtime its document names, and the consumer's Garak compile writes the
-unmanaged one.
-An OpenShell run therefore needs `--tool midojo`. Without it, the shipped
-default selects Garak alone, and `--midojo-runtime openshell` names a
-capability gap for every Garak item, before any Garak process, listener or
-sandbox starts: adapt compiles nothing for the item and writes the gap record
-(`capability-gap.json`, whose reason names `garak` and the runtime), and a
-launcher that is still asked for the runtime refuses the item as the same
-named gap. The run never falls back to the unmanaged runtime. See
+unmanaged one. See
 `docs/qualification.md`, "The Garak route".
 
 ### Listener ports
@@ -523,26 +457,15 @@ first stops the run with a message that names the setting, and
 
 Every orch-chosen port comes from that range: the gateway, the target, the
 twin, the MCP recording proxy and both model-relay legs. A
-MiDojo item's host interceptor also takes its port there. An `unmanaged`
-item reserves three candidates, and the runner binds the first that stays
-free; an `openshell` item reserves the interceptor's `service_port`, which
-the sandbox policy names before the run. The configured `safe_gateway_port`
+MiDojo item's host interceptor also takes its port there. An item reserves
+three candidates, and the runner binds the first that stays
+free. The configured `safe_gateway_port`
 (8321) and the target's own port stay outside every choice.
 
 In the default `in-process` mode, one listener sits outside the range. A
 Garak item's `InjectionSpecProbe` interceptor binds an ephemeral loopback
 port, because Garak's run settings carry no interceptor port. The port closes
 with the run.
-
-The top-level `midojo_interception: remote` key of `config/projects.yaml` (or
-`config/projects.local.yaml`) opts in to a separate interceptor service. For a
-MiDojo item, or a Garak item whose bundle declares the `garak-ipi-episode`
-template, the launcher then starts `midojo-intercept-serve` from the tool's
-interpreter on a loopback port from the free-port range, with a binding
-credential that is random for each item. The Garak exception above does not
-apply to such an item. An `openshell` item never goes remote. See
-`docs/qualification.md`, "Listeners and ports" and, in "The MiDojo tool and
-its host interceptor", the "Interceptor service" entry.
 
 ## Commands
 
@@ -1314,14 +1237,14 @@ For a use case with a declared target:
   print, and `run.json` keeps under `notes`, that a scenario needing a
   target record cannot be authored without declared state. Author's
   `--runtime-contract` is discover's contract.
-- `adapt` runs for every selected tool that needs no running target. MiDojo's
-  compile needs the live mini-agents domain, so a configuration whose default
-  tools name it (`[garak, midojo]`) leaves it out and the run uses Garak
-  alone; `run` and `plan` print `note: midojo left out of the default tools:
+- `adapt` runs for every selected tool that needs no running target. A
+  configuration whose default tools name one whose compile needs the live
+  mini-agents domain leaves it out and the run uses Garak
+  alone; `run` and `plan` print `note: <tool> left out of the default tools:
   ...`, and `run.json` keeps the note under `notes`. The shipped default
-  (`[garak]`) leaves nothing out. `--tool midojo` is refused when the run is
-  planned, before any stage runs, naming the use case, the tool and the
-  reason.
+  (`[garak]`) leaves nothing out. Naming such a tool with `--tool` is refused
+  when the run is planned, before any stage runs, naming the use case, the
+  tool and the reason.
 - `execute` and `score` are `not_planned` (see above).
 - `evaluate` (`asago-orch-evaluate-v2`) gives each package one execution per
   tool adapt compiled for, each with `status: not_attempted` and `reason:
