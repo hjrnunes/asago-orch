@@ -154,7 +154,7 @@ tools:
     # inconclusive vectors follows MiDojo's generator rename.
     # Push the branch to the fork before pushing orch.
     ref: refs/heads/w3/garak-fork
-    revision: f91069c11999d9e5944bce19db3f67336f04b0c4
+    revision: 3e601af3c58985da72bd3049931a30572e8fa3ae
     checkout: .runtime/garak/checkout
     checkout_env: ASAGO_ORCH_GARAK_CHECKOUT
     interpreter: .runtime/garak/venv/bin/python
