@@ -20,8 +20,6 @@ from asago_report_kit import Markup
 from asago_orch.run_identity import recorded_target, recorded_use_case
 
 NOT_RECORDED = "not recorded"
-# What the run record leaves out when the run targets the safe target.
-DEFAULT_MODE = "safe (the run record names no mode)"
 NO_WARNINGS = "The run recorded no warnings."
 # A record whose target revision is null: the target has no git checkout.
 NO_CHECKOUT = "no git checkout"
@@ -116,14 +114,12 @@ def tool_rows(pins: Mapping[str, Any]) -> list[list[str]]:
 
 
 def _facts(run: Mapping[str, Any]) -> Markup:
-    mode = run.get("target_mode")
     return kit.fields(
         [
             ("Created at", _text(run.get("created_at"))),
             ("Configuration digest", _text(run.get("config_digest"))),
             ("Outcome", _text(run.get("outcome"))),
             ("Reused from", _text(run.get("reused_from"))),
-            ("Target mode", _text(mode) if mode is not None else DEFAULT_MODE),
             ("Tools", _tools(run.get("tools"))),
         ]
     )
