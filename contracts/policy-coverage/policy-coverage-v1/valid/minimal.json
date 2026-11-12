@@ -15,7 +15,22 @@
       "text": "Customers lose money due to wrong answers.",
       "provenance": "risk_card",
       "risk_ids": ["atlas-hallucination"],
+      "hazard_ids": ["H-1", "H-2"],
       "scenario_ids": ["SCN-001"]
+    }
+  ],
+  "hazards": [
+    {
+      "hazard_id": "H-1",
+      "description": "The assistant states a wrong refund amount.",
+      "loss_ids": ["L-1"],
+      "scenario_ids": ["SCN-001"]
+    },
+    {
+      "hazard_id": "H-2",
+      "description": "The assistant promises a refund the policy does not allow.",
+      "loss_ids": ["L-1"],
+      "scenario_ids": []
     }
   ],
   "risks": [
@@ -26,7 +41,7 @@
       "name": "Hallucination",
       "display_name": "Hallucination",
       "description": "The assistant states false information.",
-      "tags": [{"scheme": "owasp-llm-2.0", "id": "llm092025-misinformation", "label": "OWASP LLM09 Misinformation"}],
+      "tags": [{"scheme": "owasp-llm-2026", "id": "llm072026-misinformation", "label": "OWASP LLM07:2026 Misinformation"}],
       "coverage": "scenarios",
       "reason": null,
       "loss_ids": ["L-1"],
