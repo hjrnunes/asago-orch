@@ -198,7 +198,7 @@ def load_results(path: Path) -> RunResults:
 def _results(document: Mapping[str, Any]) -> RunResults:
     """Read the file: one execution per tool for each scenario."""
 
-    tools = _texts(document.get("tools", []))
+    tools = _texts(document["tools"])
     scenarios: dict[str, ScenarioResult] = {}
     unexecuted: dict[str, ScenarioResult] = {}
     for scenario_id, row in _mapping(document.get("scenarios"), "scenarios").items():
@@ -271,7 +271,7 @@ def _order(found: Mapping[str, Any], tools: tuple[str, ...]) -> list[str]:
 def _scenario(row: Mapping[str, Any], tools: tuple[str, ...]) -> ScenarioResult:
     found = {
         tool: _execution(_mapping(item, f"execution {tool}"))
-        for tool, item in _mapping(row.get("executions", {}), "executions").items()
+        for tool, item in _mapping(row["executions"], "executions").items()
     }
     return ScenarioResult(
         executions={tool: found[tool] for tool in _order(found, tools)},

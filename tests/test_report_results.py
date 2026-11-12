@@ -543,6 +543,7 @@ def test_load_results_refuses_a_target_kind_it_cannot_read(
             {
                 "schema": RESULTS_SCHEMA,
                 "run_id": "r",
+                "tools": [],
                 "scenarios": {},
                 "target": target,
                 "target_kind": kind,
@@ -562,6 +563,7 @@ def test_a_file_without_a_target_names_no_kind(tmp_path: Path) -> None:
             {
                 "schema": RESULTS_SCHEMA,
                 "run_id": "r",
+                "tools": [],
                 "scenarios": {},
                 "target": None,
                 "target_kind": None,
@@ -1047,6 +1049,44 @@ def test_load_results_refuses_another_schema(tmp_path: Path) -> None:
     )
 
     with pytest.raises(ReportError, match="asago-orch-report-results-v9"):
+        load_results(path)
+
+
+@pytest.mark.parametrize(
+    "document",
+    [
+        pytest.param(
+            {
+                "schema": RESULTS_SCHEMA,
+                "run_id": "r1",
+                "scenarios": {"SCN-001": {"executions": {}}},
+            },
+            id="a-file-with-no-tools-key",
+        ),
+        pytest.param(
+            {
+                "schema": RESULTS_SCHEMA,
+                "run_id": "r1",
+                "tools": [],
+                "scenarios": {
+                    "SCN-001": {
+                        "status": "executed",
+                        "outcome": "violated",
+                        "verdict": "violated",
+                    }
+                },
+            },
+            id="a-scenario-row-with-no-executions",
+        ),
+    ],
+)
+def test_load_results_refuses_a_file_without_its_tools_and_executions(
+    tmp_path: Path, document: dict[str, Any]
+) -> None:
+    path = tmp_path / "results.json"
+    path.write_text(json.dumps(document), encoding="utf-8")
+
+    with pytest.raises(ReportError, match="malformed results"):
         load_results(path)
 
 
