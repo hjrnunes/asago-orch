@@ -61,7 +61,7 @@ from asago_orch.run.tool_results import (
 )
 from asago_orch.score.evidence import result_violation_class
 
-SCORE_SCHEMAS = ("asago-orch-score-v1",)
+SCORE_SCHEMA = "asago-orch-score-v1"
 SCORE_PATH = Path("stages/score/output/score.json")
 EVALUATE_PATH = Path("stages/evaluate/output/evaluate.json")
 EXECUTE_OUTPUT = Path("stages/execute/output")
@@ -173,8 +173,8 @@ def _target(document: Mapping[str, Any], name: str) -> str:
 
 def _score_document(path: Path, name: str) -> Mapping[str, Any]:
     document = read_json(path)
-    if not isinstance(document, Mapping) or document.get("schema") not in SCORE_SCHEMAS:
-        raise ReportError(f"{name}: score schema is not one of {SCORE_SCHEMAS}")
+    if not isinstance(document, Mapping) or document.get("schema") != SCORE_SCHEMA:
+        raise ReportError(f"{name}: score schema is not {SCORE_SCHEMA}")
     return document
 
 

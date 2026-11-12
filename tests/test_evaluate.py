@@ -485,7 +485,10 @@ def test_an_evaluate_v2_document_with_mixed_digest_versions_loads(
 @pytest.mark.parametrize(
     ("change", "match"),
     [
-        (lambda d: d.update(schema="asago-orch-evaluate-v3"), "is not one of"),
+        (
+            lambda d: d.update(schema="asago-orch-evaluate-v3"),
+            "is not asago-orch-evaluate-v1",
+        ),
         (lambda d: d["packages"][0].pop("executions"), "fit its schema"),
         (
             lambda d: d[INVENTORY_KEY][0].update(comparison="winner"),

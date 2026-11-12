@@ -25,7 +25,6 @@ from typing import Any
 from asago_orch.reporting.errors import ReportError
 
 RESULTS_SCHEMA = "asago-orch-report-results-v1"
-_SCHEMAS = (RESULTS_SCHEMA,)
 # The kinds of target a file names.
 LIVE = "live"
 DECLARED = "declared"
@@ -188,8 +187,8 @@ def load_results(path: Path) -> RunResults:
     if not isinstance(document, Mapping):
         raise ReportError(f"{path}: not a results document")
     schema = document.get("schema")
-    if schema not in _SCHEMAS:
-        raise ReportError(f"{path}: schema {schema!r} is none of {', '.join(_SCHEMAS)}")
+    if schema != RESULTS_SCHEMA:
+        raise ReportError(f"{path}: schema {schema!r} is not {RESULTS_SCHEMA}")
     try:
         return _results(document)
     except (KeyError, TypeError, ValueError) as error:

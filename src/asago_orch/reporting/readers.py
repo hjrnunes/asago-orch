@@ -41,7 +41,6 @@ from asago_orch.reporting.model import (
 )
 
 COVERAGE_FILE = "policy-coverage.json"
-COVERAGE_VERSIONS = (COVERAGE_VERSION,)
 HANDOFF_VERSION = "scenario-handoff-v1"
 PACKAGE_MANIFEST = "manifest.json"
 BUNDLE_FILE = "bundle.json"
@@ -101,10 +100,10 @@ def read_coverage(generate: Path) -> Coverage:
     except (OSError, UnicodeDecodeError, ValueError) as error:
         raise ReportError(f"{path}: not valid JSON") from error
     version = document.get("schema_version") if isinstance(document, Mapping) else None
-    if version not in COVERAGE_VERSIONS:
+    if version != COVERAGE_VERSION:
         raise ReportError(
             f"{path}: unsupported schema_version {version!r}; "
-            f"reports read {' and '.join(COVERAGE_VERSIONS)}"
+            f"reports read {COVERAGE_VERSION}"
         )
     try:
         return _coverage(document, version)

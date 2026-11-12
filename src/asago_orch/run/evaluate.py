@@ -121,7 +121,6 @@ if TYPE_CHECKING:
 
 EVALUATE_FILENAME = "evaluate.json"
 EVALUATE_SCHEMA = "asago-orch-evaluate-v1"
-EVALUATE_SCHEMAS = (EVALUATE_SCHEMA,)
 COMPARISON_KEY = "comparison"
 _SCHEMA_FILE = Path(__file__).with_name("evaluate-v1.schema.json")
 EVALUATE_READS = ("discover", "generate", "author", "adapt", "execute")
@@ -484,9 +483,9 @@ def load_evaluation(path: Path) -> dict[str, Any]:
     except (OSError, UnicodeDecodeError, json.JSONDecodeError) as error:
         raise EvaluationError(f"cannot read {file}: {type(error).__name__}") from error
     schema = document.get("schema") if isinstance(document, dict) else None
-    if schema not in EVALUATE_SCHEMAS:
+    if schema != EVALUATE_SCHEMA:
         raise EvaluationError(
-            f"{file}: evaluate schema is not one of {', '.join(EVALUATE_SCHEMAS)}"
+            f"{file}: evaluate schema is not {EVALUATE_SCHEMA}"
         )
     if (violation := _violation(document)) is not None:
         raise EvaluationError(f"{file} {violation}")
@@ -812,7 +811,6 @@ __all__ = [
     "EVALUATE_FILENAME",
     "EVALUATE_READS",
     "EVALUATE_SCHEMA",
-    "EVALUATE_SCHEMAS",
     "INVENTORY_FIELDS",
     "INVENTORY_KEY",
     "MODEL_ATTEMPT_KEY",
