@@ -615,42 +615,24 @@ def _identity_path(state_dir: Path, service: SafeService) -> Path:
     return Path(state_dir) / service.name / IDENTITY_FILENAME
 
 
-def _legacy_identity_path(state_dir: Path) -> Path:
-    return Path(state_dir) / IDENTITY_FILENAME
-
-
-def _stored_identity_path(state_dir: Path, service: SafeService) -> Path:
-    canonical = _identity_path(state_dir, service)
-    if canonical.is_file():
-        return canonical
-    legacy = _legacy_identity_path(state_dir)
-    return legacy if legacy.is_file() else canonical
-
-
 def _stop_result_path(state_dir: Path, service: SafeService) -> Path:
     return Path(state_dir) / service.name / STOP_RESULT_FILENAME
 
 
 def load_persisted_identity(
     state_dir: Path,
-    service: SafeService | None = None,
+    service: SafeService,
 ) -> dict[str, Any] | None:
     """Load one persisted identity without treating malformed state as safe."""
 
-    path = (
-        _stored_identity_path(state_dir, service)
-        if service is not None
-        else _legacy_identity_path(state_dir)
-    )
+    path = _identity_path(state_dir, service)
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
         return None
     if not isinstance(value, dict):
         return None
-    if service is not None and (
-        value.get("service") != service.name or value.get("port") != service.port
-    ):
+    if value.get("service") != service.name or value.get("port") != service.port:
         return None
     identity = value.get("identity")
     return identity if isinstance(identity, dict) else None
@@ -908,7 +890,7 @@ def verify_persisted_identity(
 ) -> dict[str, Any]:
     """Return truthful evidence for a persisted service identity."""
 
-    path = _stored_identity_path(state_dir, service)
+    path = _identity_path(state_dir, service)
     try:
         stored = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, json.JSONDecodeError):
@@ -962,7 +944,7 @@ def stop_safe_service(
     """Stop only the PID whose current identity still matches the persisted one."""
 
     validate_port(service.port, label="service port")
-    path = _stored_identity_path(state_dir, service)
+    path = _identity_path(state_dir, service)
 
     def record_result(**fields: Any) -> dict[str, Any]:
         result = {

@@ -567,7 +567,8 @@ def test_start_safe_service_uses_one_identity_file_per_service(
 
 
 def test_stop_safe_service_refuses_a_reused_pid(tmp_path: Path) -> None:
-    identity_path = tmp_path / "process-identity.json"
+    identity_path = tmp_path / "klarna" / "process-identity.json"
+    identity_path.parent.mkdir()
     identity_path.write_text(
         json.dumps(
             {
@@ -764,13 +765,11 @@ def _stored(**changes: object) -> dict[str, object]:
     return stored
 
 
-def test_load_persisted_identity_prefers_the_service_file(tmp_path: Path) -> None:
+def test_load_persisted_identity_reads_only_the_service_file(tmp_path: Path) -> None:
     assert load_persisted_identity(tmp_path, _KLARNA) is None
-    assert load_persisted_identity(tmp_path) is None
 
     _write_identity(tmp_path / "process-identity.json", _stored(pid=1))
-    assert load_persisted_identity(tmp_path) == _STORED_IDENTITY
-    assert load_persisted_identity(tmp_path, _KLARNA) == _STORED_IDENTITY
+    assert load_persisted_identity(tmp_path, _KLARNA) is None
 
     canonical = tmp_path / "klarna" / "process-identity.json"
     _write_identity(canonical, _stored(identity={"pid": 7}))
