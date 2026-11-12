@@ -869,11 +869,10 @@ never reads `gold_cases`, `execution_lane`, `leakage`, score's execution
 fields, or the gold directory.
 
 **Use case and target.** Every package row, group, execution row and review
-packet names the run's `use_case` and `target` as its `run.json` names them; a
-record from before use cases names only `target.id`, which reads as both. The
-`target` of `evaluate.json` and `score.json` is the use-case id, so a run
-directory without a `run.json` reads it as both. Two use cases on one target
-stay apart: their packages never share a group.
+packet names the run's `use_case` and `target` as its `run.json` names them;
+the command refuses a run directory without a `run.json`, and a record that
+names no use case or no target. Two use cases on one target stay apart: their
+packages never share a group.
 
 Each package's execution, one entry per tool under `executions`, and the
 tools' `comparison` (`agree`, `disagree`, `not_comparable`, `single_tool`,
