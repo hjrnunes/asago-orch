@@ -1107,7 +1107,7 @@ carries those links only when the page is written into a run's `report/`
 directory, beside the run's `stages/`; a page written anywhere else has none.
 With a run record it ends with a folded "Run diagnostics and provenance"
 section: when the run was created, its configuration digest, outcome, reuse,
-target mode, tools, the use case beside the target's id, the target's
+tools, the use case beside the target's id, the target's
 checkout commit and dirty state (`revision`;
 "no git checkout" when it is `null`, "not recorded" in a record without it)
 beside its declaration file digests, pinned checkouts and tools (with the
@@ -1125,7 +1125,7 @@ record and writes no results file. It reads no gold and no score output, and it
 never writes under `runs/`: it refuses an `--out` inside the runs directory, the
 run, the twin run, or a component directory, or one that already holds files.
 Only `asago-orch run` writes `runs/<run-id>/report/` and the run's
-`index.html` and `index.md`, as part of creating the run; an old run's index
+`index.html` and `index.md`, as part of creating the run; a saved run's index
 comes from `report run` into a directory of its own. The commands print a `warning:` line for each message.
 
 ## Next

@@ -657,7 +657,7 @@ The first form takes a run id under `--runs-dir` (or a run directory), computes
 `results.json` from the run, and writes it into `--out` beside the pages;
 `--twin-run` pairs a twin run into it. It also writes the run's index
 (`index.html` and `index.md`) into `--out`, linking the pages beside it and the
-stage reports in the run with paths relative to `--out`, so an old run gets an
+stage reports in the run with paths relative to `--out`, so a saved run gets an
 index without its record being touched. The index is written even when the
 pages cannot be (a run that stopped before `generate`): the pages and the
 results file then read as missing in it. The second form takes component output
