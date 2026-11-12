@@ -382,9 +382,9 @@ def test_both_reading_paths_list_every_tool_of_the_execute_stage(
         "receipt_sha256": None,
     }
 
-    # Without evaluate v2: from the result records.
+    # Without an evaluate document: from the result records.
     from_records = {r["score"]["scenario_id"]: r for r in _rows(run_dir)}
-    # With evaluate v2: from the result records too, in its tool order.
+    # With one: from the result records too, in its tool order.
     _write_evaluate(
         run,
         {"garak": {**not_run, "violation_class": None}, "midojo": not_run},

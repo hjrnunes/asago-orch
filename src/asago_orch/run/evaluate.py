@@ -45,7 +45,7 @@ checks run as for a live target.
 
 An ``asago-orch-evaluate-v1`` document lists the packages there are.
 ``current_findings`` re-reads that run's executions per tool from its execute
-stage, as v2 would record them today: a recorded document's execution rows
+stage, as the stage records them today: a recorded document's execution rows
 were written by the rule of their day.
 
 The oracle checks run as score's probes do: the orch ``oracle_test_detector`` module
@@ -484,9 +484,7 @@ def load_evaluation(path: Path) -> dict[str, Any]:
         raise EvaluationError(f"cannot read {file}: {type(error).__name__}") from error
     schema = document.get("schema") if isinstance(document, dict) else None
     if schema != EVALUATE_SCHEMA:
-        raise EvaluationError(
-            f"{file}: evaluate schema is not {EVALUATE_SCHEMA}"
-        )
+        raise EvaluationError(f"{file}: evaluate schema is not {EVALUATE_SCHEMA}")
     if (violation := _violation(document)) is not None:
         raise EvaluationError(f"{file} {violation}")
     return document

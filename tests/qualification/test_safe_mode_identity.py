@@ -73,12 +73,11 @@ def _scrub(value: Any, tmp_path: Path) -> Any:
 def _with_current_digests(value: Any, package: Path) -> Any:
     """Return *value* with the recorded package digests replaced by the package's.
 
-    The golden records name the digest of the package the builder sealed when
-    it named a v5 handoff input; the builder now names v6, so the digest
-    changes with the input kind while every other field of the safe records is
-    unchanged. Swapping the recorded digests for the package's own keeps the
-    comparison exact: a digest that stops matching the run's own package still
-    fails.
+    The golden records name the digest of the package the builder sealed
+    against an older handoff input; the digest changes with the input kind
+    while every other field of the safe records is unchanged. Swapping the
+    recorded digests for the package's own keeps the comparison exact: a
+    digest that stops matching the run's own package still fails.
     """
 
     from asago_orch.qualification.package_loader import load_artifact_package

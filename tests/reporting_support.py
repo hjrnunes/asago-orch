@@ -3,7 +3,7 @@
 ``write_component_tree`` lays out a run directory the way the AP3 run does:
 ``stages/<stage>/output/`` for generate, author, adapt and execute, plus
 ``run.json``. The files are small but follow the contracts: the producer's
-policy coverage, scenario handoff v6 (YAML and ``.feature``) and Attack Flow
+policy coverage, scenario handoffs (YAML and ``.feature``) and Attack Flow
 files, the consumer's artifact packages, stage summary and execution receipts,
 and orch's own adapt output. The tree also holds the files the reports must
 never read (``receipt.json``, ``loss-analysis.yaml``, the author's failure

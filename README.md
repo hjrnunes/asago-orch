@@ -106,7 +106,7 @@ tool's run completed, and a run that did not complete is `failed` with its
 reason. The stage counts an item as executed when it produced a readable
 `receipt.json`, whatever the detector outcome. An item
 without one is an item failure; the remaining items still run, and the stage
-fails with `failure.kind=item_run_failed` (see Run records). `summary.json` (v2)
+fails with `failure.kind=item_run_failed` (see Run records). `summary.json`
 counts
 `packages`, `items`, and each tool's own counts in `counts_by_tool`.
 `comparison.json` compares the tools' verdicts per scenario (`agree`,
