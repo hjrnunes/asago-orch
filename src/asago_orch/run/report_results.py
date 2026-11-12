@@ -81,7 +81,10 @@ def build_report_results(
     """
 
     record = _run_record(run_dir)
-    results = tool_results(run_dir / EXECUTE_OUTPUT)
+    try:
+        results = tool_results(run_dir / EXECUTE_OUTPUT)
+    except ValueError as error:
+        raise ReportError(str(error)) from error
     return {
         "schema": RESULTS_SCHEMA,
         "run_id": _text(record.get("run_id")) or run_dir.name,

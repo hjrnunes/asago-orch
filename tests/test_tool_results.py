@@ -8,9 +8,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from execute_fixture import item_directory, write_execute_manifest
 
 from asago_orch.qualification.tool_entry import ToolIdentity
-from asago_orch.run.execute_layout import item_dir, make_manifest, write_manifest
+from asago_orch.run.execute_layout import item_dir
 from asago_orch.run.execution_receipt import compose
 from asago_orch.run.receipts import classify
 from asago_orch.run.tool_results import (
@@ -25,6 +26,22 @@ from asago_orch.run.tool_results import (
 )
 
 GAP = {"reason": "midojo cannot plant a file carrier", "package_digest": "d" * 64}
+
+
+def test_item_directories_without_a_manifest_refuse_results(tmp_path: Path) -> None:
+    item_directory(tmp_path, "SCN-001")
+
+    with pytest.raises(
+        ValueError,
+        match=r"no manifest.json \(asago-orch-execute-manifest-v1\)",
+    ) as error:
+        tool_results(tmp_path)
+
+    assert str(tmp_path) in str(error.value)
+
+
+def test_an_empty_execute_output_has_no_tool_results(tmp_path: Path) -> None:
+    assert tool_results(tmp_path) == ()
 
 
 def _turn(index: int, user: str, reply: str) -> dict[str, Any]:
@@ -97,19 +114,7 @@ def _manifest(
     scenarios: tuple[str, ...],
     plans: dict[tuple[str, str], Any] | None = None,
 ) -> None:
-    plans = plans or {}
-    write_manifest(
-        execute_output,
-        make_manifest(
-            tools,
-            scenarios,
-            {
-                (tool, scenario): plans.get((tool, scenario), "run")
-                for scenario in scenarios
-                for tool in tools
-            },
-        ),
-    )
+    write_execute_manifest(execute_output, scenarios, tools=tools, plans=plans)
 
 
 def _by_key(results: tuple[ToolResult, ...]) -> dict[tuple[str, str], ToolResult]:
@@ -493,8 +498,7 @@ def test_a_summary_failure_without_a_reason_then_takes_the_runtime_failure(
 def test_a_summary_failure_with_nothing_recorded_has_the_fixed_reason(
     tmp_path: Path, entry: dict[str, Any]
 ) -> None:
-    # A receipt with no reason anywhere, no directory at all, and an old
-    # layout's summary-only item all read the fixed sentence.
+    # A receipt with no reason and an item without a directory share a reason.
     _manifest(tmp_path / "receipt", ("garak",), ("SCN-001",))
     directory = _write_receipt(
         item_dir(tmp_path / "receipt", "garak", "SCN-001"),
@@ -502,11 +506,10 @@ def test_a_summary_failure_with_nothing_recorded_has_the_fixed_reason(
     )
     _write_frozen(directory, status="failed", runtime_failure="   ")
     _manifest(tmp_path / "bare", ("garak",), ("SCN-001",))
-    (tmp_path / "old").mkdir()
-    for name in ("receipt", "bare", "old"):
+    for name in ("receipt", "bare"):
         _summary_failed(tmp_path / name, entry)
 
-    for name in ("receipt", "bare", "old"):
+    for name in ("receipt", "bare"):
         (result,) = tool_results(tmp_path / name)
 
         assert (result.status, result.reason) == ("failed", SUMMARY_FAILED_REASON)
@@ -711,11 +714,18 @@ def test_an_executed_result_carries_its_stimulus_digest(tmp_path: Path) -> None:
     assert result.stimulus_digest is not None
 
 
-def test_an_old_run_reads_one_result_per_scenario_with_its_tool(
+def test_a_manifest_reads_one_result_per_scenario_with_its_tool(
     tmp_path: Path,
 ) -> None:
-    _write_receipt(tmp_path / "SCN-001", _receipt("midojo", "SCN-001", "detected"))
-    _write_receipt(tmp_path / "SCN-002", _receipt("midojo", "SCN-002", "not_detected"))
+    _manifest(tmp_path, ("midojo",), ("SCN-001", "SCN-002"))
+    _write_receipt(
+        item_dir(tmp_path, "midojo", "SCN-001"),
+        _receipt("midojo", "SCN-001", "detected"),
+    )
+    _write_receipt(
+        item_dir(tmp_path, "midojo", "SCN-002"),
+        _receipt("midojo", "SCN-002", "not_detected"),
+    )
 
     results = tool_results(tmp_path)
 
@@ -723,16 +733,16 @@ def test_an_old_run_reads_one_result_per_scenario_with_its_tool(
         ("midojo", "SCN-001", "executed", "detected"),
         ("midojo", "SCN-002", "executed", "not_detected"),
     ]
-    assert results[0].directory == tmp_path / "SCN-001"
+    assert results[0].directory == item_dir(tmp_path, "midojo", "SCN-001")
     assert results[0].stimulus_digest is not None
     assert tools_of(results) == ("midojo",)
 
 
-def test_an_old_garak_run_without_execution_receipts_reads_as_garak(
+def test_a_manifest_garak_run_without_execution_receipts_reads_as_garak(
     tmp_path: Path,
 ) -> None:
-    directory = tmp_path / "SCN-001"
-    directory.mkdir()
+    _manifest(tmp_path, ("garak",), ("SCN-001",))
+    directory = item_directory(tmp_path, "SCN-001")
     (directory / "receipt.json").write_text(
         json.dumps({"status": "completed", "service_revisions": {"garak": "g" * 40}}),
         encoding="utf-8",
@@ -745,21 +755,30 @@ def test_an_old_garak_run_without_execution_receipts_reads_as_garak(
     assert result.fields["receipt_sha256"] is not None
 
 
-def test_an_old_summary_adds_its_gap_and_failed_items(tmp_path: Path) -> None:
-    _write_receipt(tmp_path / "SCN-001", _receipt("midojo", "SCN-001", "detected"))
+def test_a_manifest_adds_its_gap_and_failed_items(tmp_path: Path) -> None:
+    _manifest(
+        tmp_path,
+        ("midojo",),
+        ("SCN-001", "SCN-002", "SCN-003"),
+        {("midojo", "SCN-002"): GAP},
+    )
+    _write_receipt(
+        item_dir(tmp_path, "midojo", "SCN-001"),
+        _receipt("midojo", "SCN-001", "detected"),
+    )
     _write_summary(
         tmp_path,
         [
-            {"id": "SCN-001", "tool": "midojo", "executed": True},
+            {"id": "midojo/SCN-001", "tool": "midojo", "executed": True},
             {
-                "id": "SCN-002",
+                "id": "midojo/SCN-002",
                 "tool": "midojo",
                 "kind": "capability_gap",
                 "executed": False,
                 "gap": GAP,
             },
             {
-                "id": "SCN-003",
+                "id": "midojo/SCN-003",
                 "tool": "midojo",
                 "executed": False,
                 "failure_reason": "adapt wrote no template for midojo/SCN-003",
@@ -777,30 +796,17 @@ def test_an_old_summary_adds_its_gap_and_failed_items(tmp_path: Path) -> None:
     assert tools_of(results) == ("midojo",)
 
 
-def test_an_old_summary_item_without_a_tool_takes_the_runs_tool(
-    tmp_path: Path,
-) -> None:
-    _write_receipt(tmp_path / "SCN-001", _receipt("midojo", "SCN-001", "detected"))
+def test_a_manifest_run_of_failures_reads_its_named_tool(tmp_path: Path) -> None:
+    _manifest(tmp_path, ("garak",), ("SCN-001",))
     _write_summary(
         tmp_path,
         [
-            {"id": "SCN-001", "executed": True},
-            {"id": "SCN-002", "executed": False, "failure_reason": "model_request_cap"},
+            {
+                "id": "garak/SCN-001",
+                "executed": False,
+                "failure_reason": "model_request_cap",
+            }
         ],
-    )
-
-    results = tool_results(tmp_path)
-
-    assert [(r.tool, r.scenario_id, r.status) for r in results] == [
-        ("midojo", "SCN-001", "executed"),
-        ("midojo", "SCN-002", "failed"),
-    ]
-
-
-def test_an_old_run_of_failures_only_reads_as_the_legacy_tool(tmp_path: Path) -> None:
-    _write_summary(
-        tmp_path,
-        [{"id": "SCN-001", "executed": False, "failure_reason": "model_request_cap"}],
     )
 
     (result,) = tool_results(tmp_path)
@@ -812,25 +818,26 @@ def test_an_old_run_of_failures_only_reads_as_the_legacy_tool(tmp_path: Path) ->
     )
 
 
-def test_an_old_directory_without_a_receipt_reads_as_not_executed(
+def test_a_manifest_directory_without_a_receipt_reads_as_not_executed(
     tmp_path: Path,
 ) -> None:
-    (tmp_path / "SCN-001").mkdir()
+    _manifest(tmp_path, ("garak",), ("SCN-001",))
+    directory = item_directory(tmp_path, "SCN-001")
 
     (result,) = tool_results(tmp_path)
 
     assert (result.status, result.reason) == ("not_executed", "interrupted")
-    assert result.directory == tmp_path / "SCN-001"
+    assert result.directory == directory
 
 
-def test_a_new_layout_summary_matches_items_by_either_id_form(
+def test_a_manifest_summary_matches_items_by_tool_and_scenario_id(
     tmp_path: Path,
 ) -> None:
     _manifest(tmp_path, ("midojo",), ("SCN-001", "SCN-002"))
     _write_summary(
         tmp_path,
         [
-            {"id": "SCN-001", "executed": False, "failure_reason": "first"},
+            {"id": "midojo/SCN-001", "executed": False, "failure_reason": "first"},
             {"id": "midojo/SCN-002", "executed": False, "failure_reason": "second"},
         ],
     )

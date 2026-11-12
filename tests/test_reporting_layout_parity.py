@@ -3,9 +3,8 @@
 The reporting package cannot import orch (``test_reporting_boundary``), so its
 own reader, ``reporting.readers.read_executions``, learns the execute layout
 from ``manifest.json`` as a plain file. These tests keep it in step with
-``run.tool_results``, the reader every other part of orch goes through, on an
-old-layout output, a per-tool output with a capability gap, and an interrupted
-per-tool output.
+``run.tool_results``, the reader every other part of orch goes through, on a
+per-tool output with a capability gap and an interrupted output.
 """
 
 from __future__ import annotations
@@ -25,7 +24,7 @@ from reporting_support import (
 
 from asago_orch.reporting import load_backbone, load_results
 from asago_orch.reporting.engineering import render_engineering
-from asago_orch.reporting.readers import read_executions
+from asago_orch.reporting.readers import collect_unreadable, read_executions
 from asago_orch.run.execute_layout import read_manifest
 from asago_orch.run.report_results import build_report_results, write_report_results
 from asago_orch.run.tool_results import EXECUTED, tool_results
@@ -34,22 +33,26 @@ TOOLS = ("garak", "midojo")
 GAP_REASON = "midojo cannot plant a file carrier"
 
 
+def test_items_without_a_manifest_are_unreadable_to_reports(tmp_path: Path) -> None:
+    output = tmp_path / "execute"
+    _json(output / "SCN-001/execution-receipt.json", receipt_document("SCN-001"))
+
+    with collect_unreadable() as unreadable:
+        assert read_executions(output) == {}
+
+    assert unreadable == [output / "manifest.json"]
+
+
+def test_empty_execute_output_is_not_unreadable_to_reports(tmp_path: Path) -> None:
+    with collect_unreadable() as unreadable:
+        assert read_executions(tmp_path) == {}
+
+    assert unreadable == []
+
+
 def _json(path: Path, document: object) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(document), encoding="utf-8")
-
-
-def _old_layout(tmp_path: Path) -> Path:
-    """Two scenarios with an execution receipt, one with only orch's receipt."""
-
-    output = tmp_path / "execute"
-    for sid in ("SCN-001", "SCN-002"):
-        _json(output / sid / "execution-receipt.json", receipt_document(sid))
-        _json(output / sid / "receipt.json", {"status": "completed"})
-    # A run older than execution-receipt.json: orch projects receipt.json, the
-    # reports leave it closed.
-    _json(output / "SCN-003" / "receipt.json", {"status": "completed"})
-    return output
 
 
 def _gap_layout(tmp_path: Path) -> Path:
@@ -92,11 +95,6 @@ def _orch_items(output: Path) -> set[tuple[str | None, str]]:
     ("layout", "expected"),
     [
         pytest.param(
-            _old_layout,
-            {("garak", "SCN-001"), ("garak", "SCN-002")},
-            id="old-layout",
-        ),
-        pytest.param(
             _gap_layout,
             {("garak", "SCN-001"), ("midojo", "SCN-001"), ("garak", "SCN-002")},
             id="manifest-with-a-gap",
@@ -138,12 +136,6 @@ def test_read_executions_gives_one_execution_per_tool(tmp_path: Path) -> None:
         "garak/SCN-001/execution-receipt.json",
         "midojo/SCN-001/execution-receipt.json",
     ]
-
-    old = read_executions(_old_layout(tmp_path / "old"))
-
-    assert list(old) == ["SCN-001", "SCN-002"]
-    assert [(e.tool, e.scenario_id) for e in old["SCN-001"]] == [("garak", "SCN-001")]
-    assert old["SCN-001"][0].receipt == "SCN-001/execution-receipt.json"
 
 
 def test_tool_names_are_not_scenarios_in_the_new_layout(tmp_path: Path) -> None:

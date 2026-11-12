@@ -438,10 +438,9 @@ def read_executions(execute: Path | None) -> dict[str, tuple[Execution, ...]]:
     """Read attempt 0 of each execution receipt: one execution per tool.
 
     The layout comes from ``manifest.json`` (``asago-orch-execute-manifest-v1``),
-    read as a plain file: with one, each item's
-    ``<tool>/<SCN>/execution-receipt.json`` in the manifest's order; without
-    one, the old layout's ``<SCN>/execution-receipt.json``. A manifest that
-    cannot be read gives no execution, never the old layout. ``receipt.json``
+    read as a plain file: each item's
+    ``<tool>/<SCN>/execution-receipt.json`` in the manifest's order. A manifest
+    that cannot be read gives no execution. ``receipt.json``
     beside a receipt is orch's own record and stays closed, so a directory
     holding only that gives none.
     """
@@ -451,14 +450,9 @@ def read_executions(execute: Path | None) -> dict[str, tuple[Execution, ...]]:
     manifest_path = execute / EXECUTE_MANIFEST
     if manifest_path.is_file():
         return _manifest_executions(manifest_path)
-    executions: dict[str, tuple[Execution, ...]] = {}
-    for directory in _subdirectories(execute):
-        execution = _receipt_execution(
-            directory / RECEIPT_FILE, directory.name, f"{directory.name}/{RECEIPT_FILE}"
-        )
-        if execution is not None:
-            executions[directory.name] = (execution,)
-    return _ordered(executions)
+    if any(_subdirectories(execute)):
+        _unreadable(manifest_path)
+    return {}
 
 
 def _manifest_items(manifest_path: Path) -> Iterator[tuple[str, str, Path]]:
@@ -613,13 +607,13 @@ def read_stage_summaries(
 
 # --- unreadable files ---------------------------------------------------------------
 
-# The files that exist but could not be read, while collect_unreadable() runs.
+# The required files that could not be read, while collect_unreadable() runs.
 _UNREADABLE: ContextVar[list[Path] | None] = ContextVar("_UNREADABLE", default=None)
 
 
 @contextmanager
 def collect_unreadable() -> Iterator[list[Path]]:
-    """Collect each optional file that exists but could not be read, in order.
+    """Collect unreadable files, including a missing required execute manifest.
 
     The readers treat such a file as absent, so a corrupt receipt or summary
     would vanish from the report without a trace; the list says which.

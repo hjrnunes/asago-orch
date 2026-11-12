@@ -73,7 +73,7 @@ def test_neutral_modules_import_only_the_standard_library() -> None:
             assert roots <= allowed, (name, roots - allowed)
 
 
-def test_only_the_layout_module_names_the_legacy_tool() -> None:
+def test_no_source_module_names_a_legacy_tool() -> None:
     namers = set()
     for path in SOURCE_ROOT.rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
@@ -85,4 +85,4 @@ def test_only_the_layout_module_names_the_legacy_tool() -> None:
             if "LEGACY_TOOL" in names:
                 namers.add(path.relative_to(SOURCE_ROOT).as_posix())
 
-    assert namers == {"run/execute_layout.py"}
+    assert namers == set()
