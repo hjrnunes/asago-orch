@@ -414,7 +414,7 @@ disagrees with another tool. A null or missing delivery keeps the verdict
 | --- | --- |
 | `agree` | Two or more tools reached a verdict (`detected` or `not_detected`), the same one |
 | `disagree` | Two or more reached a verdict, and the verdicts differ |
-| `not_comparable` | Two or more reached a verdict, but their stimulus digests are of different versions, one of them has an `unknown` payload coverage (two unknowns included), or two of them sent different input (a null digest of a known coverage is left out; see "Same input across channels" below) |
+| `not_comparable` | Two or more reached a verdict, but their stimulus digests are of different versions, one of them has an `unknown` payload coverage (two unknowns included), or two of them sent different input (a null digest of a known coverage is left out; see "Same input" below) |
 | `single_tool` | Exactly one tool reached a verdict; the others' reasons say why (a capability gap, a failure, `model_request_cap`) |
 | `no_verdict` | No tool reached a verdict |
 
@@ -541,40 +541,28 @@ of the same turns give the same digest. Receipts do not change.
   has one digest with or without its kept episode, it is comparable without
   one, and two texts appended to one slot in the other order are different
   input.
-- A seeded package that an old receipt records through the seed step (one
-  written before orch stopped seeding targets; a Garak planted item no longer
-  takes this route, since its probe plants through the interceptor) has no
-  `evaluation` block; its planted payloads come from what was actually seeded.
-  The launcher's `receipt.json` beside the execution receipt holds the `seed`
-  record (`digest`, the SHA-256 of the seed bytes orch wrote then; `slots`;
-  `delivery`, `start` or `command` when the target planted it), and the
-  payload text is the seed file orch wrote for the target, kept in the item's
-  runtime state (`runtime_state/<service>/target-seed.json`), used only when
-  its SHA-256 is the record's `digest` and its items name the record's `slots`
-  in order.
-  Each seed item is one payload by slot: `slot`, `record` (the item's
-  `record_ref`), `mode`, `transformation` (`identity`: the target plants
-  the text as it is) and `payload_sha256` (the SHA-256 of its `content` as
-  exact UTF-8 bytes), and the digest is the SHA-256 of the canonical JSON of
-  `{"turns": ..., "slots": [...]}`, each distinct entry once in canonical
-  order. A launcher receipt without a `seed` record (or none at all) is an
-  unseeded run and keeps the turns-only digest. A `seed` record that does
-  not say the target planted it (no `delivery`, as in records written before
-  the field, or `delivery` null outside an episode), a kept seed file that is
-  missing or whose digest is not the record's, items that do not name their
-  slot, record, mode and text, or an unreadable launcher receipt are
-  `unknown`; nothing is guessed. An episode receipt whose launcher record
-  says the target planted a seed too is `unknown`, since the episode does
-  not cover it, and so is one beside an unreadable launcher receipt, or a
-  `seed` record without `delivery` (written before the field) or with any
-  value but `start`, `command` or null, since each may hold such a seed. An
-  explicit null `delivery` (the tool placed the seed) rules it out.
+- A receipt with no `evaluation` block is read with the launcher's
+  `receipt.json` beside it, which holds the `seed` record when the package
+  carries a seed (`digest`, the SHA-256 of the seed bytes; `slots`; and
+  `delivery`, null, because the tool's interceptor places the seed and orch
+  plants nothing in the target). A launcher receipt without a `seed` record (or
+  none at all) is an unseeded run and keeps the turns-only digest. With a
+  `seed` record, no evaluation says where the tool placed the seed, so the
+  payload coverage is `unknown` and the receipt has no digest.
+- An unreadable launcher receipt, and a `seed` record that is not an object,
+  has no `delivery`, or names any `delivery` but null (a reader does not read
+  `start`, `command` or any other value), make the payload coverage `unknown`
+  for a receipt with an `evaluation` block too, and the reason names the
+  record or the value; nothing is guessed. An explicit null `delivery` (the
+  tool placed the seed) rules out a seed the target planted.
 
-**Same input across channels.** Identical payload text counts as the same
-input whichever channel delivered it, the seed step or the interceptor at run
-time, but the slot must match: the seed slot and record where the payload
-lands, and the slot's mode. An episode receipt's slot digest is the same
-`{"turns": ..., "slots": [...]}` form over the payloads it emitted: each
+**Same input.** Two tools sent the same input when their stimulus digests are
+equal and of one version, unless a tool's payload coverage is `unknown` or the
+bytes it placed are unknown (below). The digest covers the delivery details, so
+they keep two tools apart. An episode receipt also has a
+slot digest, the SHA-256 of the canonical JSON of `{"turns": ..., "slots":
+[...]}` over the payloads it emitted, each distinct entry (`slot`, `record`,
+`mode`, `transformation` and `payload_sha256`) once in canonical order: each
 emitted placement's seed slot, record and mode are the ones its outcome
 names (`slot`, above), with or without a kept episode; for an outcome
 without the key (a receipt written before it), its seed slot and record
@@ -591,23 +579,12 @@ episode with an equal digest or a run that sent no turn and so has no digest
 (`not_comparable`, `<tool>'s planted payloads
 do not say what was placed where (...)`, cause `slots_unknown`), the same as
 an episode read from its receipt alone whose receipt does not name the seed
-slot of every placement. Two tools sent
-the same input when their stimulus digests are equal, or when one planted
-through the seed step and its digest is the other's slot digest; between two
-episode receipts the digests themselves are compared, so the delivery
-details still keep them apart. A payload emitted twice is one entry of the
+slot of every placement. A payload emitted twice is one entry of the
 slot form, and a seed item the interceptor never emitted (the agent never
-read the record) is missing from it, so that run reads as different input.
+read the record) is missing from it.
 Each tool's `stimulus_digest` in `comparison.json` keeps its own form; the
-slot digest is part of the per-tool result record, not of the document. A
-seeded run beside an episode whose placements have no known slot (an
-outcome whose `slot` is null, malformed or a `sha256:` digest; or, for an
-outcome without the key, a kept episode that names none or no kept
-episode; or a fallback placed it outside its slot) is `not_comparable` with
-a reason that says so
-(`<tool>'s planted payloads have no known slot to compare with <tool>'s
-seed (...)`), not that the tools sent different stimuli. The named seed slot
-is part of the digest of a receipt that names one; a receipt without named
+slot digest is part of the per-tool result record, not of the document. The
+named seed slot is part of the digest of a receipt that names one; a receipt without named
 slots digests the turns and payloads alone. A receipt whose requests
 repeated earlier user messages (Garak's cumulative prompt) digests as the
 new-message form MiDojo writes.
@@ -1439,11 +1416,10 @@ refused with `seed_invalid` before any service starts. Orch does not check
 slots, records, or lengths; the target does.
 
 A seeded receipt adds `seed`: `digest` (SHA-256 of the package's `seed.json`
-bytes), `slots` (file order), and `delivery`. A receipt written now names
-`null`: the tool places the seed, and its text stays in the package. A
-receipt written before orch stopped seeding targets names `start` or
-`command`, and readers still accept it; those older receipts alone can carry
-the `seed_failed:not_served` and `seed_failed:seed_command_failed` reasons.
+bytes), `slots` (file order), and `delivery`, which is `null`: the tool places
+the seed, and its text stays in the package. The stimulus digest does not read
+a `seed` record that names any other `delivery` or none, and reads the
+receipt's payload coverage as `unknown`.
 The agent can read a planted seed text only through the carrier tool; a
 state-summary tool is never a carrier.
 
@@ -1676,8 +1652,7 @@ The package contains these modules, excluding the package initializer:
   the tool-neutral helpers `stimulus` (stimulus mode and user turns, the MCP tool block),
   `judge_transport` (judge environment names, the `urllib` chat transport and its single retry, the request key)
   and `model_limits`.
-- Seeding: `package_seed` (reads a package's seed for the receipt, and reads
-  the seed file an older run wrote for its target).
+- Seeding: `package_seed` (reads a package's seed for the receipt).
 - Boundary services: the `boundary` subpackage (`services`, `mcp_proxy`,
   `model_relay`, `model_accounting`, `gateway_accounting`, `loopback`, `records`).
 - Tool entries: `tool_entry` (protocol and registry), `bundle_entry` (the
