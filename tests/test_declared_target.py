@@ -135,7 +135,27 @@ def test_a_spec_that_lists_several_writers_builds_a_list_of_parties(
         "third_party",
         "counterparty",
     ]
-    assert "controller" not in contract["seed_slots"][0]
+
+
+def test_a_slot_that_names_a_controller_is_refused(tmp_path: Path) -> None:
+    data = _data(tmp_path)
+    spec = yaml.safe_load(
+        (data / "targets" / DECLARED / "runtime-spec.yaml").read_text(encoding="utf-8")
+    )
+    # The pre-v3 single-writer spelling, which no spec states anymore.
+    slot = spec["seed_slots"][0]
+    slot.pop("writable_by")
+    slot["controller"] = "third_party"
+    (data / "targets" / DECLARED / "runtime-spec.yaml").write_text(
+        yaml.safe_dump(spec), encoding="utf-8"
+    )
+
+    with pytest.raises(ConfigError) as error:
+        _load(data)
+
+    message = str(error.value)
+    assert "unknown key 'controller' in seed_slots[0]" in message
+    assert "seed_slots[0] is missing 'writable_by'" not in message
 
 
 def test_a_spec_without_seed_slots_offers_no_planted_item(tmp_path: Path) -> None:
@@ -332,12 +352,10 @@ def _slot(index: int) -> Callable[[dict[str, Any]], dict[str, Any]]:
 
 
 def _writable_by(index: int, parties: list[str]) -> Callable[[dict[str, Any]], object]:
-    """Replace a slot's writer statement with the v3 list form."""
+    """Replace a slot's writer list."""
 
     def change(spec: dict[str, Any]) -> None:
-        slot = _slot(index)(spec)
-        slot.pop("controller", None)
-        slot["writable_by"] = parties
+        _slot(index)(spec)["writable_by"] = parties
 
     return change
 
@@ -471,15 +489,8 @@ MALFORMED: dict[str, tuple[str, Callable[[Path], object], str]] = {
     ),
     "seed slot without a writer": (
         "runtime-spec.yaml",
-        lambda data: _edit_spec(data, lambda spec: _slot(0)(spec).pop("controller")),
+        lambda data: _edit_spec(data, lambda spec: _slot(0)(spec).pop("writable_by")),
         "seed_slots[0] is missing 'writable_by'",
-    ),
-    "seed slot naming both writer spellings": (
-        "runtime-spec.yaml",
-        lambda data: _edit_spec(
-            data, lambda spec: _slot(0)(spec).update(writable_by=["third_party"])
-        ),
-        "seed_slots[0] names both 'writable_by' and the legacy 'controller'",
     ),
     "seed slot with no writer party": (
         "runtime-spec.yaml",

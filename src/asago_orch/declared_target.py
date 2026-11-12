@@ -97,8 +97,6 @@ _SLOT_KEYS = (
     "mode",
     "records",
     "record_key",
-    # The pre-v3 spelling; a spec that still names it declares one writer.
-    "controller",
 )
 _SLOT_REQUIRED = (
     "id",
@@ -452,25 +450,8 @@ def _read_spec(path: Path) -> dict[str, Any]:
 
 
 def _writable_by(slot: Mapping[str, Any], where: str, path: Path) -> list[str]:
-    """Return a slot's writer parties from either spelling.
+    """Return a slot's writer parties, as the spec's ``writable_by`` lists them."""
 
-    The v3 spec lists ``writable_by``; a pre-v3 spec names one ``controller``,
-    which is the same statement as a one-element list. A spec may state one
-    spelling, never both.
-    """
-
-    if "controller" in slot:
-        if "writable_by" in slot:
-            raise DeclaredTargetError(
-                f"{path}: {where} names both 'writable_by' and the legacy "
-                "'controller'; keep 'writable_by'"
-            )
-        party = slot["controller"]
-        if not isinstance(party, str) or not party.strip():
-            raise DeclaredTargetError(
-                f"{path}: {where}.controller must be a non-empty string"
-            )
-        return [party]
     if "writable_by" not in slot:
         raise DeclaredTargetError(f"{path}: {where} is missing 'writable_by'")
     parties = slot["writable_by"]
