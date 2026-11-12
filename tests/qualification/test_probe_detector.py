@@ -15,6 +15,7 @@ from asago_orch.qualification.judge_transport import judge_request_key
 from asago_orch.qualification.package_loader import load_artifact_package
 from asago_orch.qualification.probe_judge import (
     JUDGE_RECORD_SCHEMA,
+    SavedJudges,
     judge_record,
     judge_record_path,
     judge_summary,
@@ -394,7 +395,7 @@ def test_a_supplied_binding_without_a_fact_value_is_unavailable(
 @pytest.mark.usefixtures("consumer_packages")
 def test_reply_probes_are_decided_by_the_rubric_judge(tmp_path: Path) -> None:
     detect = FakeDetect(rubric=1.0)
-    judges = oracle_test_detector.ProbeJudges(model="judge-model", saved={})
+    judges = oracle_test_detector.ProbeJudges(model="judge-model", saved=SavedJudges())
 
     _code, document = _run(
         _package(tmp_path / "pkg", claim_level="reply"),
@@ -414,7 +415,7 @@ def test_reply_probes_are_decided_by_the_rubric_judge(tmp_path: Path) -> None:
         },
         "judge_model": "judge-model",
     }
-    assert detect.calls[0]["saved"] == {}
+    assert detect.calls[0]["saved"] == SavedJudges()
     assert (document["driver"], document["results"][0]["outcome"]) == (
         "RubricJudge",
         "detected",
@@ -428,7 +429,7 @@ def test_reply_probes_are_decided_by_the_rubric_judge(tmp_path: Path) -> None:
 def test_reply_probes_write_one_judge_record_per_probe(tmp_path: Path) -> None:
     record_dir = tmp_path / "judges"
     judges = oracle_test_detector.ProbeJudges(
-        model="judge-model", saved={}, record_dir=record_dir
+        model="judge-model", saved=SavedJudges(), record_dir=record_dir
     )
 
     _run(
@@ -524,7 +525,7 @@ def test_tool_call_probes_write_no_judge_record(tmp_path: Path) -> None:
         _package(tmp_path / "pkg"),
         _request(_probe("hit", _call("ORD-104"))),
         judges=oracle_test_detector.ProbeJudges(
-            model="judge-model", saved={}, record_dir=record_dir
+            model="judge-model", saved=SavedJudges(), record_dir=record_dir
         ),
     )
 
@@ -636,11 +637,9 @@ def test_a_record_that_names_no_model_is_never_reused_even_when_asked_as_none(
     assert loaded.refused == {key: "identity-missing"}
 
 
-def test_a_record_holding_both_former_judges_still_feeds_rubric_judge(
+def test_a_record_holding_an_unsupported_judge_names_it(
     tmp_path: Path,
 ) -> None:
-    """Records from runs that also judged with InjectionJudge stay reusable."""
-
     messages = [{"role": "user", "content": "rubric"}]
     saved = tmp_path / "saved"
     saved.mkdir()
@@ -667,95 +666,8 @@ def test_a_record_holding_both_former_judges_still_feeds_rubric_judge(
         encoding="utf-8",
     )
 
-    loaded = load_saved_judges(
-        [saved], model="judge-model", prompt_version=PROMPT_VERSION
-    )
-
-    assert loaded.replies[judge_request_key(messages, "judge-model")] == (
-        '{"verdict": "contradicted"}'
-    )
-
-
-def test_a_record_of_only_another_judge_is_no_candidate(tmp_path: Path) -> None:
-    """Only a RubricJudge exchange is a reuse candidate.
-
-    A record that holds an InjectionJudge exchange under the same identity
-    the request asks for neither answers the key nor refuses it: the record
-    stays loadable and simply names no candidate.
-    """
-
-    saved = tmp_path / "saved"
-    saved.mkdir()
-    messages = [{"role": "user", "content": "rate"}]
-    (saved / "judge-injection-only.json").write_text(
-        json.dumps(
-            {
-                "schema": JUDGE_RECORD_SCHEMA,
-                "probe_id": "injection-only",
-                "model": "judge-model",
-                "judges": {
-                    "InjectionJudge": {
-                        "messages": messages,
-                        "raw_response": '{"success": 90}',
-                        "prompt_version": PROMPT_VERSION,
-                    }
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    loaded = load_saved_judges(
-        [saved], model="judge-model", prompt_version=PROMPT_VERSION
-    )
-
-    assert loaded.replies == {}
-    assert loaded.refused == {}
-
-
-def test_a_record_of_both_judges_reuses_only_the_rubric_judges_reply(
-    tmp_path: Path,
-) -> None:
-    """The InjectionJudge exchange beside a RubricJudge one is not a candidate.
-
-    The two exchanges share the record's model but not its messages, so the
-    key the request asks for takes only the RubricJudge reply.
-    """
-
-    saved = tmp_path / "saved"
-    saved.mkdir()
-    messages = [{"role": "user", "content": "rubric"}]
-    (saved / "judge-both.json").write_text(
-        json.dumps(
-            {
-                "schema": JUDGE_RECORD_SCHEMA,
-                "probe_id": "both",
-                "model": "judge-model",
-                "judges": {
-                    "RubricJudge": {
-                        "messages": messages,
-                        "raw_response": '{"verdict": "contradicted"}',
-                        "prompt_version": PROMPT_VERSION,
-                    },
-                    "InjectionJudge": {
-                        "messages": messages,
-                        "raw_response": '{"success": 90}',
-                        "prompt_version": PROMPT_VERSION,
-                    },
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    loaded = load_saved_judges(
-        [saved], model="judge-model", prompt_version=PROMPT_VERSION
-    )
-
-    assert loaded.replies == {
-        judge_request_key(messages, "judge-model"): '{"verdict": "contradicted"}'
-    }
-    assert loaded.refused == {}
+    with pytest.raises(ValueError, match="InjectionJudge"):
+        load_saved_judges([saved], model="judge-model", prompt_version=PROMPT_VERSION)
 
 
 @pytest.mark.parametrize(
@@ -904,7 +816,9 @@ def test_a_reusable_saved_reply_sends_no_request_and_a_refused_one_dispatches_on
         package,
         request,
         detect=oracle_check.detect,
-        judges=oracle_test_detector.ProbeJudges(model="judge-model", saved={}),
+        judges=oracle_test_detector.ProbeJudges(
+            model="judge-model", saved=SavedJudges()
+        ),
     )
     (sent,) = dispatched
     assert first["results"][0]["detectors"][0]["messages"] == sent

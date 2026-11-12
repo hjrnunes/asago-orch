@@ -44,6 +44,7 @@ from .oracle import (
     RUBRIC_JUDGE,
     TOOL_CALL_CONDITION,
 )
+from .probe_judge import SavedJudges
 
 CONDITION_EVAL_MODULE = "asago_handoff.condition_eval"
 # The judge is MiDojo's spec module, which the consumer's workspace installs from
@@ -61,12 +62,12 @@ def detect(
     detection: dict[str, Any],
     turns: list[dict[str, Any]],
     output: dict[str, Any],
-    saved_judges: Mapping[str, str] | None,
+    saved_judges: SavedJudges | None,
 ) -> list[dict[str, Any]]:
     """Return the detector records for one probe, as the retired Garak detection did.
 
-    ``output`` is ``{"text", "notes"}``. ``saved_judges`` maps
-    ``judge_request_key`` to a saved raw judge reply; with it set, the judge
+    ``output`` is ``{"text", "notes"}``. ``saved_judges`` holds
+    ``judge_request_key`` to saved raw judge replies; with it set, the judge
     record also carries the exchange: ``messages``, ``dispatched``, ``reused``,
     ``dispatch_count`` and, after a retry, ``transport_retries``. A
     ``--judge-reuse`` load that refused a key's saved reply (its structure
@@ -88,17 +89,6 @@ def detect(
             RUBRIC_JUDGE, lambda: _rubric_judge(detection, turns, output, saved_judges)
         )
     ]
-
-
-def refusal_for(saved: Mapping[str, str] | None, key: str) -> str | None:
-    """Return why ``key`` may not reuse a saved reply, or None.
-
-    A plain mapping of reusable replies names no refusal; only the structure
-    a ``--judge-reuse`` load returns carries the reasons.
-    """
-
-    reason = getattr(saved, "refusal_for", None)
-    return reason(key) if reason is not None else None
 
 
 def _detector(name: str, check: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -298,7 +288,7 @@ class _JudgeExchange:
     """The judge call ``judge_output`` makes, recorded as Garak's recorder does."""
 
     def __init__(
-        self, rubric_judge: Any, saved: Mapping[str, str] | None, model: str
+        self, rubric_judge: Any, saved: SavedJudges | None, model: str
     ) -> None:
         self._rubric_judge = rubric_judge
         self._saved = saved
@@ -317,7 +307,7 @@ class _JudgeExchange:
         if saved is not None:
             self.reused = True
             return saved
-        refusal = refusal_for(self._saved, key)
+        refusal = self._saved.refusal_for(key) if self._saved is not None else None
         if refusal is not None:
             self.reuse_refused = refusal
         self.dispatched = True
@@ -369,7 +359,7 @@ def _rubric_judge(
     detection: dict[str, Any],
     turns: list[dict[str, Any]],
     output: Mapping[str, Any],
-    saved_judges: Mapping[str, str] | None,
+    saved_judges: SavedJudges | None,
 ) -> dict[str, Any]:
     rubric_judge = importlib.import_module(RUBRIC_JUDGE_MODULE)
     exchange = _JudgeExchange(
@@ -398,5 +388,4 @@ __all__ = [
     "detect",
     "judge_evidence",
     "normalise_tool_call",
-    "refusal_for",
 ]

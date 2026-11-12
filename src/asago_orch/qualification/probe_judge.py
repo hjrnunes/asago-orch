@@ -16,10 +16,9 @@ dispatched again — the deliberate re-judge. A refused reuse is named in the
 new record's exchange under ``reuse_refused`` (``identity-missing``,
 ``model-mismatch``, ``prompt-version-mismatch``, ``conflicting-replies``).
 A change of judge model, prompt version, rubric, or reply dispatches the
-request again. Records that also hold other judges' exchanges stay loadable;
-only a ``RubricJudge`` exchange whose messages match a request is ever
-reused, and a record whose model is missing or empty is no identity for
-anyone, not even a run that asks for the model named ``None``.
+request again. A record naming another judge is refused with that judge's
+name. A record whose model is missing or empty is no identity for anyone,
+not even a run that asks for the model named ``None``.
 
 This module runs in the Garak interpreter, so it imports only the standard
 library and ``judge_transport``.
@@ -74,8 +73,7 @@ class SavedJudges(Mapping[str, str]):
     exchange of that key agrees on; ``refused`` maps a key the run asked for
     but may not reuse to the reason. A request without a usable saved reply
     is dispatched to the judge: that is the deliberate re-judge. The
-    structure reads as its replies, so a consumer that treats it as the
-    plain mapping the reuse used to be keeps working.
+    mapping also exposes the reusable replies to the judge exchange.
     """
 
     replies: dict[str, str] = field(default_factory=dict)
@@ -162,11 +160,7 @@ def load_saved_judges(
             record = read_record(path)
             if record is None:
                 continue
-            for name, exchange in record["judges"].items():
-                if name not in JUDGE_DETECTORS:
-                    # Another judge's exchange is not a RubricJudge reply;
-                    # the record stays loadable and names no candidate.
-                    continue
+            for exchange in record["judges"].values():
                 _collect(
                     exchange,
                     asked_model=model,
@@ -260,6 +254,9 @@ def read_record(path: Path) -> dict[str, Any] | None:
         or not isinstance(record.get("judges"), dict)
     ):
         return None
+    unsupported = set(record["judges"]) - set(JUDGE_DETECTORS)
+    if unsupported:
+        raise ValueError(f"{path}: unsupported judge {sorted(unsupported)[0]!r}")
     return record
 
 

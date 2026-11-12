@@ -17,6 +17,7 @@ from typing import Any
 import pytest
 
 from asago_orch.qualification import judge_transport, oracle_check, oracle_test_detector
+from asago_orch.qualification.probe_judge import SavedJudges
 
 pytestmark = pytest.mark.usefixtures("consumer_packages")
 VERDICTS = ["supported", "contradicted"]
@@ -54,7 +55,9 @@ def _run(
         package,
         {"schema": "detector-probe-request-v1", "probes": probes},
         detect=detect,
-        judges=oracle_test_detector.ProbeJudges(model="judge-model", saved={}),
+        judges=oracle_test_detector.ProbeJudges(
+            model="judge-model", saved=SavedJudges()
+        ),
     )
     assert code == 0
     assert [item["outcome"] for item in document["results"]] != ["error"] * len(probes)

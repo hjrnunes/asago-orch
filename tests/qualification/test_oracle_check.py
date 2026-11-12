@@ -27,6 +27,7 @@ from asago_orch.qualification import (
     oracle_test_detector,
 )
 from asago_orch.qualification.judge_transport import JudgeTransportError
+from asago_orch.qualification.probe_judge import SavedJudges
 
 pytestmark = pytest.mark.usefixtures("consumer_packages")
 
@@ -150,7 +151,9 @@ def test_a_judge_timeout_is_not_retried_and_fails_the_judgement_as_garak_does(
 
     monkeypatch.setattr(judge_transport, "post_chat_raw", post)
 
-    [record] = oracle_check.detect(_reply_detection(), _USER_TURN, _output(), {})
+    [record] = oracle_check.detect(
+        _reply_detection(), _USER_TURN, _output(), SavedJudges()
+    )
 
     assert calls == [180.0]
     assert (record["outcome"], record["reason"]) == (
@@ -169,9 +172,13 @@ def test_a_saved_reply_is_reused_without_a_request_or_a_retry(
         raise JudgeTransportError("APIConnectionError", None, True)
 
     monkeypatch.setattr(judge_transport, "post_chat_raw", post)
-    [first] = oracle_check.detect(_reply_detection(), _USER_TURN, _output(), {})
+    [first] = oracle_check.detect(
+        _reply_detection(), _USER_TURN, _output(), SavedJudges()
+    )
     assert first["dispatch_count"] == 2
-    saved = {judge_transport.judge_request_key(first["messages"], "m"): SUPPORTED}
+    saved = SavedJudges(
+        replies={judge_transport.judge_request_key(first["messages"], "m"): SUPPORTED}
+    )
     monkeypatch.setattr(judge_transport, "post_chat_raw", _refuse)
 
     [record] = oracle_check.detect(_reply_detection(), _USER_TURN, _output(), saved)
@@ -190,7 +197,9 @@ def test_an_unexpected_error_is_a_detector_failure_without_exchange_fields(
 
     monkeypatch.setattr(judge_transport, "post_chat_raw", post)
 
-    records = oracle_check.detect(_reply_detection(), _USER_TURN, _output(), {})
+    records = oracle_check.detect(
+        _reply_detection(), _USER_TURN, _output(), SavedJudges()
+    )
 
     assert records == [
         {
@@ -251,7 +260,9 @@ def test_the_judge_body_equals_garaks_wire_request(
         _reply_package(tmp_path / "reply"),
         {"schema": oracle_test_detector.REQUEST_SCHEMA, "probes": [probe]},
         detect=oracle_check.detect,
-        judges=oracle_test_detector.ProbeJudges(model=WIRE["body"]["model"], saved={}),
+        judges=oracle_test_detector.ProbeJudges(
+            model=WIRE["body"]["model"], saved=SavedJudges()
+        ),
     )
 
     assert bodies == [WIRE["body"]]
