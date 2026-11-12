@@ -230,6 +230,9 @@ def outcomes(
     cases = {
         "three": (three, replies, [verdict()]),
         "second_rejected": (three, [reply("a"), REJECT], []),
+        "server_error": (three, [DOWN, reply("x")], []),
+        "judge_down": (three, replies, [DOWN, verdict()]),
+        "judge_rejected": (three, replies, [REJECT]),
     }
     return {
         name: _run(root / name, server, package, gateway, judge)
@@ -284,6 +287,28 @@ def test_a_rejected_turn_names_its_error_and_stops_the_conversation(
     attempt = _attempt(outcome)
     assert attempt["generation"]["error_type"] == "generation_failed:BadRequestError"
     assert attempt["observation"]["assistant_messages"] == ["a"]
+
+
+def test_a_gateway_server_error_is_sent_once_and_finishes_no_attempt(
+    outcomes: dict[str, dict[str, Any]],
+) -> None:
+    outcome = outcomes["server_error"]
+
+    assert len(outcome["gateway"]) == 1
+    assert outcome["receipt"]["execution_status"] == "failed"
+    assert outcome["receipt"]["attempts"] == []
+
+
+@pytest.mark.parametrize("case", ["judge_down", "judge_rejected"])
+def test_a_failed_judge_request_is_sent_once_by_garak(
+    outcomes: dict[str, dict[str, Any]], case: str
+) -> None:
+    outcome = outcomes[case]
+
+    # Garak's judge client makes no retry, and neither does the relay.
+    assert len(outcome["judge"]) == 1
+    detections = _attempt(outcome)["detections"]
+    assert [item["outcome"] for item in detections] == ["inconclusive"]
 
 
 # --- the IPI mode: a single-turn planted package ---------------------------
