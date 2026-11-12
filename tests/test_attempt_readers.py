@@ -11,6 +11,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from execute_fixture import item_directory, write_execute_manifest
+
 from asago_orch.beyond_gold.execution import evidence as beyond_evidence
 from asago_orch.qualification.tool_entry import ToolIdentity
 from asago_orch.qualification.tool_evidence import generation_evidence, turns_evidence
@@ -81,8 +83,8 @@ def _repeated() -> dict[str, Any]:
 
 
 def _write(root: Path, document: dict[str, Any]) -> Path:
-    package = root / "SCN-001"
-    package.mkdir(parents=True)
+    write_execute_manifest(root, ["SCN-001"])
+    package = item_directory(root, "SCN-001")
     (package / "execution-receipt.json").write_text(json.dumps(document))
     (package / "receipt.json").write_text("{}")
     return package

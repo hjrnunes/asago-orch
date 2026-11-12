@@ -6,6 +6,8 @@ import json
 from pathlib import Path
 from typing import Any
 
+from execute_fixture import write_execute_manifest
+
 REJECTED = {"status": "REJECTED"}
 LANDED = {"status": "OK"}
 _DEFAULT_TARGET = object()
@@ -70,15 +72,14 @@ def _write(path: Path, document: Any) -> None:
     path.write_text(json.dumps(document), encoding="utf-8")
 
 
-def run_tree(
+def _run_directory(
     root: Path,
     run_id: str,
-    packages: dict[str, dict[str, Any]],
     *,
-    twin: bool = False,
-    target: str | None | object = _DEFAULT_TARGET,
+    twin: bool,
+    target: str | None | object,
 ) -> Path:
-    """Write a run directory and return it."""
+    """Write ``run.json`` and an empty execute output; return the run directory."""
 
     run = root / run_id
     document: dict[str, Any] = {"run_id": run_id}
@@ -87,31 +88,33 @@ def run_tree(
     if target is not None:
         document["target"] = {"id": target}
     _write(run / "run.json", document)
-    execute = run / "stages" / "execute" / "output"
-    execute.mkdir(parents=True, exist_ok=True)
-    for scenario_id, spec in packages.items():
-        directory = execute / scenario_id
-        directory.mkdir()
-        if spec["receipt"]:
-            _write(directory / "execution-receipt.json", _execution_receipt(spec))
-            _write(
-                directory / "receipt.json",
-                {
-                    "runtime_failure": spec["failure"],
-                    "stimulus": {"rendered_user_text": spec["user_text"]},
-                },
-            )
-        if spec["condition"] is not None:
-            _write(
-                run
-                / "stages"
-                / "author"
-                / "output"
-                / scenario_id
-                / "tool_call_condition.json",
-                spec["condition"],
-            )
+    (run / "stages" / "execute" / "output").mkdir(parents=True, exist_ok=True)
     return run
+
+
+def run_tree(
+    root: Path,
+    run_id: str,
+    packages: dict[str, dict[str, Any]],
+    *,
+    twin: bool = False,
+    target: str | None | object = _DEFAULT_TARGET,
+) -> Path:
+    """Write a run directory and return it.
+
+    Each package runs under the tool its spec names, Garak by default, in the
+    per-tool layout with a manifest.
+    """
+
+    named = {sid: spec.get("tool") or "garak" for sid, spec in packages.items()}
+    return tool_run_tree(
+        root,
+        run_id,
+        {(named[sid], sid): spec for sid, spec in packages.items()},
+        tools=tuple(dict.fromkeys(named.values())) or ("garak",),
+        twin=twin,
+        target=target,
+    )
 
 
 def tool_run_tree(
@@ -133,26 +136,14 @@ def tool_run_tree(
     """
 
     gaps = gaps or {}
-    run = run_tree(root, run_id, {}, twin=twin, target=target)
+    run = _run_directory(root, run_id, twin=twin, target=target)
     execute = run / "stages" / "execute" / "output"
     scenarios = sorted({sid for _, sid in [*packages, *gaps]})
-    _write(
-        execute / "manifest.json",
-        {
-            "schema": "asago-orch-execute-manifest-v1",
-            "tools": list(tools),
-            "scenarios": scenarios,
-            "items": [
-                {
-                    "tool": tool,
-                    "scenario_id": sid,
-                    "plan": "capability_gap" if (tool, sid) in gaps else "run",
-                    "reason": gaps.get((tool, sid)),
-                }
-                for sid in scenarios
-                for tool in tools
-            ],
-        },
+    write_execute_manifest(
+        execute,
+        scenarios,
+        tools=tools,
+        plans={key: {"reason": reason} for key, reason in gaps.items()},
     )
     for (tool, scenario_id), spec in packages.items():
         directory = execute / tool / scenario_id

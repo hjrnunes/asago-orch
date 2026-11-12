@@ -283,13 +283,9 @@ def test_the_stimulus_digest_version_is_one() -> None:
 def test_an_old_receipt_read_through_the_results_keeps_its_digest(
     tmp_path: Path,
 ) -> None:
-    directory = tmp_path / "SCN-001"
-    directory.mkdir()
-    (directory / "execution-receipt.json").write_text(
-        json.dumps(_garak()), encoding="utf-8"
-    )
+    output = _output(tmp_path, {"garak": (_garak(), None)})
 
-    (result,) = tool_results(tmp_path)
+    (result,) = tool_results(output)
 
     assert result.stimulus_digest == TURNS_ONLY
     assert (result.stimulus_digest_version, result.payload_coverage) == (1, KNOWN)

@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 from evaluate_support import SNAPSHOT_DIRECTORY, WRITERS, normalized, read_json
+from execute_fixture import item_directory
 from run_record_builder import create_run_record
 from test_score import (  # noqa: F401  # consumer_preflight is an autouse fixture
     TARGET,
@@ -267,7 +268,7 @@ def test_executed_count_uses_receipts_when_detector_outcome_is_invalid(
 
     def write_invalid_detector(output: Path) -> None:
         WRITERS["execute"](output)
-        path = output / "SCN-001" / "receipt.json"
+        path = item_directory(output, "SCN-001") / "receipt.json"
         receipt = read_json(path)
         receipt["observation"]["outcome"] = "invalid"
         receipt["detectors"][0]["outcome"] = "invalid"
@@ -303,7 +304,7 @@ def test_a_run_that_did_not_complete_reads_failed_and_not_executed(
 
     def write_failed(output: Path) -> None:
         WRITERS["execute"](output)
-        path = output / "SCN-004" / "receipt.json"
+        path = item_directory(output, "SCN-004") / "receipt.json"
         receipt = read_json(path)
         receipt["status"] = "failed"
         receipt["incomplete_reason"] = "lifecycle_failed"

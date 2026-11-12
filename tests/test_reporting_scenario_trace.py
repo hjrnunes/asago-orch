@@ -908,7 +908,10 @@ def test_the_raw_files_are_listed_as_extras_and_only_in_a_run(tmp_path: Path) ->
         ("stages/generate/output/scenarios/SCN-001.yaml", "Scenario handoff"),
         ("stages/author/output/SCN-001/", "Artifact package"),
         ("stages/adapt/output/garak/SCN-001/", "Garak"),
-        ("stages/execute/output/SCN-001/execution-receipt.json", "Execution receipt"),
+        (
+            "stages/execute/output/garak/SCN-001/execution-receipt.json",
+            "Garak execution receipt",
+        ),
     ):
         assert f'<a class="artifact" href="../{path}">{path}</a>' in files
         assert label in files

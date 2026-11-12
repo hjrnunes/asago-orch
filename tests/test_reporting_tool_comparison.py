@@ -346,7 +346,7 @@ def test_each_tools_receipt_link_points_at_its_own_directory(tmp_path: Path) -> 
     assert "stages/execute/output/SCN-001/" not in files
 
 
-def test_an_old_layout_run_keeps_its_receipt_link(tmp_path: Path) -> None:
+def test_a_single_tool_run_links_its_receipt_under_the_tool(tmp_path: Path) -> None:
     root = tmp_path / "run"
     inputs = write_component_tree(root, scenarios=4, with_execute=True)
     backbone = load_backbone(inputs)
@@ -356,7 +356,10 @@ def test_an_old_layout_run_keeps_its_receipt_link(tmp_path: Path) -> None:
         "files",
     )
 
-    assert 'href="../stages/execute/output/SCN-001/execution-receipt.json"' in files
+    assert (
+        'href="../stages/execute/output/garak/SCN-001/execution-receipt.json"' in files
+    )
+    assert "stages/execute/output/SCN-001/" not in files
 
 
 def test_no_view_shows_one_tools_verdict_as_a_disagreeing_scenarios(

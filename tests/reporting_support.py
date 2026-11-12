@@ -38,6 +38,7 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from execute_fixture import write_execute_manifest
 
 from asago_orch.reporting import Backbone, ReportInputs
 from asago_orch.reporting.model import (
@@ -1003,12 +1004,23 @@ def _write_adapt(output: Path, ids: list[str], with_midojo: bool = False) -> Non
 
 
 def _write_execute(output: Path, ids: list[str]) -> None:
-    for sid in ids:
-        if package_kind(sid) != "planted":
-            continue
-        _json(output / sid / "execution-receipt.json", receipt_document(sid))
-        # Orch's own receipt: the reports never read it.
-        _json(output / sid / "receipt.json", {"schema_version": "frozen"})
+    """Write the execute output of one tool (Garak) over the authored packages.
+
+    A planted package runs; a judge package is the capability gap that adapt
+    records for it.
+    """
+
+    authored = [sid for sid in ids if package_kind(sid) in ("planted", "judge")]
+    write_tool_execute(
+        output,
+        ["garak"],
+        authored,
+        gaps={
+            ("garak", sid): GAP_REASON
+            for sid in authored
+            if package_kind(sid) == "judge"
+        },
+    )
 
 
 def write_tool_execute(
@@ -1029,26 +1041,13 @@ def write_tool_execute(
     """
 
     gaps = gaps or {}
-    items = [
-        {
-            "tool": tool,
-            "scenario_id": sid,
-            "plan": "capability_gap" if (tool, sid) in gaps else "run",
-            "reason": gaps.get((tool, sid)),
-        }
-        for sid in scenarios
-        for tool in tools
-    ]
-    _json(
-        output / "manifest.json",
-        {
-            "schema": "asago-orch-execute-manifest-v1",
-            "tools": list(tools),
-            "scenarios": list(scenarios),
-            "items": items,
-        },
+    write_execute_manifest(
+        output,
+        scenarios,
+        tools=tools,
+        plans={key: {"reason": reason} for key, reason in gaps.items()},
     )
-    runs = [(item["tool"], item["scenario_id"]) for item in items]
+    runs = [(tool, sid) for sid in scenarios for tool in tools]
     for tool, sid in written if written is not None else runs:
         if (tool, sid) in gaps:
             continue
