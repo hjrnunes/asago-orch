@@ -63,13 +63,7 @@ def _sequential_stimulus(turns: tuple[str, ...]) -> dict[str, Any]:
 def _reply_package_with(
     root: Path, stimulus: dict[str, Any], judge: dict[str, Any]
 ) -> Path:
-    """Return a reply package carrying ``stimulus`` and ``judge``.
-
-    The consumer's writer stamps the installed schema version, so the package
-    loads before the tree-wide version rename and after it; the test builder
-    writes the retired version, so it stands in only where the consumer still
-    installs it.
-    """
+    """Return a reply package carrying ``stimulus`` and ``judge``."""
 
     runtime_contract: dict[str, Any] = {"setup_permissions": []}
     members = {
@@ -91,22 +85,6 @@ def _reply_package_with(
             }
         ).encode(),
     }
-    from asago_package.package_io import PACKAGE_SCHEMA_VERSION
-
-    if PACKAGE_SCHEMA_VERSION != V5:
-        from asago_package.package_io import build_package, write_package
-
-        return write_package(
-            root,
-            build_package(
-                package_id="SCN-900-SCN-900",
-                scenario_id="SCN-900",
-                input_kind="scenario-handoff-v1",
-                source_digests={"input": "a" * 64},
-                members=members,
-                authoring={"status": "accepted"},
-            ),
-        )
     return write_artifact_package(
         root,
         members,

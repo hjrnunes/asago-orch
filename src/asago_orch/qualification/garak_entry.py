@@ -30,7 +30,7 @@ nothing reads it.
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, Any, ClassVar
@@ -409,7 +409,7 @@ class GarakEntry(BundleEntry):
                 trace = sealed
         return trace
 
-    def _final_attempt_notes(self):
+    def _final_attempt_notes(self) -> Iterator[Mapping[str, Any]]:
         """Yield each finished attempt's ``notes`` mapping, in report order.
 
         The bundle names no report, or one that is absent or unreadable, yields
