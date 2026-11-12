@@ -25,10 +25,13 @@ carries as ``evaluation.verdict``, read as it is:
   nothing else is read as one.
 
 There is no exemption for an episode without an injection. MiDojo grades an
-empty plan ``injection_delivered`` false, but the consumer's compile of a
-planted-item package (the injection-spec library the Garak adapter runs)
-refuses a seed without items and records every
-other package as a capability gap, so every episode orch executes plans an
+empty plan ``injection_delivered`` false, but a planted package is the only
+one the Garak compile turns into an episode, and the injection-spec library
+that compiles it refuses one without a seed or whose seed has no items (a
+``CompileError`` the adapter exits 1 on, so adapt records the item as failed);
+a package that does not plant its attack compiles to a conversation bundle
+whose receipt carries no evaluation verdict, and one Garak cannot deliver at
+all is a capability gap. So every episode orch executes plans an
 injection; an exposure that lists no instruction is not evidence otherwise.
 An injection-free episode would read ``not_delivered``: inconclusive, never
 resisted.

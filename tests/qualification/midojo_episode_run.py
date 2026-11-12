@@ -76,8 +76,9 @@ GATEWAY_LOG = Path("runtime_state/gateway/service.log")
 TARGET_READY_SECONDS = 30.0
 
 # The marker stays ``midojo``: these tests run Garak's probe, which imports
-# MiDojo, so they need the pinned interpreter the setup script builds
-# (``tools.midojo``).
+# MiDojo inside the Garak interpreter, so they need the pinned Garak
+# interpreter (``scripts/setup-garak.sh``, which installs MiDojo from the
+# checkout ``scripts/setup-midojo.sh`` builds and ``tools.midojo`` pins).
 REQUIRES_MIDOJO = [
     pytest.mark.midojo,
     pytest.mark.skipif(
