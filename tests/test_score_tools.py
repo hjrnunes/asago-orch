@@ -111,7 +111,7 @@ def _lane(score: dict[str, Any]) -> dict[str, dict[str, Any]]:
     return {entry["scenario_id"]: entry for entry in score["execution_lane"]}
 
 
-def test_score_v3_lists_every_tool_of_the_execute_stage_per_package(
+def test_score_lists_every_tool_of_the_execute_stage_per_package(
     tmp_path: Path,
 ) -> None:
     outputs = _stage_outputs(tmp_path)
@@ -470,7 +470,7 @@ def test_score_recomputes_stale_evaluate_rows_for_a_tool_that_now_failed(
 # --- no tool executed -----------------------------------------------------------
 
 
-def test_score_v3_with_no_executed_item_reports_no_verdict_and_no_winner(
+def test_score_with_no_executed_item_reports_no_verdict_and_no_winner(
     tmp_path: Path,
 ) -> None:
     outputs = _stage_outputs(tmp_path)
@@ -508,7 +508,7 @@ def test_score_v3_with_no_executed_item_reports_no_verdict_and_no_winner(
     )
 
 
-def test_score_v3_without_execute_output_lists_no_tool(tmp_path: Path) -> None:
+def test_score_without_execute_output_lists_no_tool(tmp_path: Path) -> None:
     outputs = {**_stage_outputs(tmp_path), "execute": None}
 
     score = _score(tmp_path, outputs)
@@ -522,7 +522,7 @@ def test_score_v3_without_execute_output_lists_no_tool(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("packages", [0, 2])
-def test_the_execute_summary_v2_counts_a_run_where_nothing_executed(
+def test_the_execute_summary_counts_a_run_where_nothing_executed(
     packages: int,
 ) -> None:
     items = [

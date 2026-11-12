@@ -51,7 +51,7 @@ from midojo_episode_run import (
     plain_target,
 )
 from midojo_episode_run import package as planted_package
-from test_multi_turn import _TURNS, v4_package
+from test_multi_turn import _TURNS, live_package
 
 from asago_orch.qualification import delivery_checks
 from asago_orch.qualification.boundary.services import BoundaryServices
@@ -225,7 +225,7 @@ def outcomes(
     tmp_path_factory: pytest.TempPathFactory, server: str
 ) -> dict[str, dict[str, Any]]:
     root = tmp_path_factory.mktemp("real-garak")
-    three = v4_package(root / "three-package")
+    three = live_package(root / "three-package")
     replies = [reply("a"), reply("b"), reply("c")]
     cases = {
         "three": (three, replies, [verdict()]),

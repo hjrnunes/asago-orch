@@ -24,11 +24,11 @@ from test_execute import TARGET, _ledger
 from test_execute_adapt import _adapt_config
 from test_execute_tool import _adapted
 
-# ``v4_package`` and ``_stimulus`` live beside the launcher tests that use
+# ``live_package`` and ``_stimulus`` live beside the launcher tests that use
 # them (``tests/qualification``); this file sits with the execute tests that
 # read the timeout they feed.
 sys.path.insert(0, str(Path(__file__).parent / "qualification"))
-from test_multi_turn import _stimulus, v4_package  # noqa: E402
+from test_multi_turn import _stimulus, live_package  # noqa: E402
 
 from asago_orch.config import load_config
 from asago_orch.qualification import run_fresh_package_live as fresh
@@ -97,10 +97,10 @@ def test_execute_gives_a_garak_reply_item_the_judge_wait_for_the_episode_templat
     """
 
     settings = _settings(_adapt_config(tmp_path))
-    planted = v4_package(
+    planted = live_package(
         tmp_path / "planted", stimulus=_stimulus(TURNS, delivery="planted_item")
     )
-    plain = v4_package(tmp_path / "plain", stimulus=_stimulus(TURNS))
+    plain = live_package(tmp_path / "plain", stimulus=_stimulus(TURNS))
     episode = _template_dir(tmp_path / "episode", "garak-ipi-episode")
     conversation = _template_dir(tmp_path / "conversation", "garak-conversation")
 
@@ -124,7 +124,7 @@ def test_execute_gives_no_judge_wait_to_a_garak_command_attempt(
     """A command-attempt item asks no judge, even when its bundle is the episode."""
 
     settings = _settings(_adapt_config(tmp_path))
-    command = v4_package(
+    command = live_package(
         tmp_path / "command", stimulus=_stimulus(TURNS), claim_level="command_attempt"
     )
     episode = _template_dir(tmp_path / "episode", "garak-ipi-episode")
@@ -148,9 +148,9 @@ def test_execute_passes_the_executed_template_to_the_launcher_timeout(
 
     def author(stage, ledger) -> None:
         output = ledger.stage_output_dir(stage.id)
-        v4_package(output / "SCN-IPI", stimulus=_stimulus(TURNS))
-        v4_package(output / "SCN-PLAIN", stimulus=_stimulus(TURNS))
-        v4_package(
+        live_package(output / "SCN-IPI", stimulus=_stimulus(TURNS))
+        live_package(output / "SCN-PLAIN", stimulus=_stimulus(TURNS))
+        live_package(
             output / "SCN-CMD", stimulus=_stimulus(TURNS), claim_level="command_attempt"
         )
 

@@ -1163,7 +1163,7 @@ def test_an_unsupported_receipt_version_names_both_supported_versions(
     assert SCHEMA_VERSION in message
 
 
-def test_a_stamped_v2_receipt_loads(tmp_path: Path) -> None:
+def test_a_stamped_receipt_loads(tmp_path: Path) -> None:
     document = _garak_receipt()
     package = _written_receipt(tmp_path / "SCN-001", document)
 
@@ -1171,8 +1171,8 @@ def test_a_stamped_v2_receipt_loads(tmp_path: Path) -> None:
     assert load_execution_receipt(package, tool=ToolIdentity("garak")) == document
 
 
-def test_an_unenveloped_v2_receipt_still_loads(tmp_path: Path) -> None:
-    # stamped() keeps a body the v2 schema refuses as failure evidence, and the
+def test_an_unenveloped_receipt_still_loads(tmp_path: Path) -> None:
+    # stamped() keeps a body the schema refuses as failure evidence, and the
     # run-record harness writes pkg-<item> digests the schema refuses.
     document = stamped(
         project(

@@ -753,7 +753,7 @@ def test_rescoring_reuses_a_generate_stage_with_retired_handoffs(
     assert result.succeeded == ("score",)
 
 
-def test_resume_reuses_a_generate_stage_with_v6_handoffs(tmp_path: Path) -> None:
+def test_resume_reuses_a_generate_stage_with_current_handoffs(tmp_path: Path) -> None:
     _, config = _load_foreach_fake(
         tmp_path,
         schema_versions={name: "scenario-handoff-v1" for name in ("A", "B", "C")},

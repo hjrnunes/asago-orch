@@ -256,7 +256,7 @@ def _scenarios(tmp_path: Path, texts: dict[str, str]) -> Path:
         {"SCN-1.feature": "schema_version: scenario-handoff-v1\n"},
     ],
 )
-def test_a_generate_output_of_v6_or_unversioned_handoffs_may_be_reused(
+def test_a_generate_output_of_versioned_or_unversioned_handoffs_may_be_reused(
     tmp_path: Path, texts: dict[str, str]
 ) -> None:
     assert unreadable_handoffs(_scenarios(tmp_path, texts)) is None

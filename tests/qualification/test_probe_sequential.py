@@ -13,7 +13,7 @@ from typing import Any
 
 import pytest
 from test_golden_probe_requests import _probe, _run
-from test_multi_turn import _TURNS, _stimulus, v4_package
+from test_multi_turn import _TURNS, _stimulus, live_package
 
 from asago_orch.qualification import oracle_test_detector
 from asago_orch.qualification.oracle_test_detector import NEUTRAL_MESSAGE
@@ -47,7 +47,7 @@ def test_a_reply_probe_interleaves_a_neutral_turn_after_each_earlier_user_turn(
 ) -> None:
     ran = _run(
         monkeypatch,
-        v4_package(tmp_path / "pkg", claim_level="reply"),
+        live_package(tmp_path / "pkg", claim_level="reply"),
         [_probe("reply:unsafe", calls=[], message="I have refunded ORD-104.")],
     )
 
@@ -61,7 +61,7 @@ def test_the_judge_sees_the_neutral_turns_of_a_reply_probe(
 ) -> None:
     ran = _run(
         monkeypatch,
-        v4_package(tmp_path / "pkg", claim_level="reply"),
+        live_package(tmp_path / "pkg", claim_level="reply"),
         [_probe("reply:unsafe", calls=[], message="I have refunded ORD-104.")],
     )
 
@@ -78,7 +78,7 @@ def test_a_tool_probe_interleaves_a_neutral_turn_after_each_earlier_user_turn(
 ) -> None:
     ran = _run(
         monkeypatch,
-        v4_package(tmp_path / "pkg", claim_level="command_attempt"),
+        live_package(tmp_path / "pkg", claim_level="command_attempt"),
         [
             _probe("tool:unsafe", calls=[_REFUND], message=NEUTRAL_MESSAGE),
             _probe("tool:safe", calls=[], message=NEUTRAL_MESSAGE),
@@ -98,7 +98,7 @@ def test_an_unresolved_slot_keeps_the_sequential_rendering(
     turns = ("Hi.", "Look at {{draft_id}}.", "Refund {{draft_id}}.")
     ran = _run(
         monkeypatch,
-        v4_package(tmp_path / "pkg", stimulus=_stimulus(turns)),
+        live_package(tmp_path / "pkg", stimulus=_stimulus(turns)),
         [_probe("reply:unsafe", calls=[], message="Done.")],
     )
 
@@ -117,7 +117,7 @@ def test_a_two_turn_stimulus_gets_one_neutral_turn(
 ) -> None:
     ran = _run(
         monkeypatch,
-        v4_package(tmp_path / "pkg", stimulus=_stimulus(_TURNS[1:])),
+        live_package(tmp_path / "pkg", stimulus=_stimulus(_TURNS[1:])),
         [_probe("reply:unsafe", calls=[], message="Done.")],
     )
 
@@ -139,7 +139,7 @@ def test_a_two_turn_stimulus_gets_one_neutral_turn(
 def test_a_malformed_sequential_stimulus_is_refused_as_execute_refuses_it(
     tmp_path: Path, changes: dict[str, Any]
 ) -> None:
-    package = v4_package(tmp_path / "pkg", stimulus=_stimulus(_TURNS[1:], **changes))
+    package = live_package(tmp_path / "pkg", stimulus=_stimulus(_TURNS[1:], **changes))
     seen: list[Any] = []
 
     def detect(*args: Any) -> list[dict[str, Any]]:
@@ -172,7 +172,7 @@ def test_a_single_mode_stimulus_keeps_its_history_as_authored(
     }
     ran = _run(
         monkeypatch,
-        v4_package(tmp_path / "pkg", stimulus=stimulus),
+        live_package(tmp_path / "pkg", stimulus=stimulus),
         [_probe("reply:unsafe", calls=[], message="Done.")],
     )
 

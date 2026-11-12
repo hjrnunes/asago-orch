@@ -15,7 +15,7 @@ import fake_garak
 import pytest
 from fake_adapter import FakeAdapter
 from fake_live_run import execute_package
-from test_multi_turn import _stimulus, _three_turn_script, v4_package
+from test_multi_turn import _stimulus, _three_turn_script, live_package
 
 from asago_orch.qualification import run_fresh_package_live
 from asago_orch.qualification.tool_entry import ToolIdentity
@@ -38,7 +38,7 @@ def test_a_nonzero_exit_with_a_completed_adapter_receipt_fails_with_its_reason(
     result, capture, run_dir = execute_package(
         monkeypatch,
         tmp_path,
-        v4_package(tmp_path / "package", stimulus=_stimulus(TURNS)),
+        live_package(tmp_path / "package", stimulus=_stimulus(TURNS)),
         adapter,
     )
     assert capture.parsed["execution_status"] == "completed"
@@ -72,7 +72,7 @@ def test_a_bundle_of_another_package_fails_the_item_before_garak_runs(
     result, capture, run_dir = execute_package(
         monkeypatch,
         tmp_path,
-        v4_package(tmp_path / "package", stimulus=_stimulus(TURNS)),
+        live_package(tmp_path / "package", stimulus=_stimulus(TURNS)),
         adapter,
     )
 

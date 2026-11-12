@@ -22,7 +22,7 @@ from fake_live_run import execute_package
 from stage_doubles import FunctionStage
 from test_execute import TARGET as USE_CASE
 from test_execute import _author, _config, _ledger
-from test_multi_turn import _stimulus, v4_package
+from test_multi_turn import _stimulus, live_package
 
 from asago_orch.qualification import run_fresh_package_live
 from asago_orch.run import RunRunner
@@ -60,7 +60,7 @@ def _guarded_garak_run(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> Path:
     result, capture, run_dir = execute_package(
         monkeypatch,
         tmp_path,
-        v4_package(tmp_path / "package", stimulus=_stimulus(TURNS)),
+        live_package(tmp_path / "package", stimulus=_stimulus(TURNS)),
         adapter,
     )
     # The tool's own run completed; only the launcher's guard failed it.

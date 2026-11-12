@@ -351,7 +351,7 @@ def _two_tool_run(tmp_path: Path):
     return ledger
 
 
-def test_evaluate_v2_carries_each_tools_execution_and_the_comparison(
+def test_evaluate_carries_each_tools_execution_and_the_comparison(
     tmp_path: Path,
 ) -> None:
     ledger = _two_tool_run(tmp_path)
@@ -449,7 +449,7 @@ def test_current_findings_keeps_the_documents_own_package_list(
     assert (empty_rows, empty["packages"], empty["by_tool"]) == ([], 0, {})
 
 
-def test_an_evaluate_v2_document_with_mixed_digest_versions_loads(
+def test_an_evaluate_document_with_mixed_digest_versions_loads(
     tmp_path: Path,
 ) -> None:
     ledger = _two_tool_run(tmp_path)
@@ -500,7 +500,7 @@ def test_an_evaluate_v2_document_with_mixed_digest_versions_loads(
         ),
     ],
 )
-def test_an_evaluate_v2_document_that_breaks_its_schema_is_refused(
+def test_an_evaluate_document_that_breaks_its_schema_is_refused(
     tmp_path: Path, change, match: str
 ) -> None:
     ledger = _two_tool_run(tmp_path)
