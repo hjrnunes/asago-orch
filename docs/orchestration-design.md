@@ -395,9 +395,7 @@ no runtime contract, no endpoint, and no operation lists. Beside it, `tools-list
 a field inside a list of records, the list item property whose value is the
 record's id, copied into the contract only when stated), optional
 `delivery` and `limits`, and `operations` (`read_only`, `mutating`) for the
-tools whose annotations carry neither `readOnlyHint` nor `destructiveHint`. A
-pre-v3 spec may still name one `controller`, which the loader reads as a
-one-element `writable_by` list; a spec that states both is refused.
+tools whose annotations carry neither `readOnlyHint` nor `destructiveHint`.
 `readOnlyHint: true` classifies a tool read-only; any other hint classifies it
 mutating. The loader builds the target's `artifact-runtime-contract-v3` from
 the spec and `data/targets/shared/runtime-contract.json` with the consumer's
