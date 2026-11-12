@@ -34,7 +34,7 @@ when the use case has a gold set (`no_gold_set` otherwise). The default range
 and any range that spans `execute` leave it out; `--from execute` or
 `--to execute` fails before any stage runs, naming the use case and the
 reason. A stage that reads an unplanned stage runs without its output. A
-default tool whose compile needs a live target (MiDojo) is left out of a
+default tool whose compile needs a live target is left out of a
 declared use case's default tools, with a run note saying why; naming one
 with `--tool` is refused (see Targets).
 
@@ -76,18 +76,12 @@ consumer's adapter (`tools.<id>.adapter`, a bare name resolved beside the
 consumer interpreter) as `<adapter> compile <package> --out
 stages/adapt/output/<tool>/<SCN-ID>`, in directory-name order, with a per-item
 timeout (`item_timeout_s`, default 120 s). Exit 0 must leave `bundle.json`
-and the template files it names, or, for MiDojo, `episode.json`
-(the consumer's `asago-midojo-package-v1` envelope, whose `episode` member
-is MiDojo's v1 episode document), which names no verifier. MiDojo's compile
-reads the target's config: adapt copies its `target.yaml`, `tools-list.json`
+and the template files it names. The planted-item compile reads the target's
+config: adapt copies its `target.yaml`, `tools-list.json`
 and `runtime-spec.yaml` into `stages/adapt/compile-inputs/<tool>/<SCN-ID>`,
 outside `output/`, right before the compile, and passes that `target.yaml`
 as `--target`; the fingerprint holds the three files' digests. The compile
-also takes execute's `judge_turns` (`--judge-turns`), and a tool runtime the
-tool cannot run for the target (MiDojo's `openshell` for a target whose
-`runtime.openshell` block makes no OpenShell runtime) makes every package a
-capability gap without a compile; MiDojo's compile takes no runtime option,
-since orch gives the episode runner an openshell item's runtime. Exit 3 is a
+also takes execute's `judge_turns` (`--judge-turns`). Exit 3 is a
 capability gap: the tool cannot express the package. The adapter prints the
 gap record on stdout; adapt keeps it as `capability-gap.json` in the item's
 directory and records a `capability_gap` item. Any other exit, a missing
@@ -99,9 +93,7 @@ the reused adapt record names, else `default_tools` in the configuration; no
 tool is chosen on the run's behalf, and a configuration with an `adapt` stage
 and none of the three is a configuration error (`no tool selected: pass --tool
 or set default_tools`). The shipped `default_tools` is `[garak]`, so a run
-without `--tool` adapts and executes every package with Garak alone; pass
-`--tool midojo` to run MiDojo, which an OpenShell run requires because Garak's
-route has no OpenShell runtime. Known-vulnerable variants are ordinary second target
+without `--tool` adapts and executes every package with Garak alone. Known-vulnerable variants are ordinary second target
 ids; their endpoint commands and declaration paths live entirely in target
 configuration (see [Qualification](qualification.md#twin-targets)). The selection lands in
 `run.json` `tools`. Each tool's
@@ -151,8 +143,8 @@ scenario (`stages/execute/output/<SCN-ID>/`), and still reads; `docs/qualificati
 
 When `execute` reads `adapt` (the shipped configuration), it passes the
 launcher `--template stages/adapt/output/<tool>/<SCN-ID>`, and the launcher
-builds the item's run from that template (Garak's adapter instantiates it;
-MiDojo's episode is copied as compiled) instead of compiling the package
+builds the item's run from that template (Garak's adapter instantiates it)
+instead of compiling the package
 itself. The
 consumer, not orch, prepares the package for the run (its setup against the
 target, bindings, prerequisites and rendered stimulus): the Garak adapter's
@@ -349,7 +341,7 @@ argument values that orch does not read: discover passes it to the scanner as
 `--value-facts`, on a live and a declared target alike, and a target without
 it scans, fingerprints and records as before (`Target.discover_files` are the
 two files plus this one when present; `Target.declaration_files`, which the
-MiDojo compile stages, stay the two). Discover's fingerprint inputs carry
+planted-item compile stages, stay the two). Discover's fingerprint inputs carry
 `declarations` (each file's sha256 by name; a declared target's
 `declared_files` list it by path), `run.json`'s target record carries
 `declarations` (`repository` and `files`, each with `sha256` and `size`) and,
@@ -463,13 +455,13 @@ and author's `--target-observations`) are dropped with their values, and
 `run` and `plan` print, and `run.json` `notes` keep, that a scenario needing
 a target record cannot be authored without declared state. A declared
 use case's default tools leave out a tool whose adapt hooks register
-`needs_target` (MiDojo), and `run` and `plan` print, and `run.json` `notes`
+`needs_target`, and `run` and `plan` print, and `run.json` `notes`
 keep, `<tool> left out of the default tools: <reason>`; a default selection
 with nothing left, or such a tool named with `--tool`, is refused when the run
 is planned (`run.adapt.select_run_tools`). The shipped default (`[garak]`)
 leaves nothing out. A run that reuses adapt without
 `--tool` takes the reused adapt record's tools instead, with no note. Execute passes the target id as the launcher's `--target`,
-and adapt stages the target's config for MiDojo's `--target`. Score selects the gold set by the
+and adapt stages the target's config for the planted-item compile's `--target`. Score selects the gold set by the
 use-case id. `run.json` records `use_case` and `target`: each names its id, its
 root, and the digest of every input file under that root, so a shared file
 under `data/targets/shared/` appears under `target`. A declared target's

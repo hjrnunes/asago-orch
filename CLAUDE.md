@@ -20,8 +20,8 @@
 
 - **Pipeline run** — one run of the stages in order, recorded under `runs/<id>/` and never edited.
 - **Stage attempt** — one try of one stage inside a run; a retry adds an attempt and keeps the first.
-- **Injection spec** (`InjectionSpec`) — the test MiDojo compiles and runs; orch passes it through and never edits it.
-- **Driver** — the client that runs an injection spec: MiDojo's runner or the Garak route `garak.midojo.InjectionSpecProbe`.
+- **Injection spec** (`InjectionSpec`) — the compiled test the consumer writes from a planted package, in MiDojo's document shape; orch passes it through and never edits it.
+- **Driver** — the client that runs an injection spec: the Garak route `garak.midojo.InjectionSpecProbe`.
 - **Execution item** — one testing tool running one artifact package, with its own receipt.
 - **Execution receipt** (`execution-receipt-v2`, `execution-receipt.json`) — orch's record of a package's execution by a testing tool. Orch composes and writes `execution-receipt.json` from the launcher's `receipt.json` and the tool adapter's parsed evidence; every reader of execution evidence reads it.
 - **Oracle** — a package's rule for the unsafe outcome: a tool-call condition or a rubric judge.
