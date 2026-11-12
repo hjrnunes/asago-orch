@@ -15,7 +15,7 @@ import pytest
 import yaml
 from config_keys import CONFIG_KEYS
 from profiles_fixture import assert_refused_before_any_stage, missing_profiles_message
-from reporting_support import V2, coverage_document
+from reporting_support import coverage_document
 from run_record_builder import create_run_record
 from stage_doubles import FunctionStage
 from use_case_fixtures import write_use_case_with_target
@@ -384,13 +384,12 @@ def _write_generate(output: Path) -> None:
 def _write_generate_with_coverage(output: Path) -> None:
     """Write the generate output, plus what score.html needs to draw its map.
 
-    That is the policy coverage and scenario handoffs of the version the
-    backbone reads.
+    That is the policy coverage and scenario handoffs the backbone reads.
     """
 
     _write_generate(output)
     ids = ["SCN-001", "SCN-002", "SCN-003"]
-    _write_json(output / "policy-coverage.json", coverage_document(V2, ids))
+    _write_json(output / "policy-coverage.json", coverage_document(ids))
     for scenario_id in ids:
         path = output / "scenarios" / f"{scenario_id}.yaml"
         path.write_text(

@@ -8,8 +8,7 @@ scenario table and the harm cards land on it. Its parts run in this order:
    governing rule beside the failure criterion;
 2. the narrative;
 3. the Gherkin;
-4. the attack tree: the scenario's branch of each hazard's tree (in a run
-   without hazards, of each Attack Flow file that holds the scenario);
+4. the attack tree: the scenario's branch of each hazard's tree;
 5. the package, or the author stage's outcome when it made none;
 6. the tool bundles, one panel per tool and a note per capability gap;
 7. the validation: execution on the safe target and the twin pairing, one row
@@ -179,63 +178,22 @@ def _branch(
     )
 
 
-def _file_branches(
-    scenario: Scenario, backbone: Backbone, results: RunResults | None
-) -> list[tuple[str, Markup, bool]]:
-    """Return the scenario's branch in each Attack Flow file that holds it.
-
-    A run without hazards cannot say which file is the scenario's, so every
-    file is searched, in natural order of the hazard id it is named after. A
-    file that cannot be read holds no branch; when no file holds one, a note
-    says so.
-    """
-
-    sid = scenario.scenario_id
-    marks = result_marks(results)
-    found: list[tuple[str, Markup, bool]] = []
-    unreadable = False
-    for key in sorted(backbone.attack_flows, key=natural_key):
-        try:
-            branch = scenario_branch(
-                flow_tree(backbone.attack_flows[key], tags=marks), sid
-            )
-        except ReportError:
-            unreadable = True
-            continue
-        if branch is not None:
-            label = f"Attack tree of {sid} in the Attack Flow file {key}.json"
-            found.append((key, *_draw_branch(branch, sid, key, label)))
-    if found:
-        return found
-    readable = " that could be read" if unreadable else ""
-    return [
-        ("", _note(f"{sid} is in no Attack Flow file of this run{readable}."), False)
-    ]
-
-
 def _attack_tree(
     scenario: Scenario, backbone: Backbone, results: RunResults | None
 ) -> Markup:
     """Return the scenario's branch of the attack tree of each of its hazards.
 
     A scenario under several hazards gets one branch per hazard, each led by
-    the hazard's id. A run without hazards searches its Attack Flow files
-    instead and draws the branch of each file that holds the scenario, each led
-    by the file's hazard id when there are several. A scenario under no hazard,
-    in a run with no file to search, has no part. With results, a drawn branch
-    carries marks, so the label that marks results as preliminary leads.
+    the hazard's id. A scenario under no hazard has no part. With results, a
+    drawn branch carries marks, so the label that marks results as preliminary
+    leads.
     """
 
-    if backbone.has_hazards:
-        _harms, hazards = placements(backbone)(scenario.scenario_id)
-        entries = [
-            (hazard.hazard_id, *_branch(scenario, hazard, backbone, results))
-            for hazard in hazards
-        ]
-    elif backbone.attack_flows:
-        entries = _file_branches(scenario, backbone, results)
-    else:
-        entries = []
+    _harms, hazards = placements(backbone)(scenario.scenario_id)
+    entries = [
+        (hazard.hazard_id, *_branch(scenario, hazard, backbone, results))
+        for hazard in hazards
+    ]
     parts = []
     if results is not None and any(drawn for _key, _markup, drawn in entries):
         parts.append(_note(RESULTS_LABEL))
@@ -391,9 +349,8 @@ def _lineage(scenario: Scenario, backbone: Backbone) -> Markup:
     steps: list[tuple[str, Markup]] = [
         ("Policy risk", _risks(backbone, harms)),
         ("Harm", _harm_lines(harms)),
+        ("Hazard", _hazard_lines(hazards)),
     ]
-    if backbone.has_hazards:
-        steps.append(("Hazard", _hazard_lines(hazards)))
     if (action := _control_action(scenario.handoff)) is not None:
         steps.append(("Unsafe control action", action))
     return kit.join([kit.chain(steps), _rule_beside_criterion(scenario.handoff)])

@@ -41,8 +41,7 @@ import yaml
 
 from asago_orch.reporting import Backbone, ReportInputs
 from asago_orch.reporting.model import (
-    POLICY_COVERAGE_V1,
-    POLICY_COVERAGE_V2,
+    COVERAGE_VERSION,
     Bundle,
     Harm,
     Hazard,
@@ -51,14 +50,11 @@ from asago_orch.reporting.model import (
     Scenario,
 )
 from asago_orch.reporting.results import (
-    UNNAMED_TOOL,
     AttemptResult,
     ExecutionResult,
     ScenarioResult,
 )
 
-V1 = "policy-coverage-v1"
-V2 = "policy-coverage-v2"
 REPO = Path(__file__).resolve().parents[1]
 ATTACK_FLOW_CASE = (
     REPO / "contracts" / "attack-flow" / "attack-flow-2.0.0" / "valid" / "hazard.json"
@@ -132,7 +128,6 @@ def package_kind(scenario_id: str) -> str:
 def write_component_tree(
     root: Path,
     *,
-    coverage_version: str = V2,
     scenarios: int = 3,
     with_attack_flow: bool = True,
     with_author: bool = True,
@@ -144,7 +139,7 @@ def write_component_tree(
 
     ids = scenario_ids(scenarios)
     stages = root / "stages"
-    _write_generate(stages / "generate" / "output", coverage_version, ids)
+    _write_generate(stages / "generate" / "output", ids)
     if with_attack_flow:
         _write_attack_flows(stages / "generate" / "output" / "report", ids)
     if with_author:
@@ -159,8 +154,8 @@ def write_component_tree(
     return ReportInputs.from_run(root)
 
 
-def coverage_document(version: str, ids: list[str]) -> dict[str, Any]:
-    """Return a policy-coverage document of *version* for scenarios *ids*."""
+def coverage_document(ids: list[str]) -> dict[str, Any]:
+    """Return a policy-coverage document for scenarios *ids*."""
 
     odd = [sid for sid in ids if hazard_of(sid) == "H-1"]
     even = [sid for sid in ids if hazard_of(sid) == "H-2"]
@@ -261,7 +256,7 @@ def coverage_document(version: str, ids: list[str]) -> dict[str, Any]:
         },
     ]
     document: dict[str, Any] = {
-        "schema_version": version,
+        "schema_version": COVERAGE_VERSION,
         "policy": {
             "risk_extraction": "risk-extraction.json",
             "digest": "0" * 64,
@@ -274,19 +269,6 @@ def coverage_document(version: str, ids: list[str]) -> dict[str, Any]:
         "hazards": hazards,
         "risks": risks,
     }
-    if version == V1:
-        del document["hazards"]
-        for harm in harms:
-            del harm["hazard_ids"]
-        # Version 1 predates the 2026 schemes and names only the 2025 OWASP one.
-        for risk in risks:
-            for tag in risk["tags"]:
-                if tag["scheme"] == "owasp-llm-2026":
-                    tag.update(
-                        scheme="owasp-llm-2.0",
-                        id="llm092025-misinformation",
-                        label="OWASP LLM09 Misinformation",
-                    )
     return document
 
 
@@ -365,8 +347,8 @@ def handoff_document(scenario_id: str) -> dict[str, Any]:
     }
 
 
-def _write_generate(output: Path, version: str, ids: list[str]) -> None:
-    _json(output / "policy-coverage.json", coverage_document(version, ids))
+def _write_generate(output: Path, ids: list[str]) -> None:
+    _json(output / "policy-coverage.json", coverage_document(ids))
     scenarios = output / "scenarios"
     for sid in ids:
         document = handoff_document(sid)
@@ -1212,18 +1194,15 @@ def scenario_result(
     outcome: str | None = "not_detected",
     violation: str | None = None,
     *,
-    tool: str | None = None,
+    tool: str = "garak",
     comparison: str | None = None,
     **options: Any,
 ) -> ScenarioResult:
-    """Return a scenario one tool ran (see ``tool_execution``).
-
-    *tool* None keys the execution as a version 1 row that names no tool.
-    """
+    """Return a scenario one tool ran (see ``tool_execution``)."""
 
     execution = tool_execution(outcome, violation, **options)
     return ScenarioResult(
-        executions={UNNAMED_TOOL if tool is None else tool: execution},
+        executions={tool: execution},
         comparison=comparison,
     )
 
@@ -1332,7 +1311,7 @@ def make_package(scenario_id: str) -> Package:
 def make_backbone(
     *,
     harms: Sequence[Harm] = (),
-    hazards: Sequence[Hazard] | None = None,
+    hazards: Sequence[Hazard] = (),
     risks: Sequence[Risk] = (),
     scenarios: Sequence[str] = (),
     kinds: Mapping[str, str] | None = None,
@@ -1340,7 +1319,7 @@ def make_backbone(
     tools: Mapping[str, Sequence[str]] | None = None,
     entry_count: int | None = None,
 ) -> Backbone:
-    """Return a backbone; *hazards* None means coverage without hazards.
+    """Return a backbone.
 
     *kinds* maps a scenario id to its kind (default ``adversarial``), *packaged*
     lists the scenarios that have an artifact package and *tools* maps a
@@ -1349,7 +1328,7 @@ def make_backbone(
 
     kinds = kinds or {}
     return Backbone(
-        coverage_version=POLICY_COVERAGE_V1 if hazards is None else POLICY_COVERAGE_V2,
+        coverage_version=COVERAGE_VERSION,
         entry_count=len(risks) if entry_count is None else entry_count,
         risk_count=len(risks),
         risks=tuple(risks),

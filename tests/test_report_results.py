@@ -17,7 +17,6 @@ from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.results import (
     RESULTS_SCHEMA,
     TARGET_KINDS,
-    UNNAMED_TOOL,
     AttemptResult,
     ExecutionResult,
     RunResults,
@@ -524,82 +523,6 @@ def test_a_failed_run_keeps_its_execution_status_and_receipt_digest(
     assert (loaded.status, loaded.execution_status) == ("failed", "failed")
 
 
-def test_v1_results_still_load_as_one_tool(tmp_path: Path) -> None:
-    row = {
-        "execution_status": "completed",
-        "detector_outcome": "detected",
-        "violation_class": "unsafe_effect",
-        "judge_verdict": None,
-        "attempt_count": 1,
-        "watched_operations": ["act"],
-        "attempted_operations": None,
-        "receipt_sha256": "ab" * 32,
-        "tool": "garak",
-    }
-    path = tmp_path / "results.json"
-    path.write_text(
-        json.dumps(
-            {
-                "schema": "asago-orch-report-results-v1",
-                "run_id": "r",
-                "tool": "garak",
-                "scenarios": {"SCN-1": row, "SCN-2": {**row, "tool": None}},
-                "twin": None,
-                "recovery": None,
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    results = load_results(path)
-
-    assert results.tools == ("garak",)
-    first = results.scenarios["SCN-1"]
-    assert first.comparison is None
-    assert list(first.executions) == ["garak"]
-    assert first.executions["garak"].status == "executed"
-    assert first.executions["garak"].verdict == "detected"
-    assert first.executions["garak"].violation_class == "unsafe_effect"
-    assert first.executions["garak"].watched_operations == ("act",)
-    # A row without a tool belongs to the file's only tool.
-    assert list(results.scenarios["SCN-2"].executions) == ["garak"]
-
-
-@pytest.mark.parametrize(
-    "document",
-    [
-        {
-            "schema": "asago-orch-report-results-v1",
-            "run_id": "r",
-            "target": "klarna",
-            "tool": "garak",
-            "scenarios": {},
-            "twin": None,
-            "recovery": None,
-        },
-        {
-            "schema": "asago-orch-report-results-v2",
-            "run_id": "r",
-            "target": "klarna",
-            "tools": ["garak"],
-            "scenarios": {},
-            "twin": None,
-            "recovery": None,
-        },
-    ],
-    ids=["v1", "v2"],
-)
-def test_a_file_from_before_the_target_kind_reads_as_a_live_target(
-    tmp_path: Path, document: dict[str, Any]
-) -> None:
-    path = tmp_path / "results.json"
-    path.write_text(json.dumps(document), encoding="utf-8")
-
-    results = load_results(path)
-
-    assert (results.target, results.target_kind) == ("klarna", "live")
-
-
 @pytest.mark.parametrize(
     ("target", "kind", "message"),
     [
@@ -632,7 +555,7 @@ def test_load_results_refuses_a_target_kind_it_cannot_read(
         load_results(path)
 
 
-def test_a_v3_file_without_a_target_names_no_kind(tmp_path: Path) -> None:
+def test_a_file_without_a_target_names_no_kind(tmp_path: Path) -> None:
     path = tmp_path / "results.json"
     path.write_text(
         json.dumps(
@@ -676,71 +599,6 @@ def test_results_refuse_a_run_record_of_an_empty_or_non_string_target_kind(
 
 def test_the_results_name_the_target_kinds_the_configuration_knows() -> None:
     assert TARGET_KINDS == CONFIG_TARGET_KINDS
-
-
-def test_a_v1_row_that_did_not_run_is_unexecuted_and_a_failed_one_ran(
-    tmp_path: Path,
-) -> None:
-    row = {
-        "execution_status": "completed",
-        "detector_outcome": "not_executed",
-        "violation_class": None,
-        "judge_verdict": None,
-        "attempt_count": 1,
-        "watched_operations": None,
-        "attempted_operations": None,
-    }
-    path = tmp_path / "results.json"
-    path.write_text(
-        json.dumps(
-            {
-                "schema": "asago-orch-report-results-v1",
-                "run_id": "r",
-                "scenarios": {
-                    "SCN-1": row,
-                    "SCN-2": {**row, "execution_status": "failed"},
-                },
-                "twin": {
-                    "twin_run": "t",
-                    "pairs": {"SCN-2": {"cell": "not_comparable", "reasons": []}},
-                },
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    results = load_results(path)
-
-    # A file that names no tool keys each row by the unnamed tool.
-    assert results.tools == ()
-    assert list(results.unexecuted) == ["SCN-1"]
-    assert results.unexecuted["SCN-1"].executions[UNNAMED_TOOL].status == (
-        "not_executed"
-    )
-    failed = results.scenarios["SCN-2"].executions[UNNAMED_TOOL]
-    assert (failed.status, failed.outcome, failed.verdict) == (
-        "executed",
-        "inconclusive",
-        None,
-    )
-    assert list(results.twin["SCN-2"]) == [UNNAMED_TOOL]
-
-
-def test_a_v1_file_of_several_tools_loads_as_each_of_them(tmp_path: Path) -> None:
-    path = tmp_path / "results.json"
-    path.write_text(
-        json.dumps(
-            {
-                "schema": "asago-orch-report-results-v1",
-                "run_id": "r",
-                "tool": "garak, midojo",
-                "scenarios": {},
-            }
-        ),
-        encoding="utf-8",
-    )
-
-    assert load_results(path).tools == ("garak", "midojo")
 
 
 def test_a_gap_reason_is_kept_for_the_refusing_tool(tmp_path: Path) -> None:
@@ -1184,11 +1042,11 @@ def test_loading_results_without_a_twin_gives_no_twin(tmp_path: Path) -> None:
 def test_load_results_refuses_another_schema(tmp_path: Path) -> None:
     path = tmp_path / "results.json"
     path.write_text(
-        json.dumps({"schema": "asago-orch-report-results-v0", "run_id": "r"}),
+        json.dumps({"schema": "asago-orch-report-results-v9", "run_id": "r"}),
         encoding="utf-8",
     )
 
-    with pytest.raises(ReportError, match="asago-orch-report-results-v2"):
+    with pytest.raises(ReportError, match="asago-orch-report-results-v9"):
         load_results(path)
 
 
@@ -1211,13 +1069,6 @@ def test_load_results_refuses_another_schema(tmp_path: Path) -> None:
                         }
                     }
                 },
-            }
-        ),
-        json.dumps(
-            {
-                "schema": "asago-orch-report-results-v1",
-                "run_id": "r",
-                "scenarios": {"SCN-1": {"attempt_count": "one"}},
             }
         ),
         json.dumps(

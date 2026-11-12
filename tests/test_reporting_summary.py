@@ -904,15 +904,8 @@ def test_the_summary_with_results_fits_its_budget_at_a_hundred_tests(
     kit.check_offline(page)
 
 
-@pytest.mark.parametrize(
-    "coverage_version", ["policy-coverage-v1", "policy-coverage-v2"]
-)
-def test_the_summary_renders_for_both_coverage_versions(
-    tmp_path: Path, coverage_version: str
-) -> None:
-    backbone = load_backbone(
-        write_component_tree(tmp_path / "run-1", coverage_version=coverage_version)
-    )
+def test_the_summary_renders_its_sections(tmp_path: Path) -> None:
+    backbone = load_backbone(write_component_tree(tmp_path / "run-1"))
 
     page = render_summary(backbone, None, identity=[])
 

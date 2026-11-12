@@ -17,8 +17,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
-POLICY_COVERAGE_V1 = "policy-coverage-v1"
-POLICY_COVERAGE_V2 = "policy-coverage-v2"
+COVERAGE_VERSION = "policy-coverage-v2"
 _UNSAFE_NAME = re.compile(r"[^A-Za-z0-9_.-]")
 
 
@@ -47,7 +46,7 @@ class Risk:
 
 @dataclass(frozen=True)
 class Harm:
-    """A loss. *hazard_ids* is empty for policy-coverage v1."""
+    """A loss. *hazard_ids* names the hazards that lead to it."""
 
     loss_id: str
     title: str
@@ -232,12 +231,6 @@ class Backbone:
     stage_summaries: Mapping[str, Mapping[str, Any]] = field(default_factory=dict)
     unreadable: tuple[str, ...] = ()
     model_spend: tuple[ModelSpend, ...] = ()
-
-    @property
-    def has_hazards(self) -> bool:
-        """Whether the coverage names hazards (policy-coverage v2)."""
-
-        return self.coverage_version == POLICY_COVERAGE_V2
 
     @property
     def tools(self) -> tuple[str, ...]:

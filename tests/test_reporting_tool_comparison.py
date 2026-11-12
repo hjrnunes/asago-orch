@@ -65,7 +65,7 @@ def _unknown_payloads(document: dict[str, Any]) -> None:
     """Make MiDojo's receipt one whose planted payloads are unknown."""
 
     _detected(document)
-    document["episode"] = {"evidence_status": {"function_calls": "incomplete"}}
+    document["evaluation"] = {"evidence_status": {"function_calls": "incomplete"}}
 
 
 def _run(

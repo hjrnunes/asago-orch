@@ -23,8 +23,6 @@ import pytest
 import yaml
 from asago_report_kit import FootingError
 from reporting_support import (
-    V1,
-    V2,
     make_backbone,
     make_harm,
     make_hazard,
@@ -42,7 +40,7 @@ from asago_orch.reporting import (
 )
 from asago_orch.reporting.engineering import render_engineering
 from asago_orch.reporting.model import (
-    POLICY_COVERAGE_V2,
+    COVERAGE_VERSION,
     AuthoringItem,
     Bundle,
     CapabilityGap,
@@ -52,7 +50,7 @@ from asago_orch.reporting.model import (
     Risk,
     Scenario,
 )
-from asago_orch.reporting.results import UNNAMED_TOOL, ScenarioResult, TwinPair
+from asago_orch.reporting.results import ScenarioResult, TwinPair
 from asago_orch.reporting.styles import PAGE_CSS
 from asago_orch.reporting.views.funnels import (
     risk_funnel,
@@ -89,7 +87,7 @@ def _tree(tmp_path: Path, **options: Any) -> Backbone:
 
 
 def _result(
-    outcome: str | None = "not_detected", tool: str | None = None
+    outcome: str | None = "not_detected", tool: str = "garak"
 ) -> ScenarioResult:
     return scenario_result(outcome, tool=tool)
 
@@ -107,8 +105,7 @@ def _results(
         twin=None
         if twin is None
         else {
-            sid: {UNNAMED_TOOL: TwinPair(cell, (), None, None)}
-            for sid, cell in twin.items()
+            sid: {"garak": TwinPair(cell, (), None, None)} for sid, cell in twin.items()
         },
         recovery=None,
     )
@@ -160,7 +157,7 @@ def _bare(**changes: Any) -> Backbone:
     """Return a backbone of nothing, with *changes* applied."""
 
     empty = Backbone(
-        coverage_version=POLICY_COVERAGE_V2,
+        coverage_version=COVERAGE_VERSION,
         entry_count=0,
         risk_count=0,
         risks=(),
@@ -187,11 +184,8 @@ def _set_deduplication(inputs: ReportInputs, scenario_id: str, status: str) -> N
 # --- the policy-risk funnel ---------------------------------------------------------
 
 
-@pytest.mark.parametrize("version", [V1, V2])
-def test_the_risk_funnel_foots_and_names_each_drop(
-    tmp_path: Path, version: str
-) -> None:
-    backbone = _tree(tmp_path, coverage_version=version)
+def test_the_risk_funnel_foots_and_names_each_drop(tmp_path: Path) -> None:
+    backbone = _tree(tmp_path)
 
     funnel = risk_funnel(backbone)
 
@@ -447,28 +441,6 @@ def test_each_tools_funnel_counts_only_what_that_tool_ran(tmp_path: Path) -> Non
     assert _values(page, "everyday-midojo")["executed.out"] == 1
     for key in ("attack-garak", "everyday-garak"):
         assert not [k for k in _values(page, key) if k.startswith("executed.")]
-
-
-def test_rows_that_name_no_tool_belong_to_a_single_tool_run_only(
-    tmp_path: Path,
-) -> None:
-    backbone = _two_tools(tmp_path)
-    legacy = {"SCN-001": "detected", "SCN-002": "not_detected"}
-
-    both = scenario_funnel(
-        backbone, dataclasses.replace(_results(legacy), tools=("garak", "midojo"))
-    )
-    midojo = scenario_funnel(
-        backbone, dataclasses.replace(_results(legacy), tools=("midojo",))
-    )
-
-    # With several tools and rows that name none, nothing says who ran them.
-    assert ".executed." not in "".join(_metrics(both))
-    # A run that names its one tool owns its unnamed rows.
-    assert _values(midojo, "attack-midojo")["executed.out"] == 1
-    assert ".executed." not in "".join(
-        k for k in _metrics(midojo) if k.startswith("attack-garak")
-    )
 
 
 def test_a_file_that_exists_but_cannot_be_read_is_named_not_dropped(
@@ -988,20 +960,6 @@ def test_a_scenario_under_no_hazard_has_no_harm_either() -> None:
     assert "No harm" in table and "No hazard" in table
 
 
-def test_a_run_without_hazards_has_no_hazard_column_and_harms_list_their_tests(
-    tmp_path: Path,
-) -> None:
-    backbone = _tree(tmp_path, coverage_version=V1)
-
-    table = scenario_table(backbone, None)
-
-    assert "Hazard" not in _headers(table)
-    assert _headers(table)[:3] == ["Id", "Kind", "Harm"]
-    rows = dict(re.findall(r'<tr id="row-(SCN-\d+)"[^>]*>(.*?)</tr>', table, re.S))
-    assert "L-1</span> Customers lose money" in rows["SCN-001"]
-    assert "L-2</span> No human handover" in rows["SCN-002"]
-
-
 def test_the_tools_column_shows_the_tools_that_adapted_and_the_gaps(
     tmp_path: Path,
 ) -> None:
@@ -1332,11 +1290,6 @@ def test_every_link_on_the_engineering_page_has_exactly_one_target(
             Harm("L-9", "Harm L-9", "", "risk_card", (), (), ("H-1",)),
         ),
     )
-    v1 = load_backbone(
-        write_component_tree(
-            tmp_path / "run-v1", coverage_version=V1, scenarios=6, with_execute=True
-        )
-    )
     pages = {
         "run tree": render_engineering(backbone, None, identity=[], run=run),
         "run tree with results": render_engineering(
@@ -1345,7 +1298,6 @@ def test_every_link_on_the_engineering_page_has_exactly_one_target(
         "hazard under two harms": render_engineering(
             shared, results, identity=[], run=None
         ),
-        "v1 with trees": render_engineering(v1, None, identity=[], run=None),
         "odd ids": render_engineering(_odd_ids_backbone(), None, identity=[], run=None),
     }
 
@@ -1360,7 +1312,6 @@ def test_every_link_on_the_engineering_page_has_exactly_one_target(
     # The map's policy risks have no index on this page, so they link nowhere.
     for page in pages.values():
         assert 'href="#risk-' not in page
-    assert 'href="#attack-trees"' in pages["v1 with trees"]
     assert 'href="#attack-hazard-H-1"' in pages["hazard under two harms"]
 
 

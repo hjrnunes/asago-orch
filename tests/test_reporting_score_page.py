@@ -758,18 +758,6 @@ def test_the_map_reads_harms_hazards_scenarios_then_gold_cases() -> None:
     assert ("H-1 Description of H-1", "SCN-001", "neutral") in links
 
 
-def test_a_run_without_hazards_joins_harms_to_scenarios() -> None:
-    backbone = make_backbone(
-        harms=[make_harm("L-1", scenarios=["SCN-001", "SCN-002"])],
-        scenarios=scenario_ids(2),
-    )
-
-    drawing = gold_map(_gold(_recovered("G1", "SCN-002")), backbone)
-
-    assert _columns(drawing) == ["Harms", "Scenarios", "Gold cases"]
-    assert ("L-1 Title of L-1", "SCN-002", "neutral") in _map_links(drawing)
-
-
 def test_a_gold_scenario_the_backbone_does_not_place_still_gets_a_node() -> None:
     score = _gold(_recovered("G1", "SCN-001", "SCN-099"))
 

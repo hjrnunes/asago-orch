@@ -8,7 +8,7 @@ from pathlib import Path
 
 import asago_report_kit as kit
 import pytest
-from reporting_support import V1, V2, write_component_tree
+from reporting_support import write_component_tree
 
 import asago_orch.reporting.render as render
 from asago_orch.reporting import ReportError, ReportInputs, load_backbone, load_results
@@ -236,13 +236,10 @@ LAYERS = ("author", "adapt", "execute", "results", "attack_flow")
 COMBINATIONS = list(itertools.product((True, False), repeat=len(LAYERS)))
 
 
-def _tree(
-    tmp_path: Path, present: dict[str, bool], coverage_version: str = V2
-) -> ReportInputs:
+def _tree(tmp_path: Path, present: dict[str, bool]) -> ReportInputs:
     root = tmp_path / "run-1"
     write_component_tree(
         root,
-        coverage_version=coverage_version,
         with_author=present["author"],
         with_adapt=present["adapt"],
         with_execute=present["execute"],
@@ -285,34 +282,6 @@ def test_both_pages_render_for_every_combination_of_missing_optional_inputs(
     # The summary notes the layers it shows: not execution, results or the trees.
     assert _layers(summary) == absent & {"author", "adapt"}
     assert not PIPELINE_TERMS.search(_main(summary))
-
-
-@pytest.mark.parametrize(
-    "flags",
-    [(True,) * len(LAYERS), (False,) * (len(LAYERS) - 1) + (True,)],
-    ids=["v1+all", "v1+attack_flow"],
-)
-def test_a_v1_run_with_attack_flow_files_renders_its_trees_in_every_case(
-    tmp_path: Path, flags: tuple[bool, ...]
-) -> None:
-    present = dict(zip(LAYERS, flags, strict=True))
-    inputs = _tree(tmp_path, present, coverage_version=V1)
-
-    result = render_reports(inputs, tmp_path / "out")
-
-    assert result.warnings == ()
-    summary, engineering = (path.read_text(encoding="utf-8") for path in result.written)
-    absent = {layer.replace("_", "-") for layer in LAYERS if not present[layer]}
-    assert _layers(engineering) == absent
-    assert _layers(summary) == absent & {"author", "adapt"}
-    # The coverage predates hazards: the trees sit in their own section.
-    assert '<section id="attack-trees">' in engineering
-    assert engineering.count('<figure class="dg" id="tree-') == 2
-    assert '<section id="attack-trees">' not in summary
-    assert '<figure class="dg"' not in summary
-    assert not PIPELINE_TERMS.search(_main(summary))
-    for page in (summary, engineering):
-        kit.check_offline(page)
 
 
 def test_the_missing_layer_notes_say_what_the_page_lacks(tmp_path: Path) -> None:

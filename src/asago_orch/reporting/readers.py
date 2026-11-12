@@ -26,8 +26,7 @@ import yaml
 
 from asago_orch.reporting.errors import ReportError
 from asago_orch.reporting.model import (
-    POLICY_COVERAGE_V1,
-    POLICY_COVERAGE_V2,
+    COVERAGE_VERSION,
     AuthoringItem,
     Bundle,
     CapabilityGap,
@@ -42,7 +41,7 @@ from asago_orch.reporting.model import (
 )
 
 COVERAGE_FILE = "policy-coverage.json"
-COVERAGE_VERSIONS = (POLICY_COVERAGE_V1, POLICY_COVERAGE_V2)
+COVERAGE_VERSIONS = (COVERAGE_VERSION,)
 HANDOFF_NUMBER = 6
 HANDOFF_VERSION = f"scenario-handoff-v{HANDOFF_NUMBER}"
 PACKAGE_MANIFEST = "manifest.json"
@@ -97,7 +96,7 @@ class Coverage:
 
 
 def read_coverage(generate: Path) -> Coverage:
-    """Read ``policy-coverage.json`` (v1 or v2) from the generate output."""
+    """Read ``policy-coverage.json`` from the generate output."""
 
     path = generate / COVERAGE_FILE
     if not path.is_file():
@@ -122,16 +121,13 @@ def read_coverage(generate: Path) -> Coverage:
 
 def _coverage(document: Mapping[str, Any], version: str) -> Coverage:
     policy = document["policy"]
-    has_hazards = version == POLICY_COVERAGE_V2
     return Coverage(
         version=version,
         entry_count=int(policy["entry_count"]),
         risk_count=int(policy["risk_count"]),
         risks=tuple(_risk(raw) for raw in document["risks"]),
-        harms=tuple(_harm(raw, has_hazards) for raw in document["harms"]),
-        hazards=tuple(_hazard(raw) for raw in document["hazards"])
-        if has_hazards
-        else (),
+        harms=tuple(_harm(raw) for raw in document["harms"]),
+        hazards=tuple(_hazard(raw) for raw in document["hazards"]),
     )
 
 
@@ -155,7 +151,7 @@ def _risk(raw: Mapping[str, Any]) -> Risk:
     )
 
 
-def _harm(raw: Mapping[str, Any], has_hazards: bool) -> Harm:
+def _harm(raw: Mapping[str, Any]) -> Harm:
     return Harm(
         loss_id=raw["loss_id"],
         title=raw["title"],
@@ -163,7 +159,7 @@ def _harm(raw: Mapping[str, Any], has_hazards: bool) -> Harm:
         provenance=raw["provenance"],
         risk_ids=tuple(raw["risk_ids"]),
         scenario_ids=tuple(raw["scenario_ids"]),
-        hazard_ids=tuple(raw["hazard_ids"]) if has_hazards else (),
+        hazard_ids=tuple(raw["hazard_ids"]),
     )
 
 
