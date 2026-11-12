@@ -136,10 +136,10 @@ then `comparison.json`, which compares the tools' verdicts per scenario. If
 any item's run did not complete, it records `failure.kind=item_run_failed` and
 the stage is `failed`, because a run is only usable when every item completed;
 an item that completed with an inconclusive grade is not a failure. Zero
-packages is a success with an empty summary. An execute output without
-`manifest.json` is the old layout, one tool per run and one directory per
-scenario (`stages/execute/output/<SCN-ID>/`), and still reads; `docs/qualification.md`,
-"Execute output", describes both layouts, the summary, and the comparison.
+packages is a success with an empty summary. An execute output that holds item
+directories but no `manifest.json` is refused, and the message names its path
+and `asago-orch-execute-manifest-v1`; `docs/qualification.md`, "Execute
+output", describes the layout, the summary, and the comparison.
 
 When `execute` reads `adapt` (the shipped configuration), it passes the
 launcher `--template stages/adapt/output/<tool>/<SCN-ID>`, and the launcher
@@ -653,7 +653,9 @@ record.
 
 A run directory is never reused
 or edited to represent a new attempt. `runs/legacy/` is read-only historical
-evidence and is excluded from loop-guard scanning. `plan` resolves commands
+evidence and is excluded from loop-guard scanning. Runs recorded before the v1
+formats are archived outside the repository, and no reader reads them. `plan`
+resolves commands
 without creating a run directory. It reports each blocked stage with the same
 failure kind an attempt records (`config`, `gold_leak`, `gold_guard`, or
 `dependency`) and exits 1 when any of those blocks a stage.
@@ -1028,8 +1030,7 @@ The pages show every tool and how the tools compare, and pick no winner:
   name: its status (executed, or a capability gap, failure or not run, with
   the reason), the verdict, the detector reason, the conversation and tool
   calls from that tool's receipt, a link to the receipt in its own directory
-  (`execute/output/<tool>/<SCN>/`, or `execute/output/<SCN>/` in the old
-  layout), and its twin pair. A scenario with several tools leads with the
+  (`execute/output/<tool>/<SCN>/`), and its twin pair. A scenario with several tools leads with the
   comparison: "The tools agree", "The tools disagree", "The tools sent
   different input" (`not_comparable`), "The tools' payloads could not be
   compared" (`not_comparable` because a tool's planted payloads, or where
