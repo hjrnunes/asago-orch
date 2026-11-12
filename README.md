@@ -245,7 +245,8 @@ A non-default target requires its entry; `plan` and `run` refuse a missing or
 invalid entry before any stage, naming the profile and the key. The default
 target reads no entry and renders the target's own gateway config, so its argv
 carries no `--target-gateway` flag. A non-default target runs in the unmanaged
-runtime only: orch refuses it when any chosen tool is managed.
+runtime only: every tool runs the target on the host, so no chosen tool can
+be managed.
 
 The shipped configuration holds two entries:
 

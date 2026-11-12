@@ -35,7 +35,7 @@ Every listener the launcher starts binds `127.0.0.1`:
 | Safe MCP target (`python -m mini_agents`) | `--host 127.0.0.1` | `select_free_port` |
 | Twin target | `--host 127.0.0.1` | `select_free_port` |
 | MCP recording proxy, model relay (gateway and judge legs) | `127.0.0.1`, bound by the server itself | `select_free_port`, with a bind retry when another process takes the port first |
-| MiDojo's host interceptor (Garak's probe) | `127.0.0.1`, MiDojo's default | `select_free_port` reserves three candidates, and the probe binds the first that stays free, retrying on the next |
+| A Garak item's `InjectionSpecProbe` interceptor | `127.0.0.1`, MiDojo's default | An ephemeral port the OS assigns; Garak's run settings carry no interceptor port, so orch reserves none |
 
 `select_free_port` picks a random port from 20000-32767, below the OS ephemeral
 range (macOS takes outgoing source ports from 49152-65535), and checks each
@@ -46,9 +46,8 @@ service's bind.
 Set `ASAGO_ORCH_FREE_PORT_RANGE` (`"18300-18399"`) or the `free_port_range` key
 (`[18300, 18399]`) of `config/projects.local.yaml` to choose another range. The
 variable wins over the overlay, and every port orch picks comes from the range
-in force: the gateway, the target, the twin, the boundary services (the MCP
-recording proxy and both model relay legs) and the unmanaged
-item's interceptor candidates.
+in force: the gateway, the target, the twin and the boundary services (the
+MCP recording proxy and both model relay legs).
 The launcher publishes the range to the services it starts, so the judge
 service and the frozen dispatch pick from it too. A port the launcher reserves
 after the boundary services started stays clear of every boundary listener, the
@@ -72,15 +71,15 @@ of a service adds `asago-orch: restart <n> of <service> on port <port>` to its
 ended on in `live_dispatch.target`, `live_dispatch.route` and
 `launcher_controls.ports`. The proxy and the capture follow a moved target port.
 
-The boundary services and the unmanaged interceptor retry the bind themselves,
-so they never need a restart. Each boundary listener draws a fresh candidate
-and binds again when the bind raises "address already in use", up to five
-binds in all, and the runner walks its reserved interceptor candidates in
-order; a listener that finds no free port fails the item and names the
-conflict. MiDojo's control plane runs inside
-the probe's process and serves no port. The judge service picks its
-port before its child process starts and that child binds it, so a lost race
-there leaves the item incomplete (`judge_service_unavailable`) without a retry.
+The boundary services retry the bind themselves, so they never need a
+restart. Each boundary listener draws a fresh candidate and binds again when
+the bind raises "address already in use", up to five binds in all; a listener
+that finds no free port fails the item and names the conflict. MiDojo's
+control plane runs inside the probe's process and serves no port, and the
+interceptor it opens binds an ephemeral port the OS assigns. The judge
+service picks its port before its child process starts and that child binds
+it, so a lost race there leaves the item incomplete
+(`judge_service_unavailable`) without a retry.
 
 ## Command templates
 
@@ -298,7 +297,8 @@ object with the keys above), and the launcher refuses an unknown key, a missing
 or `auto` model, or a model other than `--generation-model`. The default target
 reads no entry and renders the target's own gateway config, so its argv carries
 no `--target-gateway` flag. A non-default target runs in the unmanaged runtime
-only: orch refuses it when any chosen tool is managed.
+only: every tool runs the target on the host, so no chosen tool can be
+managed.
 
 The shipped configuration holds two entries:
 
@@ -1050,7 +1050,7 @@ judge record before writing it. Each record file has mode 0600.
 
 ### The delivery checks
 
-Once the records parse has run, both entries check the tool's sealed evidence
+Once the records parse has run, the entry checks the tool's sealed evidence
 against the proxy's record, through one module
 (`asago_orch.qualification.delivery_checks`):
 
@@ -1785,13 +1785,16 @@ uv run ruff format --check src tests
 uv run pytest -q
 ```
 
-Tests marked `midojo` skip when the pinned MiDojo interpreter, the consumer's
-adapter or the target checkout is absent, so the checks above can pass without
-them. Before merging into `main`, also run them with the runtime built; the
-variable turns each such skip into a failure:
+Tests marked `midojo` skip when the pinned Garak interpreter
+(`scripts/setup-garak.sh`, which needs the MiDojo checkout
+`scripts/setup-midojo.sh` builds), the consumer's `asago-bundle-garak`
+adapter or the target's environment is absent, so the checks above can pass
+without them. Before merging into `main`, also run them with both runtimes
+built; the variable turns each such skip into a failure:
 
 ```bash
 ./scripts/setup-midojo.sh
+./scripts/setup-garak.sh
 ASAGO_ORCH_REQUIRE_MIDOJO=1 uv run pytest -q -m midojo
 ```
 
