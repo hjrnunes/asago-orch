@@ -145,7 +145,7 @@ def _package(
     if claim_level == "command_attempt" and condition:
         members["tool_call_condition.json"] = json.dumps(_CONDITION).encode()
     if canonical:
-        members["checks.json"] = b'{"interface":"artifact-authoring-v2"}'
+        members["checks.json"] = b'{"interface":"artifact-authoring-v1"}'
     if judge is not None:
         members["judge.json"] = json.dumps(judge).encode()
     members.update(raw_members or {})
@@ -802,7 +802,7 @@ def test_an_unpublished_package_fails_as_package_invalid(tmp_path: Path) -> None
     package = build_package(
         package_id="pkg-1",
         scenario_id="SCN-1",
-        input_kind="scenario-handoff-v6",
+        input_kind="scenario-handoff-v1",
         source_digests={"input": "a" * 64},
         members={
             "plan.json": b'{"observation_claim":{"claim_level":"command_attempt"}}\n'

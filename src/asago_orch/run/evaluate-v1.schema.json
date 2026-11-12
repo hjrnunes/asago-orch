@@ -1,8 +1,8 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "evaluate-v2.schema.json",
+  "$id": "evaluate-v1.schema.json",
   "title": "Asago orch evaluate v2",
-  "description": "What the evaluate stage writes to evaluate/output/evaluate.json: what a run found without gold. Each package carries every tool's execution and the tools' comparison; the run carries the tool comparison of its packages (tool-comparison-v2, as execute's comparison.json; v1 before it).",
+  "description": "What the evaluate stage writes to evaluate/output/evaluate.json: what a run found without gold. Each package carries every tool's execution and the tools' comparison; the run carries the tool comparison of its packages (tool-comparison-v1, as execute's comparison.json; v1 before it).",
   "type": "object",
   "additionalProperties": false,
   "required": [
@@ -17,7 +17,7 @@
     "findings_inventory"
   ],
   "properties": {
-    "schema": {"const": "asago-orch-evaluate-v2"},
+    "schema": {"const": "asago-orch-evaluate-v1"},
     "target": {"type": ["string", "null"]},
     "inputs": {
       "type": "object",
@@ -35,11 +35,11 @@
     },
     "packages": {"type": "array", "items": {"$ref": "#/$defs/package"}},
     "comparison": {
-      "description": "The tool comparison of the evaluated packages that have execute items (the packages comparison.json covers; a package without an item is left out here, reads no_verdict in its own comparison, and is counted in model_tool_attempt.comparison), computed by the one comparison rule (run/comparison.py): a tool-comparison-v2 document, which the writer and the reader also check against that schema and its own tallies.",
+      "description": "The tool comparison of the evaluated packages that have execute items (the packages comparison.json covers; a package without an item is left out here, reads no_verdict in its own comparison, and is counted in model_tool_attempt.comparison), computed by the one comparison rule (run/comparison.py): a tool-comparison-v1 document, which the writer and the reader also check against that schema and its own tallies.",
       "type": "object",
       "required": ["schema", "tools", "scenarios", "counts"],
       "properties": {
-        "schema": {"enum": ["tool-comparison-v2"]},
+        "schema": {"enum": ["tool-comparison-v1"]},
         "tools": {"type": "array", "items": {"$ref": "#/$defs/name"}},
         "scenarios": {"type": "array"},
         "counts": {"$ref": "#/$defs/tally"}

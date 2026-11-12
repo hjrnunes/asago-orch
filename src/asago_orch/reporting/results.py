@@ -24,7 +24,7 @@ from typing import Any
 
 from asago_orch.reporting.errors import ReportError
 
-RESULTS_SCHEMA = "asago-orch-report-results-v4"
+RESULTS_SCHEMA = "asago-orch-report-results-v1"
 _SCHEMAS = (RESULTS_SCHEMA,)
 # The kinds of target a file names.
 LIVE = "live"

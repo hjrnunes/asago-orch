@@ -371,7 +371,7 @@ that reason. A manifest also means the per-tool layout; an execute output withou
 old layout, one directory per scenario (`<SCN-ID>/`, a Garak item), and keeps
 reading without being rewritten.
 
-**The summary** (`asago-orch-execute-summary-v2`) has `target`, `tools`,
+**The summary** (`asago-orch-execute-summary-v1`) has `target`, `tools`,
 `counts`, `counts_by_tool`, `failed_ids` and `items`. An item is one
 (tool, package) pair, with id `<tool>/<SCN-ID>`; `failed_ids` are item ids.
 `counts.packages` is the number of packages execute was given. Every other
@@ -390,8 +390,8 @@ A capability gap is neither executed nor failed. `counts_by_tool` has one entry
 for each tool in `tools`, with the same keys except `packages`, and each item
 count in `counts` is the sum of the tools' own. An interrupted stage writes neither the summary nor the comparison.
 
-**The comparison** (`comparison.json`, schema `tool-comparison-v2`,
-`src/asago_orch/run/tool-comparison-v2.schema.json`) is derived only from the
+**The comparison** (`comparison.json`, schema `tool-comparison-v1`,
+`src/asago_orch/run/tool-comparison-v1.schema.json`) is derived only from the
 per-tool result records (`run/tool_results.py`), checked against the schema
 before it is written, and so recomputable by any reader. A reader of the execute
 output (score, the run reports, the beyond-gold report) recomputes it from the
@@ -730,7 +730,7 @@ the launcher runs it as a subprocess, and everything lands in
    reads it: the adapter parses only the `.report.jsonl` its bundle names in
    `native_outputs`, and neither `bundle_digest` nor `native` lists the page.
 4. `asago-bundle-garak parse bundle/ --out adapter-receipt.json` turns the
-   report into one `execution-receipt-v2` attempt. Orch reads that document
+   report into one `execution-receipt-v1` attempt. Orch reads that document
    for the item's evidence and detections, and reads the report's last
    finished attempt for its own delivery records check: that attempt's
    `notes.evaluation_trace` snapshot, beside the
@@ -780,8 +780,8 @@ service and reads no judge variable, whatever the launcher's environment
 holds, and a `command_attempt` item starts none either. The receipt keeps
 every detector record under `detectors`, and the launcher writes each to
 `detection_capture/<detector>.json`. Execute and score accept
-`artifact-package-v5` packages, which carry no `detector.py`; neither stage
-needs Docker. A package names a `scenario-handoff-v6` input and may carry
+`artifact-package-v1` packages, which carry no `detector.py`; neither stage
+needs Docker. A package names a `scenario-handoff-v1` input and may carry
 `seed.json`. A package that carries `source-hashes.json` or the authoring
 request copies under `authoring/` is rejected. Runs with older packages, or
 with packages built from an older handoff, are read-only history: the package
@@ -936,7 +936,7 @@ tool:
 | `environment(base)` | The child environment for every phase. |
 | `native()` | The files the tool writes (`FileNative`) that the receipt keeps. |
 | `transport()` | The record of how the tool reached the gateway. |
-| `parse(out, records=...)` | One `execution-receipt-v2` document, parsed from the tool's output. |
+| `parse(out, records=...)` | One `execution-receipt-v1` document, parsed from the tool's output. |
 
 `identity` (`ToolIdentity`) names the tool the receipt carries. A factory
 passes the context's `target_config` (the target's `target.yaml`) and
@@ -1769,7 +1769,7 @@ tool's version's `vectors/` with the copy, by digest, and fails on a differing
 or missing file. Every pinned checkout carries that layout, so doctor reads a
 copy only there. Its lines are prefixed with the tool's key and
 name the contract version the copy holds, as in
-`garak vectors: ok (tool-call-condition-v2: 2 files match the producer lock in
+`garak vectors: ok (tool-call-condition-v1: 2 files match the producer lock in
 <checkout>)`. It skips a tool's comparison and reports "not checked" when the
 checkout is absent; the tool check warns about that case already. Doctor also
 reports a configured tool's missing adapter executable as a problem.

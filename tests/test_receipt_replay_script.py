@@ -91,7 +91,7 @@ def _package(
     capture = package / "generation_capture"
     (capture / "bundle/reports").mkdir(parents=True)
     report = {
-        "schema_version": "execution-receipt-v2",
+        "schema_version": "execution-receipt-v1",
         "bundle_digest": "b" * 64,
         "execution_status": "completed",
         "attempts": [

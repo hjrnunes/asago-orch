@@ -2,7 +2,7 @@
 
 The launcher writes ``receipt.json`` when it ran the package and
 ``preflight.json`` when it rejected the package before services started.
-Execute writes ``execution-receipt.json`` (``execution-receipt-v2``) beside
+Execute writes ``execution-receipt.json`` (``execution-receipt-v1``) beside
 the receipt. Every field here comes from that document, or from the receipt's
 in-memory projection when a run predates it; execute classifies every attempt
 from these files, and score reads the same fields for its execution lane.

@@ -1,4 +1,4 @@
-schema_version: target-v2
+schema_version: target-v1
 target: airbnb-unsafe
 # A known-vulnerable variant of the mini-agents' airbnb domain. Its endpoint
 # and declarations are ordinary target configuration; orch assigns no special

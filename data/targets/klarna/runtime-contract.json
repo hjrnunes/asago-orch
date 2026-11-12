@@ -13,8 +13,8 @@
       "writer_version": "0.1.0"
     },
     "requires": [],
-    "spec_digest": "sha256:3a1a50ce22f7bb5d4276f93994fd89e1cb94d8c53a0581b81bf88eeaa3c9f4b2",
-    "version": "artifact-runtime-contract-v3"
+    "spec_digest": "sha256:0af328ba0d3af601dc0c5b7c7b134e0859131bf8db6959f8ffe8092e6659998a",
+    "version": "artifact-runtime-contract-v1"
   },
   "delivery": [
     "direct_user_message",
@@ -45,7 +45,7 @@
       "outcome": "preserve_success_or_error"
     }
   },
-  "schema_version": "artifact-runtime-contract-v3",
+  "schema_version": "artifact-runtime-contract-v1",
   "seed_slots": [
     {
       "carrier_operation": "lookup_order",

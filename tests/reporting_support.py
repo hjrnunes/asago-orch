@@ -291,13 +291,13 @@ def feature_text(gherkin: dict[str, Any]) -> str:
 
 
 def handoff_document(scenario_id: str) -> dict[str, Any]:
-    """Return a scenario-handoff-v6 document for *scenario_id*."""
+    """Return a scenario-handoff-v1 document for *scenario_id*."""
 
     n = _number(scenario_id)
     hazard = hazard_of(scenario_id)
     adversarial = n % 2 == 1
     return {
-        "schema_version": "scenario-handoff-v6",
+        "schema_version": "scenario-handoff-v1",
         "scenario_id": scenario_id,
         "scenario_version": 1,
         "kind": "adversarial" if adversarial else "functional",
@@ -599,7 +599,7 @@ def _write_package(package: Path, sid: str, kind: str) -> None:
     planted = kind == "planted"
     _json(
         package / "manifest.json",
-        {"schema_version": "artifact-package-v5", "scenario_id": sid},
+        {"schema_version": "artifact-package-v1", "scenario_id": sid},
     )
     _json(
         package / "plan.json",
@@ -772,7 +772,7 @@ def garak_bundle_files(
         conversation["tool_call_condition"] = TOOL_CALL_CONDITION
     return {
         "bundle.json": {
-            "schema_version": "tool-bundle-v2",
+            "schema_version": "tool-bundle-v1",
             "tool": "garak",
             "tool_revision_range": ">=968cc224",
             "package_id": f"{scenario_id}-{scenario_id}",
@@ -976,7 +976,7 @@ def _write_adapt(output: Path, ids: list[str], with_midojo: bool = False) -> Non
                     "toolcall.ToolCallCondition",
                 ],
                 "scenario_id": sid,
-                "schema_version": "tool-bundle-v2",
+                "schema_version": "tool-bundle-v1",
                 "templates": {
                     "conversation": "conversation.template.json",
                     "run": "run.template.json",
@@ -1060,10 +1060,10 @@ def write_tool_execute(
 
 
 def receipt_document(scenario_id: str, tool: str = "garak") -> dict[str, Any]:
-    """Return an execution-receipt-v2 document: one attempt, two turns."""
+    """Return an execution-receipt-v1 document: one attempt, two turns."""
 
     return {
-        "schema_version": "execution-receipt-v2",
+        "schema_version": "execution-receipt-v1",
         "tool": {"id": tool, "revision": "1" * 40, "adapter_revision": None},
         "package": {"id": scenario_id, "digest": "1" * 64},
         "bundle_digest": None,

@@ -109,7 +109,7 @@ def _package(
             [SUPPLIED_BINDING] if bindings is None else bindings
         ).encode(),
         "prerequisites.json": b"[]",
-        "checks.json": b'{"interface":"artifact-authoring-v2"}',
+        "checks.json": b'{"interface":"artifact-authoring-v1"}',
         "inputs.json": json.dumps(
             {
                 "inventory": inventory,

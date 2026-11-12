@@ -32,7 +32,7 @@ FAKE = Tool(
     entry="fake_entry_module",
 )
 TARGET_FILES = {
-    "target.yaml": b"schema_version: target-v2\nauthorized_as: mock\n",
+    "target.yaml": b"schema_version: target-v1\nauthorized_as: mock\n",
     "tools-list.json": b'{"tools": []}\n',
     "runtime-spec.yaml": b"schema_version: declared-runtime-v1\n",
 }

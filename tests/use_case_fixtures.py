@@ -1,4 +1,4 @@
-"""Write ``use-case-v1`` and ``target-v2`` files for test configurations.
+"""Write ``use-case-v1`` and ``target-v1`` files for test configurations.
 
 A test's data directory holds ``targets/<target>/`` and ``use-cases/<id>/``,
 the layout of the shipped ``data/``. A test target runs on ``DEMO_PORT``.
@@ -105,7 +105,7 @@ def write_target(
     manifest.write_text(
         yaml.safe_dump(
             {
-                "schema_version": "target-v2",
+                "schema_version": "target-v1",
                 "target": key,
                 "kind": kind,
                 "authorized_as": "mock",

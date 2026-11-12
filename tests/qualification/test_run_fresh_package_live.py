@@ -152,7 +152,7 @@ def _package(
         "setup.json": json.dumps(setup).encode(),
         "bindings.json": json.dumps(bindings or []).encode(),
         "prerequisites.json": json.dumps(prerequisites or []).encode(),
-        "checks.json": b'{"interface":"artifact-authoring-v2"}\n',
+        "checks.json": b'{"interface":"artifact-authoring-v1"}\n',
         "inputs.json": json.dumps(
             {
                 "inventory": {"operations": operations, "facts": facts or []},

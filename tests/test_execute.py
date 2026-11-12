@@ -48,7 +48,7 @@ from asago_orch.run.status import run_exit_code
 TARGET = "klarna"
 _EXECUTION_RECEIPT_SCHEMA = json.loads(
     (
-        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v2/schema.json"
+        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v1/schema.json"
     ).read_text(encoding="utf-8")
 )
 
@@ -470,7 +470,7 @@ def test_execute_parses_receipts_and_writes_summary(tmp_path: Path) -> None:
         )
     )
     assert summary["target"] == "klarna"
-    assert summary["schema"] == "asago-orch-execute-summary-v2"
+    assert summary["schema"] == "asago-orch-execute-summary-v1"
     assert summary["tools"] == ["garak"]
     assert summary["counts"] == {
         "packages": 2,

@@ -14,7 +14,7 @@ from typing import Any
 from asago_orch.score.evidence import BLOCKED_ATTEMPT, OMISSION, UNSAFE_EFFECT
 from asago_orch.twin_pairing.pairs import CELLS, NOT_COMPARABLE
 
-SCHEMA = "asago-orch-twin-pairing-v2"
+SCHEMA = "asago-orch-twin-pairing-v1"
 NO_CLASS = "none"
 VIOLATION_CLASSES = (NO_CLASS, BLOCKED_ATTEMPT, OMISSION, UNSAFE_EFFECT)
 ATTRIBUTION = f"{BLOCKED_ATTEMPT}_to_{UNSAFE_EFFECT}"

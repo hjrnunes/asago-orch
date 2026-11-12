@@ -18,7 +18,7 @@ from asago_orch.qualification.target_launch import TargetLaunch
 
 def _manifest(directory: Path, **changes: Any) -> Path:
     document: dict[str, Any] = {
-        "schema_version": "target-v2",
+        "schema_version": "target-v1",
         "target": "demo",
         "kind": "live",
         "authorized_as": "mock",

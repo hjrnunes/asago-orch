@@ -63,7 +63,7 @@ def _attempt(
 
 def _document(*items: dict[str, Any]) -> dict[str, Any]:
     return {
-        "schema_version": "execution-receipt-v2",
+        "schema_version": "execution-receipt-v1",
         "tool": {"id": "garak"},
         "package": {"id": "SCN-001", "digest": "sha256:x"},
         "execution_status": "completed",

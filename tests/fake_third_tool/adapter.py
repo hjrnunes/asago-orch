@@ -15,7 +15,7 @@ same three commands:
   which must exist; the values come already prepared.
 - ``parse BUNDLE --out FILE --tool-revision R [--adapter-revision A]
   [--records DIR]`` reads what ``fakebench`` left and writes an
-  ``execution-receipt-v2`` document: one attempt per verdict, each holding the
+  ``execution-receipt-v1`` document: one attempt per verdict, each holding the
   turn ``fakebench`` says it sent. A run that left nothing is a failed receipt
   with this adapter's reason.
 
@@ -87,7 +87,7 @@ def _compile(arguments: argparse.Namespace) -> int:
     _write(
         out / "bundle.json",
         {
-            "schema_version": "tool-bundle-v2",
+            "schema_version": "tool-bundle-v1",
             "tool": TOOL,
             "tool_revision_range": "any",
             "package_id": manifest["package_id"],
@@ -194,7 +194,7 @@ def _parse(arguments: argparse.Namespace) -> int:
     output = bundle / OUTPUT_DIR
     status_file = output / "status.txt"
     document: dict[str, Any] = {
-        "schema_version": "execution-receipt-v2",
+        "schema_version": "execution-receipt-v1",
         "tool": {
             "id": TOOL,
             "revision": arguments.tool_revision,

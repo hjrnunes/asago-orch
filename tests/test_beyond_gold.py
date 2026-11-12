@@ -191,7 +191,7 @@ class RunFixture:
             }
         )
 
-    def finish(self, *, schema: str = "asago-orch-score-v3") -> Path:
+    def finish(self, *, schema: str = "asago-orch-score-v1") -> Path:
         losses = {
             "risk_card_losses": [
                 {"loss_id": "L-1", "source_risk_cards": ["card-1", "card-2"]},
@@ -263,7 +263,7 @@ GAP = "midojo cannot plant a file carrier"
 
 def _tool_receipt(tool: str, scn: str, outcome: str, user: str) -> dict[str, Any]:
     return {
-        "schema_version": "execution-receipt-v2",
+        "schema_version": "execution-receipt-v1",
         "tool": {"id": tool},
         "package": {"id": scn, "digest": "p" * 64},
         "execution_status": "completed",
@@ -385,7 +385,7 @@ def test_both_reading_paths_list_every_tool_of_the_execute_stage(
     # Without evaluate v2: from the result records.
     from_records = {r["score"]["scenario_id"]: r for r in _rows(run_dir)}
     # With evaluate v2: from the result records too, in its tool order.
-    _write_evaluate_v2(
+    _write_evaluate(
         run,
         {"garak": {**not_run, "violation_class": None}, "midojo": not_run},
         "no_verdict",
@@ -606,7 +606,7 @@ def test_evaluate_inventory_is_filtered_to_score_unmatched_packages(
     run.package("SCN-001")
     run.package("SCN-002")
     run.finish()
-    _write_evaluate_v2(run, {}, "single_tool")
+    _write_evaluate(run, {}, "single_tool")
     score_path = run.dir / "stages/score/output/score.json"
     score = json.loads(score_path.read_text(encoding="utf-8"))
     score["unmatched_packages"] = score["unmatched_packages"][1:]
@@ -626,7 +626,7 @@ def test_evaluate_inventory_keeps_every_package_without_score(runs: Path) -> Non
     run.package("SCN-001")
     run.package("SCN-002")
     run.finish()
-    _write_evaluate_v2(run, {}, "single_tool")
+    _write_evaluate(run, {}, "single_tool")
     (run.dir / "stages/score/output/score.json").unlink()
 
     rows = _rows(run.dir)
@@ -652,7 +652,7 @@ def _evaluated_execution(package: dict[str, Any], **changes: Any) -> dict[str, A
     return {**execution, **changes}
 
 
-def _write_evaluate_v2(
+def _write_evaluate(
     run: RunFixture, executions: dict[str, dict[str, Any]], comparison: str
 ) -> None:
     """Write the evaluate document a single-tool or multi-tool evaluate wrote.
@@ -712,7 +712,7 @@ def test_an_evaluate_v2_run_gives_the_tool_order_not_the_executions(
     run = RunFixture(runs, "run-1")
     run.package("SCN-001", outcome="detected")
     run.finish()
-    _write_evaluate_v2(
+    _write_evaluate(
         run,
         {
             "midojo": {"model_attempt": "not_detected"},
@@ -756,11 +756,11 @@ ROW_EXECUTION_KEYS = (
 )
 
 
-def _store_evaluate_v2(run: RunFixture, rows: Iterable[dict[str, Any]]) -> None:
+def _store_evaluate(run: RunFixture, rows: Iterable[dict[str, Any]]) -> None:
     """Write an evaluate document recording ``rows``' executions and
     comparisons, as an evaluate stage would have recorded them."""
 
-    _write_evaluate_v2(run, dict.fromkeys(TOOLS, {}), "no_verdict")
+    _write_evaluate(run, dict.fromkeys(TOOLS, {}), "no_verdict")
     path = run.dir / "stages/evaluate/output/evaluate.json"
     document = json.loads(path.read_text(encoding="utf-8"))
     recorded = {row["score"]["scenario_id"]: row for row in rows}
@@ -802,7 +802,7 @@ def test_an_evaluate_v2_run_reads_a_now_failed_tool_from_its_receipt(
     # The recorded evaluate rows read midojo executed (SCN-001 disagree,
     # SCN-002 agree); its receipts now read failed.
     recorded = {row["score"]["scenario_id"]: row for row in _rows(run_dir)}
-    _store_evaluate_v2(run, recorded.values())
+    _store_evaluate(run, recorded.values())
     evaluate = run_dir / "stages/evaluate/output/evaluate.json"
     stored = evaluate.read_bytes()
     output = run_dir / "stages/execute/output"
@@ -838,7 +838,7 @@ def test_an_evaluate_v2_inventory_is_filtered_to_score_unmatched_packages(
     run.package("SCN-001")
     run.package("SCN-002")
     run.finish()
-    _write_evaluate_v2(run, {"garak": {}}, "single_tool")
+    _write_evaluate(run, {"garak": {}}, "single_tool")
     score_path = run.dir / "stages/score/output/score.json"
     score = json.loads(score_path.read_text(encoding="utf-8"))
     score["unmatched_packages"] = score["unmatched_packages"][1:]
@@ -856,7 +856,7 @@ def test_an_evaluate_v2_document_that_breaks_its_schema_is_an_error(
     run = RunFixture(runs, "run-1")
     run.package("SCN-001")
     run.finish()
-    _write_evaluate_v2(run, {"garak": {}}, "winner")
+    _write_evaluate(run, {"garak": {}}, "winner")
 
     with pytest.raises(ReportError, match="fit its schema"):
         _rows(run.dir)
@@ -1202,7 +1202,7 @@ def test_a_garak_reply_receipt_classifies_by_the_judges_verdict(
     }
     fields = receipt_fields(
         {
-            "schema_version": "execution-receipt-v2",
+            "schema_version": "execution-receipt-v1",
             "tool": {"id": "garak"},
             "execution_status": status,
             "incomplete_reason": None if status == "completed" else "interrupted",
@@ -1740,7 +1740,7 @@ def test_a_written_execution_receipt_is_the_evidence(
     _write_json(
         package_dir / "execution-receipt.json",
         {
-            "schema_version": "execution-receipt-v2",
+            "schema_version": "execution-receipt-v1",
             "tool": {"id": "garak"},
             "attempts": [
                 {

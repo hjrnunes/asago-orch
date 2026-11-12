@@ -17,7 +17,7 @@ def _contract() -> dict:
 
 
 def test_the_shared_runtime_contract_is_version_three() -> None:
-    assert _contract()["schema_version"] == "artifact-runtime-contract-v3"
+    assert _contract()["schema_version"] == "artifact-runtime-contract-v1"
 
 
 def test_the_shared_base_carries_no_envelope() -> None:
@@ -80,4 +80,4 @@ def test_every_shipped_target_extends_the_shared_contract(target: str) -> None:
     assert {
         k: v for k, v in own.items() if k not in {"delivery", "contract", "seed_slots"}
     } == {k: v for k, v in _contract().items() if k != "delivery"}
-    assert own["contract"]["version"] == "artifact-runtime-contract-v3"
+    assert own["contract"]["version"] == "artifact-runtime-contract-v1"

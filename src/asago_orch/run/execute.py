@@ -7,7 +7,7 @@ selected tools in selection order. Before the first item it writes
 it; each item's record goes to ``execute/output/<tool>/<SCN>/``. The launcher
 owns preflight, the gateway and target lifecycle, the tool's generation,
 detection, and the receipt; this module composes its command lines, writes
-each receipt's ``execution-receipt-v2`` projection beside it, records each
+each receipt's ``execution-receipt-v1`` projection beside it, records each
 attempt, and summarizes the receipts.
 
 A reply item's run phase also allows the wait for the judge service its
@@ -109,7 +109,7 @@ from asago_orch.run.status import CAPABILITY_GAP, ITEM_RUN_FAILED
 
 _GAP_CONTRACT_VERSION = "capability-gap-v1"
 _VIOLATION_LIMIT = 200
-SUMMARY_SCHEMA = "asago-orch-execute-summary-v2"
+SUMMARY_SCHEMA = "asago-orch-execute-summary-v1"
 DEFAULT_LAUNCHER = "asago_orch.qualification.run_fresh_package_live"
 DEFAULT_ITEM_TIMEOUT_S = 1800.0
 JUDGE_TURNS_FINAL = "final"
@@ -1453,7 +1453,7 @@ def _summary(
     *,
     count_gaps: bool = False,
 ) -> dict[str, Any]:
-    """Return the ``asago-orch-execute-summary-v2`` document.
+    """Return the ``asago-orch-execute-summary-v1`` document.
 
     ``counts.packages`` is the number of packages execute was given; every
     other count in ``counts`` is of items, one per (tool, package) pair that

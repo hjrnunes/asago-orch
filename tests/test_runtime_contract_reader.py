@@ -184,14 +184,14 @@ def test_an_unknown_requires_entry_is_rejected() -> None:
     document = _enveloped(
         _spec(),
         _json(_cases("valid")[0]),
-        requires=["runtime-contract-v3"],
+        requires=["runtime-contract-v1"],
     )
 
     with pytest.raises(UnknownRequirementError) as raised:
         installed_specs().read(document)
 
-    assert "runtime-contract-v3" in str(raised.value)
-    assert "runtime-contract-v3" in (runtime_contract_violation(document) or "")
+    assert "runtime-contract-v1" in str(raised.value)
+    assert "runtime-contract-v1" in (runtime_contract_violation(document) or "")
 
 
 def test_an_unknown_field_outside_an_extension_is_rejected() -> None:

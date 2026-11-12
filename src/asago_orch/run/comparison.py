@@ -32,7 +32,7 @@ verdict: its outcome is ``inconclusive``, its reason says why, and its entry
 adds ``injection_delivery``, so it neither agrees nor disagrees with another
 tool, whatever its detector found.
 
-A ``tool-comparison-v2`` document is written.
+A ``tool-comparison-v1`` document is written.
 """
 
 from __future__ import annotations
@@ -55,7 +55,7 @@ from asago_orch.run.tool_results import (
     tools_of,
 )
 
-COMPARISON_SCHEMA = "tool-comparison-v2"
+COMPARISON_SCHEMA = "tool-comparison-v1"
 COMPARISON_FILENAME = "comparison.json"
 AGREE = "agree"
 DISAGREE = "disagree"
@@ -257,7 +257,7 @@ def read_comparison(execute_output: Path) -> dict[str, Any]:
 
 
 def valid_comparison(document: Any) -> bool:
-    """Return whether ``document`` is a ``tool-comparison-v2`` document.
+    """Return whether ``document`` is a ``tool-comparison-v1`` document.
 
     It must fit the schema and its own tallies, with each scenario once.
     """

@@ -72,7 +72,7 @@ def test_a_backbone_joins_risks_harms_hazards_and_scenarios(tmp_path: Path) -> N
 
     backbone = load_backbone(inputs)
 
-    assert backbone.coverage_version == "policy-coverage-v2"
+    assert backbone.coverage_version == "policy-coverage-v1"
     assert (backbone.entry_count, backbone.risk_count) == (4, 3)
     assert [r.risk_id for r in backbone.risks] == [
         "atlas-hallucination",
@@ -272,7 +272,7 @@ def test_a_scenario_of_a_version_the_reports_do_not_read_is_refused(
         load_backbone(inputs)
 
     assert str(refusal.value) == (
-        f"{path}: schema_version {version!r} is not scenario-handoff-v6"
+        f"{path}: schema_version {version!r} is not scenario-handoff-v1"
     )
 
 
@@ -523,7 +523,7 @@ def test_a_stage_without_a_readable_summary_has_none(tmp_path: Path) -> None:
 
 def test_a_backbone_built_by_hand_has_no_stage_summaries() -> None:
     backbone = Backbone(
-        coverage_version="policy-coverage-v2",
+        coverage_version="policy-coverage-v1",
         entry_count=0,
         risk_count=0,
         risks=(),
@@ -712,7 +712,7 @@ def test_the_fixture_tree_validates_against_its_contracts(tmp_path: Path) -> Non
     root = tmp_path / "fixture"
     inputs = write_component_tree(root, with_execute=True)
     assert inputs.author is not None and inputs.execute is not None
-    schema = CONTRACTS / "policy-coverage" / "policy-coverage-v2" / "schema.json"
+    schema = CONTRACTS / "policy-coverage" / "policy-coverage-v1" / "schema.json"
     _validate(inputs.generate / "policy-coverage.json", schema)
     _validate(
         inputs.author / "report" / "stage-summary.json",
@@ -722,7 +722,7 @@ def test_the_fixture_tree_validates_against_its_contracts(tmp_path: Path) -> Non
         inputs.execute / "SCN-001" / "execution-receipt.json",
         RECEIPT_CONTRACTS_DIR
         / "execution-receipt"
-        / "execution-receipt-v2/schema.json",
+        / "execution-receipt-v1/schema.json",
     )
     for flow in (inputs.generate / "report" / "attack-flow").glob("*.json"):
         _validate(flow, CONTRACTS / "attack-flow" / "attack-flow-2.0.0" / "schema.json")

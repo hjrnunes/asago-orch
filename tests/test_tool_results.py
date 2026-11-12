@@ -61,7 +61,7 @@ def _receipt(
     turns: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     return {
-        "schema_version": "execution-receipt-v2",
+        "schema_version": "execution-receipt-v1",
         "tool": {"id": tool, "revision": None, "adapter_revision": None},
         "package": {"id": scenario_id, "digest": "p" * 64},
         "execution_status": status,
@@ -86,7 +86,7 @@ def _write_receipt(directory: Path, document: dict[str, Any]) -> Path:
 def _write_summary(execute_output: Path, items: list[dict[str, Any]]) -> None:
     execute_output.mkdir(parents=True, exist_ok=True)
     (execute_output / "summary.json").write_text(
-        json.dumps({"schema": "asago-orch-execute-summary-v2", "items": items}),
+        json.dumps({"schema": "asago-orch-execute-summary-v1", "items": items}),
         encoding="utf-8",
     )
 

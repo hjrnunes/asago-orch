@@ -88,7 +88,7 @@ def rendered(tmp_path_factory: pytest.TempPathFactory) -> Rendered:
     inputs = write_heavy_run(root, scenarios=SCENARIOS)
     _validate(
         inputs.generate / "policy-coverage.json",
-        CONTRACTS / "policy-coverage" / "policy-coverage-v2" / "schema.json",
+        CONTRACTS / "policy-coverage" / "policy-coverage-v1" / "schema.json",
     )
     for flow in sorted((inputs.generate / "report" / "attack-flow").glob("*.json")):
         _validate(flow, CONTRACTS / "attack-flow" / "attack-flow-2.0.0" / "schema.json")

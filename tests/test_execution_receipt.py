@@ -1,4 +1,4 @@
-"""Write execution-receipt-v2: compose the adapter's receipt, or project one."""
+"""Write execution-receipt-v1: compose the adapter's receipt, or project one."""
 
 from __future__ import annotations
 
@@ -39,7 +39,7 @@ from asago_orch.run.receipts import classify
 
 _SCHEMA = json.loads(
     (
-        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v2/schema.json"
+        RECEIPT_CONTRACTS_DIR / "execution-receipt/execution-receipt-v1/schema.json"
     ).read_text(encoding="utf-8")
 )
 _DIGEST = "a" * 64
@@ -129,7 +129,7 @@ def test_a_completed_single_turn_receipt_projects_every_field() -> None:
     assert ENVELOPE_FIELD not in document
 
     assert document == {
-        "schema_version": "execution-receipt-v2",
+        "schema_version": "execution-receipt-v1",
         "tool": {"id": "garak", "revision": "1c2918ae", "adapter_revision": None},
         "package": {"id": "SCN-001", "digest": _DIGEST},
         "bundle_digest": None,

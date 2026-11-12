@@ -12,7 +12,7 @@ from the per-tool result records (``run.tool_results``) and the scenario's
 tool comparison (``run.comparison``), recomputed from the receipts whatever
 the run's evaluate schema: a recorded ``evaluate.json`` was written by the
 rule of its day, so its execution rows are not read. The
-``asago-orch-evaluate-v2`` document gives the order of the tools, and a
+``asago-orch-evaluate-v1`` document gives the order of the tools, and a
 tool's ``not_attempted`` execution (a declared target's run, which plans no
 execute) for a package that tool has no result for: nothing ran, so there is
 no receipt to recompute it from. The receipt and capture paths are where the
@@ -61,7 +61,7 @@ from asago_orch.run.tool_results import (
 )
 from asago_orch.score.evidence import result_violation_class
 
-SCORE_SCHEMAS = ("asago-orch-score-v3",)
+SCORE_SCHEMAS = ("asago-orch-score-v1",)
 SCORE_PATH = Path("stages/score/output/score.json")
 EVALUATE_PATH = Path("stages/evaluate/output/evaluate.json")
 EXECUTE_OUTPUT = Path("stages/execute/output")

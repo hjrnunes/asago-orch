@@ -129,7 +129,7 @@ def test_score_v3_lists_every_tool_of_the_execute_stage_per_package(
 
     score = _score(tmp_path, {**outputs, "execute": execute})
 
-    assert score["schema"] == SCORE_SCHEMA == "asago-orch-score-v3"
+    assert score["schema"] == SCORE_SCHEMA == "asago-orch-score-v1"
     lane = _lane(score)
     for scenario_id in ("SCN-001", "SCN-003"):
         executions = lane[scenario_id]["executions"]
@@ -539,7 +539,7 @@ def test_the_execute_summary_v2_counts_a_run_where_nothing_executed(
 
     summary = execute_summary(TARGET, TOOLS, packages, items, count_gaps=True)
 
-    assert summary["schema"] == "asago-orch-execute-summary-v2"
+    assert summary["schema"] == "asago-orch-execute-summary-v1"
     empty = {"execution_status": {}, "detector_outcome": {}, "failed": 0}
     assert summary["counts"] == {
         "packages": packages,

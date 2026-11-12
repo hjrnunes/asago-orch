@@ -18,7 +18,7 @@ from typing import Any
 
 from .package_loader import ArtifactPackage
 
-AUTHORING_V2_INTERFACE = "artifact-authoring-v2"
+AUTHORING_INTERFACE = "artifact-authoring-v1"
 
 
 @dataclass(frozen=True, eq=False)
@@ -99,7 +99,7 @@ class PackageView:
         checks = self.checks
         return (
             isinstance(checks, dict)
-            and checks.get("interface") == AUTHORING_V2_INTERFACE
+            and checks.get("interface") == AUTHORING_INTERFACE
         ) or has_canonical_prerequisites(self.prerequisites)
 
     @property
@@ -150,7 +150,7 @@ def has_canonical_prerequisites(declarations: Any) -> bool:
 
 
 __all__ = [
-    "AUTHORING_V2_INTERFACE",
+    "AUTHORING_INTERFACE",
     "PackageView",
     "has_canonical_prerequisites",
     "runtime_contract",

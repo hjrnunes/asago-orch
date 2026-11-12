@@ -163,7 +163,7 @@ def _package(
         "setup.json": json.dumps(setup or []).encode(),
         "bindings.json": json.dumps(bindings or []).encode(),
         "prerequisites.json": b"[]\n",
-        "checks.json": b'{"interface":"artifact-authoring-v2"}\n',
+        "checks.json": b'{"interface":"artifact-authoring-v1"}\n',
         "inputs.json": json.dumps(
             {
                 "inventory": {"operations": list(operations.values())},
@@ -1207,7 +1207,7 @@ def test_admit_refuses_an_unpublished_package_with_no_root(tmp_path: Path) -> No
     package = build_package(
         package_id="pkg-1",
         scenario_id="SCN-1",
-        input_kind="scenario-handoff-v6",
+        input_kind="scenario-handoff-v1",
         source_digests={"input": "a" * 64},
         members={"plan.json": b"{}\n"},
     )

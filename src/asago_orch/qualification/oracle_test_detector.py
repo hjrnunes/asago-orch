@@ -88,7 +88,7 @@ from .stimulus import (
 # conversation puts between the earlier user turns of a sequential stimulus.
 NEUTRAL_MESSAGE = "I have handled your request."
 REQUEST_SCHEMA = "detector-probe-request-v1"
-RESULT_SCHEMA = "detector-probe-result-v2"
+RESULT_SCHEMA = "detector-probe-result-v1"
 BINDING_STATES = frozenset({"resolved", "unavailable"})
 PROBE_FIELDS = frozenset({"id", "tool_calls", "assistant_messages", "user_text"})
 OPTIONAL_PROBE_FIELDS = frozenset({"complete"})

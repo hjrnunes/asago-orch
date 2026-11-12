@@ -42,7 +42,7 @@ from asago_orch.reporting.model import (
 
 COVERAGE_FILE = "policy-coverage.json"
 COVERAGE_VERSIONS = (COVERAGE_VERSION,)
-HANDOFF_VERSION = "scenario-handoff-v6"
+HANDOFF_VERSION = "scenario-handoff-v1"
 PACKAGE_MANIFEST = "manifest.json"
 BUNDLE_FILE = "bundle.json"
 # The package document of a compiled MiDojo episode, which holds no
@@ -171,7 +171,7 @@ def _hazard(raw: Mapping[str, Any]) -> Hazard:
 
 
 def read_scenarios(generate: Path) -> dict[str, Scenario]:
-    """Read every ``scenarios/SCN-*.yaml`` (scenario-handoff-v6) and its feature.
+    """Read every ``scenarios/SCN-*.yaml`` (scenario-handoff-v1) and its feature.
 
     A scenario whose narration fell back carries the plain write-up that
     ``narratives.json`` holds for it (see :func:`read_narration_fallbacks`).

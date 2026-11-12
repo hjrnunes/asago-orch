@@ -3,12 +3,10 @@
 The digest is what the comparison checks before it compares two tools'
 verdicts, so it must cover everything the tool sent: the user turns of the
 first attempt and, on the response-injection path, every planted payload the
-tool emitted in a tool result. It is version ``STIMULUS_DIGEST_VERSION`` (4);
-version 1 covered the user turns only, version 2 left out the seed slot an
-injection outcome names, which version 3 digests, and version 4 digests the
-last user message of each turn, so a Garak receipt (which repeats the earlier
-turns in each request) reads as a MiDojo one (which sends only the new
-message).
+tool emitted in a tool result. It is version ``STIMULUS_DIGEST_VERSION`` (1).
+It digests the last user message of each turn, so a Garak receipt (which
+repeats the earlier turns in each request) reads as a MiDojo one (which sends
+only the new message).
 
 The user turns are each turn's last user-role request ``content``, in turn
 order. With nothing planted, the digest is the SHA-256 of their canonical
@@ -125,7 +123,7 @@ from asago_orch.run.execution_receipt import (
 )
 from asago_orch.run.receipts import RECEIPT_FILENAME, read_object
 
-STIMULUS_DIGEST_VERSION = 4
+STIMULUS_DIGEST_VERSION = 1
 KNOWN = "known"
 UNKNOWN = "unknown"
 PAYLOAD_COVERAGES = (KNOWN, UNKNOWN)

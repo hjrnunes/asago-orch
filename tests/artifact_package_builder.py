@@ -5,9 +5,9 @@ import json
 from pathlib import Path
 from typing import Any
 
-V5 = "artifact-package-v5"
+V5 = "artifact-package-v1"
 V9 = "artifact-package-v9"
-_INPUT_KINDS = {V5: "scenario-handoff-v6", V9: "scenario-handoff-v6"}
+_INPUT_KINDS = {V5: "scenario-handoff-v1", V9: "scenario-handoff-v1"}
 # A v5 manifest records only the authoring outcome.
 V5_AUTHORING = {
     "status": "accepted",
@@ -38,7 +38,7 @@ def write_artifact_package(
 ) -> Path:
     """Write ``members`` and a digest-sealed manifest under a new ``root``.
 
-    The default manifest is ``artifact-package-v5``: it names a v6 handoff and
+    The default manifest is ``artifact-package-v1``: it names a v6 handoff and
     records ``V5_AUTHORING`` unless ``authoring`` is given. A v9 manifest, for
     the refusal tests, carries the same members.
     """

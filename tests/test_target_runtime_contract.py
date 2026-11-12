@@ -394,7 +394,7 @@ def test_a_builder_whose_contract_fails_the_schema_names_the_pointer(
     message = str(error.value)
     assert message.startswith(f"{declaration.runtime_spec}: ")
     assert (
-        "violates artifact-runtime-contract-v3 at /limits/max_turns fails minimum: "
+        "violates artifact-runtime-contract-v1 at /limits/max_turns fails minimum: "
         "0 is less than the minimum of 1" in message
     )
 
