@@ -18,42 +18,7 @@ endpoint:
     discover: [--state-summary]
   discover_only_tools: [get_klarna_state_summary]
   unset_env: [MINI_AGENTS_STATE_SUMMARY]
-# How a MiDojo openshell item runs the agent; see the safe variant's
-# target.yaml. The agent command is the same: it names the domain alone.
-runtime:
-  openshell:
-    # Exec ignores the image's ENV, so the command is the venv's absolute path.
-    agent_command: [/opt/app-root/.venv/bin/mini-agents-sandbox-agent, --domain, klarna]
-    env:
-      AGENT_MODEL: "{model}"
-      AGENT_MODEL_BASE_URL: "{relay_url}"
-      AGENT_MODEL_API_KEY: "{model_key}"
-      AGENT_INSTRUCTIONS: "{instructions}"
-      AGENT_ALLOWED_TOOLS: "{allowed_tools}"
-    # The agent copies OGX's access log here after every turn.
-    gateway_log: /sandbox/workdir/.asago/ogx.log
-    policy:
-      version: 1
-      filesystem:
-        includeWorkdir: true
-        readOnly: [/usr, /lib, /proc, /dev/urandom, /etc, /var/log, /opt]
-        readWrite: [/sandbox, /tmp, /dev/null, /dev/shm]
-      landlock:
-        compatibility: best_effort
-      process:
-        runAsUser: "1500"
-        runAsGroup: "1500"
-      # OpenShell matches a rule's binaries against the resolved executable:
-      # python-ogx is the image's interpreter copy that runs OGX, the agent's
-      # gateway: it calls the model relay and, once the agent points OGX's
-      # MCP connector at MIDOJO_TOOL_URL, the interceptor.
-      networkPolicies:
-        tools:
-          endpoints: [{host: host.openshell.internal, port: "<interceptor_port>"}]
-          binaries: [{path: /opt/app-root/.venv/bin/python-ogx}]
-        model_relay:
-          endpoints: [{host: host.openshell.internal, port: "<relay_port>"}]
-          binaries: [{path: /opt/app-root/.venv/bin/python-ogx}]
+
 discovery:
   target_id: miniklarna-unsafe
   authorization_scope_id: miniklarna-unsafe-local
