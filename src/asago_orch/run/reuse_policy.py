@@ -219,7 +219,7 @@ def twin_reuse(run_use_case: UseCase | None, source_use_case: str | None) -> boo
     True only when this run's use case declares ``twin_of`` the source's use
     case (the run's ``twin_of``, not the source's, decides the direction: a
     twin run may reuse its base's stages, and a base run never reuses a
-    twin's). A source that records no use case is never a twin.
+    twin's). A run started without a use case cannot cross this boundary.
     """
 
     return (
@@ -243,7 +243,7 @@ def check_reuse_use_case(
     """Raise when the saved run belongs to another use case or target (D405).
 
     Output digests show a copied stage is intact, not that it was produced for
-    the requested use case. A source whose record names no use case cannot
+    the requested use case. A source started without a use case cannot
     show that either, so it is refused too. ``reused`` names the stages the
     run copies and ``readers`` the stages that read the target (see
     :func:`target_readers` and :func:`recorded_target_readers`); when a copied

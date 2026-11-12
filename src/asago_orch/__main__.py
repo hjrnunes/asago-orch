@@ -1587,11 +1587,7 @@ def _report_run_inputs(
 
 
 def _use_case_root(args: argparse.Namespace) -> Callable[[], Path]:
-    """Return a function that loads the configuration and gives its use-cases root.
-
-    Pairing calls it only for a record that names a use case, so a pair of
-    records from before use cases needs no configuration.
-    """
+    """Return a function that loads the configuration and gives its use-cases root."""
 
     return lambda: _load(args).use_case_root
 

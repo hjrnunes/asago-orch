@@ -170,7 +170,7 @@ def partial_run(root: Path) -> Path:
 
 
 def old_run(root: Path) -> Path:
-    """Write a record from before use cases, target revisions and pins."""
+    """Write a sparse run record without target revisions and pins."""
 
     run = root / "old"
     _json(
@@ -182,6 +182,7 @@ def old_run(root: Path) -> Path:
             "outcome": "succeeded",
             "reused_from": None,
             "target": {"id": "klarna"},
+            "use_case": {"id": "klarna"},
             "stages": {"discover": "succeeded", "generate": "succeeded"},
         },
     )
@@ -360,13 +361,13 @@ def test_a_report_that_appears_later_is_linked_when_the_index_is_rewritten(
     assert _hrefs(html) == ["report/summary.html"]
 
 
-# --- an old record --------------------------------------------------------------------
+# --- a sparse record ---------------------------------------------------------------
 
 
-def test_an_old_record_reads_its_target_as_the_use_case(tmp_path: Path) -> None:
+def test_a_sparse_record_names_its_use_case(tmp_path: Path) -> None:
     html, markdown = _write(old_run(tmp_path))
 
-    use_case = "klarna (the record predates use cases; its target id)"
+    use_case = "klarna"
     assert use_case in html
     assert f"- **Use case:** {use_case}" in markdown
     assert "- **Target revision:** not recorded" in markdown

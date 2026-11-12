@@ -216,6 +216,15 @@ class RunFixture:
             "unmatched_packages": self.unmatched,
         }
         _write_json(self.dir / "stages/score/output/score.json", score)
+        _write_json(
+            self.dir / "run.json",
+            {
+                "schema_version": 1,
+                "run_id": self.dir.name,
+                "use_case": {"id": self.target},
+                "target": {"id": self.target},
+            },
+        )
         if evaluate:
             _write_evaluate(self, {"garak": {}}, "single_tool")
         return self.dir
@@ -589,6 +598,16 @@ def test_score_without_evaluate_output_is_refused(runs: Path) -> None:
             r"stages/evaluate/output/evaluate\.json"
         ),
     ):
+        read_scored_run(run_dir)
+
+
+def test_evaluated_run_without_run_document_is_refused(runs: Path) -> None:
+    run = RunFixture(runs, "run-1")
+    run.package("SCN-001")
+    run_dir = run.finish()
+    (run_dir / "run.json").unlink()
+
+    with pytest.raises(ReportError, match=r"no run document at .*run\.json"):
         read_scored_run(run_dir)
 
 
