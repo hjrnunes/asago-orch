@@ -663,14 +663,16 @@ def _probe_document(
         return 1, _error_document(f"probe_request_unreadable: {exc}")
     judges = None
     if args.judge_model is not None:
-        judges = ProbeJudges(
-            model=args.judge_model,
-            saved=load_saved_judges(
+        try:
+            saved = load_saved_judges(
                 args.judge_reuse,
                 model=args.judge_model,
                 prompt_version=_prompt_version(),
-            ),
-            record_dir=args.judge_dir,
+            )
+        except ValueError as exc:
+            return 1, _error_document(f"judge_reuse_unsupported: {exc}")
+        judges = ProbeJudges(
+            model=args.judge_model, saved=saved, record_dir=args.judge_dir
         )
     return run_probes(
         args.package,
