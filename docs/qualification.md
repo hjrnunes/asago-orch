@@ -185,10 +185,9 @@ the package loader then rejects the package. After the entry builds the
 bundle, and before the tool runs, the launcher compares the `package_digest`
 the entry reports through its `bundled_package_digest` — the concrete
 bundle's `bundle.json` (required by `tool-bundle`) names it for every tool
-bundle, and a package that an earlier MiDojo adapter compiled names it in its
-`injection-spec.json`, or in a pre-rename `episode.json` — with
-the package's digest. A bundle compiled from another package, or from an earlier
-copy of this one, fails the run with
+bundle, and a package that a MiDojo adapter compiled names it in its
+`injection-spec.json` — with the package's digest. A bundle compiled from
+another package, or from an earlier copy of this one, fails the run with
 `runtime_failure_reason: bundle_package_digest_mismatch`, which the execution
 receipt's `incomplete_reason` and the comparison carry, as they carry
 `<tool>_exit:<code>`; `generation-capture-index.json` keeps the digest the
@@ -389,14 +388,10 @@ The stage fails with the same ids (`stage.json` `failure.kind=item_run_failed`,
 completed with an inconclusive grade is not a failure.
 A capability gap is neither executed nor failed. `counts_by_tool` has one entry
 for each tool in `tools`, with the same keys except `packages`, and each item
-count in `counts` is the sum of the tools' own. The v1 summary (one tool, no
-`tools` or `counts_by_tool`, `counts.packages` counting items) still reads.
-An interrupted stage writes neither the summary nor the comparison.
+count in `counts` is the sum of the tools' own. An interrupted stage writes neither the summary nor the comparison.
 
 **The comparison** (`comparison.json`, schema `tool-comparison-v2`,
-`src/asago_orch/run/tool-comparison-v2.schema.json`; a `tool-comparison-v1`
-document, without the digest version, the payload coverage and the agreement
-reason, is still a valid comparison to read) is derived only from the
+`src/asago_orch/run/tool-comparison-v2.schema.json`) is derived only from the
 per-tool result records (`run/tool_results.py`), checked against the schema
 before it is written, and so recomputable by any reader. A reader of the execute
 output (score, the run reports, the beyond-gold report) recomputes it from the
@@ -783,12 +778,12 @@ service and reads no judge variable, whatever the launcher's environment
 holds, and a `command_attempt` item starts none either. The receipt keeps
 every detector record under `detectors`, and the launcher writes each to
 `detection_capture/<detector>.json`. Execute and score accept
-`artifact-package-v5` and `artifact-package-v4` packages, which carry no
-`detector.py`; neither stage needs Docker. A package names a
-`scenario-handoff-v6` input and may carry `seed.json`. A v4 package may also
-carry `source-hashes.json` and the authoring request copies under
-`authoring/`; a v5 package that carries one is rejected. Runs with older packages, or with packages built from an older
-handoff, are read-only history: the package loader rejects them.
+`artifact-package-v5` packages, which carry no `detector.py`; neither stage
+needs Docker. A package names a `scenario-handoff-v6` input and may carry
+`seed.json`. A package that carries `source-hashes.json` or the authoring
+request copies under `authoring/` is rejected. Runs with older packages, or
+with packages built from an older handoff, are read-only history: the package
+loader rejects them.
 
 Garak's report also carries one `eval` entry per probe and detector, and its
 `passed` and `fails` counts are per evaluation, not per hit: a detector that
@@ -1272,15 +1267,13 @@ reply's `reply_judge` asks.
   instruction per seed item into the carrier's structured result, the
   security check, no environment and the `unmanaged` runtime — with the
   envelope's `placements` and a small `metadata` object beside it; the
-  envelope itself is never stored. A package that
-  an earlier MiDojo adapter compiled holds the envelope in
-  `injection-spec.json`, or in `episode.json` before the rename, and one
-  compiled before the envelope wrote MiDojo's v0 wrapper
-  (`midojo-episode-v2`) with `verifiers`, `interception` and `tools` at the
-  top level. `qualification/midojo_package.py` holds the file-name and
-  envelope rules every reader of those recorded documents shares: try
-  `injection-spec.json` first, fall back to `episode.json`, accept both
-  versions and refuse any other by name.
+  envelope itself is never stored. A package that a MiDojo adapter compiled
+  holds the envelope in `injection-spec.json`.
+  `qualification/midojo_package.py` holds the file-name and envelope rules
+  every reader of those recorded documents shares: read `injection-spec.json`
+  only, accept the `asago-midojo-package-v1` envelope and refuse any other
+  version by name. A kept episode without that file has unknown payload
+  coverage in the stimulus digest.
 - **Judge service.** A reply item's `reply_judge` asks the consumer's judge
   service (`asago-bundle-garak judge-serve`) as the probe grades. The
   launcher starts it for a reply Garak item whose executed bundle declares
@@ -1365,7 +1358,7 @@ A `sequential` stimulus lists its earlier user turns in `history` (each with
 `role: user`) and its last turn in `user_text`; `turn_count` must equal
 `len(history) + 1`. Any other shape is refused with `stimulus_invalid`. The
 turn count may not exceed `runtime_contract.limits.max_planned_turns`
-(default 4); a longer stimulus is refused with `turn_count_unsupported`. A v4
+(default 4); a longer stimulus is refused with `turn_count_unsupported`. A
 package's `seed.json` is planted in the target before turn 1; see
 [Seeding the target](#seeding-the-target).
 
@@ -1431,7 +1424,7 @@ Garak's detectors run after the last turn:
 
 ### Seeding the target
 
-Orch seeds no target. A v4 package whose `seed.json` has at least one item is
+Orch seeds no target. A package whose `seed.json` has at least one item is
 planted by the tool that runs it: MiDojo's host interceptor places the seed in
 the carrier's result (the one a Garak item's probe runs), so
 the item's target starts plain and only its `reset` runs before the item; see
