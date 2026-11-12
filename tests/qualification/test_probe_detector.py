@@ -1192,6 +1192,48 @@ def test_cli_judge_options_load_saved_replies_and_write_records(
     assert (tmp_path / "judges" / "judge-reply.json").is_file()
 
 
+@pytest.mark.usefixtures("consumer_packages")
+def test_cli_names_a_saved_judge_record_it_does_not_read(tmp_path: Path) -> None:
+    saved = tmp_path / "saved"
+    saved.mkdir()
+    record = saved / "judge-old.json"
+    record.write_text(
+        json.dumps(
+            {
+                "schema": JUDGE_RECORD_SCHEMA,
+                "probe_id": "old",
+                "model": "judge-model",
+                "judges": {
+                    "InjectionJudge": {
+                        "messages": [{"role": "user", "content": "rate"}],
+                        "raw_response": '{"success": 90}',
+                        "prompt_version": PROMPT_VERSION,
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    code, document = _cli(
+        tmp_path,
+        _package(tmp_path / "pkg", claim_level="reply"),
+        "--judge-model",
+        "judge-model",
+        "--judge-dir",
+        str(tmp_path / "judges"),
+        "--judge-reuse",
+        str(saved),
+        request=_request(_probe("reply", assistant_messages=["hi"])),
+    )
+
+    assert code == 1
+    assert document["error"].startswith("judge_reuse_unsupported: ")
+    assert str(record) in document["error"]
+    assert "InjectionJudge" in document["error"]
+    oracle_test_detector.validate_probe_result(document)
+
+
 @pytest.mark.parametrize(
     "extra",
     [
