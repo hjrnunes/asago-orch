@@ -79,8 +79,8 @@ EVIDENCE_INTEGRITY_REASONS = frozenset(
         "verdict_utility_graded",
     }
 )
-# The generations the writers produced without the 13c envelope: the v2 body
-# stamped() keeps when the schema refuses it.
+# The generations the writers produced without the 13c envelope: the current
+# body stamped() keeps when the schema refuses it.
 _LENIENT_VERSIONS = (SCHEMA_VERSION,)
 
 
@@ -680,8 +680,8 @@ def first_attempt(document: Mapping[str, Any]) -> Mapping[str, Any]:
 def _read_through_spec(document: dict[str, Any], package_dir: Path) -> dict[str, Any]:
     """Return ``document`` after its installed spec accepted it.
 
-    An unenveloped v2 body stays as written: :func:`stamped` keeps a body the
-    schema refuses as the failure evidence a failed adapter leaves. Every
+    An unenveloped current body stays as written: :func:`stamped` keeps a body
+    the schema refuses as the failure evidence a failed adapter leaves. Every
     other document reads through the installed spec set, so a refusal is the
     reader's own.
     """
