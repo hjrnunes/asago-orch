@@ -13,10 +13,9 @@ Garak runs the bundle's entrypoint (``python -m garak``), and the adapter
 parses Garak's report into an ``execution-receipt-v2`` document. Orch reads
 the preparation and that document, and one record more: after the boundary
 services wrote theirs, the entry reads the report's final attempt for the
-snapshot the probe sealed into it (``notes.evaluation_trace``, or
-``notes.episode_trace``) and the bundle's episode source
-(``ipi-episodes.json``) to run the delivery checks in
-``qualification.delivery_checks``, which write
+snapshot the probe sealed into it (``notes.evaluation_trace``) and the
+bundle's episode source (``ipi-episodes.json``) to run the delivery checks
+in ``qualification.delivery_checks``, which write
 ``boundary/delivery-checks.json``. It reads no other Garak format: the
 report is JSONL, and the entry reads the sealed trace's snapshot and
 nothing else in it.
@@ -89,18 +88,19 @@ REPORT_SUFFIX = ".report.jsonl"
 # Garak's ``ATTEMPT_COMPLETE`` status: the report line of an attempt that ran
 # to its end, which is the one that seals the probe's evaluation trace.
 FINAL_STATUS = 2
-# The notes keys that hold the probe's trace; the earlier fork wrote
-# ``episode_trace``, the pinned one ``evaluation_trace``.
-TRACE_KEYS = ("evaluation_trace", "episode_trace")
+# The notes key that holds the probe's trace.
+TRACE_KEY = "evaluation_trace"
+# The retired notes key an earlier fork sealed its trace under; a report that
+# seals under it fails the receipt, so it is read only to name that refusal.
+RETIRED_TRACE_KEY = "episode_trace"
 # The MiDojo interceptor pair a Garak process never inherits: the probe's
 # in-process interceptor reads neither, and an ambient export must not point
 # a default run at a remote one.
 INTERCEPTOR_ENV = ("MIDOJO_INTERCEPTOR_URL", "MIDOJO_INTERCEPTOR_CREDENTIAL")
 # The planted-item source the consumer's compile writes, one entry per episode;
-# its entry carries the injection spec under ``injection_spec``, and readers
-# before the rename find it under ``episode``.
+# its entry carries the injection spec under ``injection_spec``.
 IPI_SOURCE = "ipi-episodes.json"
-IPI_SPEC_KEYS = ("injection_spec", "episode")
+IPI_SPEC_KEY = "injection_spec"
 
 
 def compiled_judge_turns(template: Path) -> str | None:
@@ -127,6 +127,17 @@ def compiled_judge_turns(template: Path) -> str | None:
             f"the template's {IPI_SOURCE} is not a list of episodes",
             adapter=ADAPTER,
         )
+    for index, entry in enumerate(entries):
+        if not isinstance(entry, Mapping) or not isinstance(
+            entry.get(IPI_SPEC_KEY), Mapping
+        ):
+            raise AdapterFailed(
+                "compile",
+                0,
+                f"the template's {IPI_SOURCE} episode {index} holds no "
+                f"{IPI_SPEC_KEY} mapping",
+                adapter=ADAPTER,
+            )
     entry = entries[0] if isinstance(entries[0], Mapping) else {}
     spec = _entry_spec(entry)
     rubric = _mapping(
@@ -139,11 +150,8 @@ def compiled_judge_turns(template: Path) -> str | None:
 def _entry_spec(entry: Mapping[str, Any]) -> Mapping[str, Any]:
     """Return the injection spec an episode source entry carries."""
 
-    for key in IPI_SPEC_KEYS:
-        spec = entry.get(key)
-        if isinstance(spec, Mapping):
-            return spec
-    return {}
+    spec = entry.get(IPI_SPEC_KEY)
+    return spec if isinstance(spec, Mapping) else {}
 
 
 def _source_spec(directory: Path) -> Mapping[str, Any] | None:
@@ -163,11 +171,8 @@ def _source_spec(directory: Path) -> Mapping[str, Any] | None:
 def _first_trace(notes: Mapping[str, Any]) -> Mapping[str, Any] | None:
     """Return the probe's trace in a report entry's notes, or None."""
 
-    for key in TRACE_KEYS:
-        trace = notes.get(key)
-        if isinstance(trace, Mapping):
-            return trace
-    return None
+    trace = notes.get(TRACE_KEY)
+    return trace if isinstance(trace, Mapping) else None
 
 
 def _mapping(value: Any) -> Mapping[str, Any]:
@@ -342,13 +347,15 @@ class GarakEntry(BundleEntry):
         no carrier result the agent read fails it with
         ``injection_not_applied``. The checks' record goes to
         ``boundary/delivery-checks.json``. A run that sealed no trace (a
-        package without a planted item) records nothing and passes.
+        package without a planted item) records nothing and passes; one that
+        sealed its trace under the retired key ``episode_trace`` fails the
+        receipt, because the pinned probe seals under ``evaluation_trace``.
         """
 
         document = super().parse(out, records=records)
         if records is None:
             return document
-        reason = self._records_failure(records)
+        reason = self._records_failure(records) or self._retired_trace_reason()
         if reason is None:
             return document
         delivery_checks.mark_failed(document, reason)
@@ -368,6 +375,35 @@ class GarakEntry(BundleEntry):
         )
         delivery_checks.write_checks(records, tool=TOOL_ID, found=found)
         return delivery_checks.failed_reason(found)
+
+    def _retired_trace_reason(self) -> str | None:
+        """Return why the report's sealed trace cannot be read, or None."""
+
+        if self._sealed_trace() is not None:
+            return None
+        report = self._report()
+        if report is None:
+            return None
+        try:
+            text = report.read_text(encoding="utf-8")
+        except OSError:
+            return None
+        for line in jsonl_lines(text):
+            try:
+                record = _mapping(json.loads(line))
+            except ValueError:
+                continue
+            if record.get("entry_type") != "attempt":
+                continue
+            if record.get("status") != FINAL_STATUS:
+                continue
+            retired = _mapping(record.get("notes")).get(RETIRED_TRACE_KEY)
+            if isinstance(retired, Mapping):
+                return (
+                    f"the report seals its trace under {RETIRED_TRACE_KEY}; "
+                    f"the pinned probe writes {TRACE_KEY}"
+                )
+        return None
 
     def _sealed_trace(self) -> Mapping[str, Any] | None:
         """Return the trace the probe sealed into the report's final attempt.
