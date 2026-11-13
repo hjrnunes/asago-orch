@@ -67,12 +67,12 @@ def _tools(value: Any) -> str:
 def target_revision(run: Mapping[str, Any]) -> tuple[str, str]:
     """Return the target checkout's commit and dirty state, as words to show.
 
-    A record from before the revision was recorded has no ``revision`` key and
-    reads "not recorded"; a null revision is a target without a git checkout.
+    A run without a use case records no target, so no revision, and reads
+    "not recorded"; a null revision is a target without a git checkout.
     """
 
     target = _mapping(run.get("target"))
-    if "revision" not in target:
+    if not target:
         return NOT_RECORDED, NOT_RECORDED
     revision = target.get("revision")
     if isinstance(revision, Mapping):
@@ -128,9 +128,9 @@ def _facts(run: Mapping[str, Any]) -> Markup:
 def _target(run: Mapping[str, Any]) -> Markup:
     """Return the use case and the target's checkout revision, then its digests.
 
-    The use case is the one the record names. A record from before the
-    revision was recorded has no ``revision`` key and shows "not recorded"; a
-    null revision is a target without a git checkout.
+    The use case is the one the record names. A run without a use case records
+    no target, so no revision, and shows "not recorded"; a null revision is a
+    target without a git checkout.
     """
 
     target = _mapping(run.get("target"))

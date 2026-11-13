@@ -242,39 +242,28 @@ def test_the_provenance_names_a_target_without_a_checkout(
     assert "Checkout dirty no git checkout" in text
 
 
-# --- records from before the revision ---------------------------------------
+# --- a run without a use case -----------------------------------------------
 
 
-def _drop_revision(pipeline: ScoredPipeline, run_id: str = "src") -> dict:
+def _null_target(pipeline: ScoredPipeline, run_id: str = "src") -> dict:
     path = pipeline.runs / run_id / "run.json"
     document = json.loads(path.read_text(encoding="utf-8"))
-    del document["target"]["revision"]
+    document["target"] = None
     path.write_text(json.dumps(document), encoding="utf-8")
     return document
 
 
-def test_a_record_from_before_the_revision_still_reports(
+def test_a_run_that_records_no_target_still_reports(
     checkout: CheckoutPipeline,
 ) -> None:
-    document = _drop_revision(checkout)
+    document = _null_target(checkout)
 
     text = _text(run_provenance(document))
     results = build_report_results(checkout.runs / "src")
 
     assert "Checkout commit not recorded" in text
     assert "Checkout dirty not recorded" in text
-    assert results["target"] == TARGET
-
-
-def test_a_record_from_before_the_revision_is_reused(
-    checkout: CheckoutPipeline,
-) -> None:
-    _drop_revision(checkout)
-
-    assert (
-        checkout.run_for(TARGET, "resumed", "--from", "execute", "--reuse", "src") == 0
-    )
-    assert checkout.revision("resumed") == {"commit": checkout.head, "dirty": False}
+    assert results["target"] is None
 
 
 # --- reuse ----------------------------------------------------------------

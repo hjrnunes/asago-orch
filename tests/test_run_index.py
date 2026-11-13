@@ -170,7 +170,7 @@ def partial_run(root: Path) -> Path:
 
 
 def old_run(root: Path) -> Path:
-    """Write a sparse run record without target revisions and pins."""
+    """Write a sparse run record whose target has no git checkout and no pins."""
 
     run = root / "old"
     _json(
@@ -181,7 +181,7 @@ def old_run(root: Path) -> Path:
             "created_at": "2025-01-01T00:00:00+00:00",
             "outcome": "succeeded",
             "reused_from": None,
-            "target": {"id": "klarna"},
+            "target": {"id": "klarna", "revision": None},
             "use_case": {"id": "klarna"},
             "stages": {"discover": "succeeded", "generate": "succeeded"},
         },
@@ -370,7 +370,7 @@ def test_a_sparse_record_names_its_use_case(tmp_path: Path) -> None:
     use_case = "klarna"
     assert use_case in html
     assert f"- **Use case:** {use_case}" in markdown
-    assert "- **Target revision:** not recorded" in markdown
+    assert "- **Target revision:** no git checkout" in markdown
     assert "- **Pins captured at:** not recorded" in markdown
     assert "Reused from" not in markdown
     assert "No repository pins are recorded." in markdown
@@ -390,6 +390,7 @@ def test_both_files_name_a_declared_target_and_its_unobserved_state(
         "id": "declared-target",
         "kind": "declared",
         "runtime_context": "declared",
+        "revision": None,
     }
     record["tools"] = ["garak"]
     _json(run / "run.json", record)
