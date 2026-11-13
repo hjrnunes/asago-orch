@@ -33,22 +33,20 @@ dev = [
     "ruff>=0.6",
 ]
 
-[tool.uv]
-# The consumer pins midojo-spec for itself until the milestone re-pin; orch reads
-# the newer module, so one override names the commit that resolves.
-override-dependencies = [
-    "midojo-spec @ git+file:///Users/hjrnunes/workspace/asago/midojo@4a356b71866c2f76ab82fbf021ed420b035ff869#subdirectory=packages/midojo-spec",
-]
-
 [tool.uv.sources]
-# ``asago_bundle_core`` ships the ``execution-receipt`` and ``tool-bundle`` specs,
-# and ``asago_injection_spec`` ships ``midojo-delivery``; orch keeps no copy.
+# ``asago_bundle_core`` ships the ``execution-receipt`` and ``tool-bundle`` specs, and
+# ``asago_package`` ships ``artifact-package``, ``capability-gap`` and ``runtime-contract``;
+# orch keeps no copy.
 asago-bundle-core = { path = "../asago-artifact-generator/packages/asago-bundle-core", editable = true }
 asago-contracts-core = { path = "../asago-scenario-generator/packages/asago-contracts-core", editable = true }
 asago-injection-spec = { path = "../asago-artifact-generator/packages/asago-injection-spec", editable = true }
 asago-handoff = { path = "../asago-scenario-generator/packages/asago-handoff", editable = true }
 asago-package = { path = "../asago-artifact-generator/packages/asago-package", editable = true }
 asago-report-kit = { path = "../asago-scenario-generator/packages/asago-report-kit", editable = true }
+# The consumer's packages resolve ``midojo-spec`` through the consumer checkout's own pin,
+# so this line must name the same URL and revision. A different one makes ``uv lock`` fail
+# with conflicting URLs for ``midojo-spec``.
+midojo-spec = { git = "https://github.com/hjrnunes/midojo.git", subdirectory = "packages/midojo-spec", rev = "466d24c9a7bd9c4dbff541f87ed576eb8b09bae7" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/asago_orch"]
