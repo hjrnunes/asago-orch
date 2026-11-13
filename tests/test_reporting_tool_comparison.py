@@ -215,11 +215,6 @@ def test_payloads_whose_place_is_unknown_are_not_said_to_be_different_input(
     assert "different input" not in validation
     rows = _summary_rows(render_summary(backbone, results, identity=[]))
     assert "The tools' payloads could not be compared" in _text(rows["SCN-001"])
-    # A row written before the cause still says different input for known coverage.
-    del row["comparison_cause"]
-    path.write_text(json.dumps(document), encoding="utf-8")
-    older = _text(_part(_trace(backbone, load_results(path), "SCN-001"), "validation"))
-    assert "tools sent different input" in older
 
 
 def _keep_not_detected(document: dict[str, Any]) -> None:

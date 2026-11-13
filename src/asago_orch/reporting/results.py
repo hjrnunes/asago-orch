@@ -52,8 +52,9 @@ class ExecutionResult:
     run or why its capture is incomplete. *stimulus_digest* identifies what
     the tool sent, by the rule of *stimulus_digest_version*, and
     *payload_coverage* says whether the planted payloads it covers are
-    ``known`` or ``unknown``; a file written before them has neither (None),
-    and its digest covers the user turns only. The remaining fields are
+    ``known`` or ``unknown``; the digest is None when the coverage is
+    ``unknown`` or the first attempt sent no turn, and it then covers no
+    input. The remaining fields are
     those of an executed package and are None otherwise: *watched_operations*
     are the operations the launcher route watched (not what the assistant
     did) and *attempted_operations* the watched ones the assistant called, each None
@@ -93,8 +94,8 @@ class ScenarioResult:
     ``not_comparable``, ``single_tool`` or ``no_verdict``), None when the file
     records none. *comparison_cause* names which check made a
     ``not_comparable`` scenario so (``digest_versions``,
-    ``payloads_unknown``, ``slots_unknown`` or ``different_input``), None
-    for any other or in a file written before it.
+    ``payloads_unknown``, ``slots_unknown`` or ``different_input``); every
+    ``not_comparable`` row names one, and any other row names none.
     """
 
     executions: Mapping[str, ExecutionResult] = field(default_factory=dict)
