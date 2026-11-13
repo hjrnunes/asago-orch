@@ -253,11 +253,10 @@ manifest's authority (mini-agents) ships no lock, so the orch mirror's lock
 names its files and doctor takes each authority digest from the file itself.
 Consumer-owned `artifact-package`, `capability-gap` and `runtime-contract` live
 in the consumer's `asago-package` library, and `execution-receipt` and
-`tool-bundle` in `asago-bundle-core`; `midojo-delivery` lives in
-`asago-injection-spec`. Orch installs those libraries and reads and stamps
-through them, so it keeps no mirror of them and no `contracts:` entry names
-them. The shared core ships `scenario-handoff` to the consumer, and orch keeps
-no copy of it either. `path_env`
+`tool-bundle` in `asago-bundle-core`. Orch installs those libraries and reads
+and stamps through them, so it keeps no mirror of them and no `contracts:` entry
+names them. The shared core ships `scenario-handoff` to the consumer, and orch
+keeps no copy of it either. `path_env`
 entries and the optional gitignored `config/projects.local.yaml` support local
 checkout layouts.
 

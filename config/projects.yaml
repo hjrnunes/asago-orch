@@ -204,17 +204,13 @@ tools:
     # Before it, at adb4c0d: the pre-rename `episode` modules,
     # classes and aliases are gone, so `midojo.injection_spec`,
     # `midojo.evaluation_handle` and `DEFAULT_EVALUATION_NAME` are the only
-    # paths; readers of recorded data stay indefinitely (`midojo-episode-v1`
-    # and `-v2` documents, the envelope's `episode` member, the `episode.json`
-    # filename, `episode_trace`/`ipi_episode` notes and v1 receipts). Its
-    # inconclusive-vector generator imports the current names, and Garak's copy
-    # moved with it (f91069c1).
+    # paths. Its inconclusive-vector generator imports the current names, and
+    # Garak's copy moved with it (f91069c1).
     #
     # Before it, at 24b0b23: an outcome's `probe_key` is `slot_key`
     # in the sealed result, the delivery fact, the exposure item and the SDK's
-    # `InjectionOutcome`, while a reader still accepts `probe_key` from a v1
-    # record. `midojo-delivery-v2` and `execution-receipt-v2` name `slot_key`,
-    # and Garak's copy moved with them (7b80e4d2).
+    # `InjectionOutcome`; `execution-receipt-v1` names `slot_key`, and
+    # Garak's copy moved with it (7b80e4d2).
     #
     # Before it, at 162233f: c6ca89b moved the Garak-ported rubric judge into
     # `midojo_sdk.rubric_judge` (stdlib only, the same PROMPT_VERSION and the same
@@ -491,8 +487,8 @@ default_tools: [garak]
 # `contracts/`; doctor compares every file both locks list, byte for byte and
 # against the recorded digest. A contract an installed package ships (or that
 # orch only passes through) has no entry: `asago_bundle_core` ships
-# `execution-receipt` and `tool-bundle`, `asago_injection_spec` ships
-# `midojo-delivery`, and the shared core ships `scenario-handoff`.
+# `execution-receipt` and `tool-bundle`, and the shared core ships
+# `scenario-handoff`.
 contracts:
   # The producer owns the target-profile contract, and the consumer's
   # target-input loader reads profiles through its copy; no package ships it,
