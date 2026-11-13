@@ -10,12 +10,11 @@ sent different input (a null digest of a known coverage is left out of that
 check); its ``agreement_reason`` says which. Otherwise equal verdicts
 ``agree`` and unequal ones ``disagree``. No reader picks a winner.
 
-Two tools sent the same input when their digests are equal. A tool whose
-digest does not establish what was placed where (an episode
-read from its receipt alone, unless the receipt names the seed slot of every
-placement, or a placement that does not say how it transformed its text) is
-the same input as no other, even one with an equal digest; the reason says
-the places are not known.
+Two tools sent the same input when their digests are equal and their receipts
+establish where they placed each payload. An emitted outcome without a valid
+seed slot, a matching selector or a string transformation does not establish
+its place. Such a tool is the same input as no other, even one with an equal
+digest; the reason names the gap.
 
 ``comparison_cause`` names which check made a scenario ``not_comparable``:
 ``digest_versions``, ``payloads_unknown`` (a tool's payload coverage is

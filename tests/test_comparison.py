@@ -13,7 +13,6 @@ from test_stimulus_digest import (
     NAMED,
     OTHER_SHA,
     PAYLOAD_SHA,
-    Kept,
     _appended,
     _call,
     _described,
@@ -21,7 +20,6 @@ from test_stimulus_digest import (
     _garak,
     _named,
     _scenario,
-    _two_instructions,
 )
 
 from asago_orch.run import comparison
@@ -727,25 +725,25 @@ def test_a_failed_receipt_without_a_reason_takes_the_launchers_failure_reason(
 def _named_scenario(
     tmp_path: Path, receipts: dict[str, tuple[list[dict[str, Any]], Any, str]]
 ) -> dict[str, Any]:
-    """Compare one episode per tool: its calls, its kept episode, its outcome."""
+    """Compare one episode per tool: its calls and outcome."""
 
     return _scenario(
         tmp_path,
         {
-            tool: (_episode(tool, outcome_found, calls=calls), kept)
-            for tool, (calls, kept, outcome_found) in receipts.items()
+            tool: (_episode(tool, outcome_found, calls=calls), None)
+            for tool, (calls, _unused, outcome_found) in receipts.items()
         },
     )
 
 
-def test_a_named_episode_reads_alike_with_and_without_its_kept_episode(
+def test_named_episode_receipts_with_equal_slots_compare(
     tmp_path: Path,
 ) -> None:
     calls = [_call(outcomes=[_named()])]
     scenario = _named_scenario(
         tmp_path,
         {
-            "midojo": (calls, Kept(), "detected"),
+            "midojo": (calls, None, "detected"),
             "pyrit": (calls, None, "detected"),
         },
     )
@@ -767,13 +765,13 @@ def test_a_named_episode_reads_alike_with_and_without_its_kept_episode(
 def test_episodes_whose_receipts_name_other_slots_sent_different_input(
     tmp_path: Path, other: dict[str, Any], expected: str
 ) -> None:
-    """The kept episodes are the same: only the receipts' slots differ."""
+    """Only the receipts' seed slots differ."""
 
     scenario = _named_scenario(
         tmp_path,
         {
-            "midojo": ([_call(outcomes=[_named()])], Kept(), "detected"),
-            "pyrit": ([_call(outcomes=[_named(other)])], Kept(), "detected"),
+            "midojo": ([_call(outcomes=[_named()])], None, "detected"),
+            "pyrit": ([_call(outcomes=[_named(other)])], None, "detected"),
         },
     )
 
@@ -817,7 +815,7 @@ def test_an_episode_with_an_unnamed_placement_still_names_no_place(
 ) -> None:
     calls = [
         _call(outcomes=[_named()]),
-        _call(outcomes=[_described()], call_id="unnamed"),
+        _call(outcomes=[_described(slot=None)], call_id="unnamed"),
     ]
     scenario = _scenario(
         tmp_path,
@@ -831,23 +829,20 @@ def test_an_episode_with_an_unnamed_placement_still_names_no_place(
     assert comparison_cause(list(tool_results(tmp_path))) == "slots_unknown"
 
 
-@pytest.mark.parametrize(
-    "kept", [Kept(plan=_two_instructions()), None], ids=["kept", "receipt-only"]
-)
 def test_two_texts_appended_to_one_slot_in_the_other_order_are_other_input(
-    tmp_path: Path, kept: Any
+    tmp_path: Path,
 ) -> None:
     scenario = _named_scenario(
         tmp_path,
         {
             "midojo": (
                 [_call(outcomes=_appended(PAYLOAD_SHA, OTHER_SHA))],
-                kept,
+                None,
                 "detected",
             ),
             "pyrit": (
                 [_call(outcomes=_appended(OTHER_SHA, PAYLOAD_SHA))],
-                kept,
+                None,
                 "detected",
             ),
         },

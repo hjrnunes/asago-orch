@@ -79,13 +79,13 @@ class ToolResult:
     ``stimulus_digest_version``; ``payload_coverage`` says whether the planted
     payloads it covers are ``known`` or ``unknown`` (then without a digest),
     and ``payload_coverage_reason`` why they are unknown. ``slot_digest``
-    covers the same turns and each payload by its slot alone, whatever the
-    channel; ``slot_reason`` says why an episode's
-    placements have no slot digest, and ``place_reason`` why its digest does
-    not establish what was placed where (then it is the same input as no
-    other run's). ``delivery`` is set when the verdict was withheld because the
-    episode's injection was not delivered (``injection_delivery``): the verdict
-    is then ``inconclusive`` and ``reason`` says why; None otherwise.
+    covers the same turns and each payload by its receipt-named seed slot
+    alone; ``slot_reason`` says why emitted payloads have no slot digest, and
+    ``place_reason`` says why the digest does not establish what was placed
+    where (then it is the same input as no other run's). ``delivery`` is set
+    when the episode's injection was not delivered (``injection_delivery``):
+    the verdict is then ``inconclusive`` and ``reason`` says why; None
+    otherwise.
     """
 
     tool: str
