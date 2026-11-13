@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 import yaml
+from execute_fixture import write_execute_manifest
 
 import asago_orch.beyond_gold as beyond_gold
 from asago_orch.__main__ import main
@@ -46,7 +47,6 @@ from asago_orch.run.comparison import (
     compare,
 )
 from asago_orch.run.evaluate import EVALUATE_SCHEMA, INVENTORY_KEY
-from asago_orch.run.execute_layout import make_manifest, write_manifest
 from asago_orch.run.execution_receipt import EXECUTION_RECEIPT_FILENAME, project
 from asago_orch.run.receipts import receipt_fields
 from asago_orch.run.tool_results import tool_results
@@ -228,14 +228,7 @@ class RunFixture:
         )
         execute = self.dir / "stages/execute/output"
         scenarios = [entry["scenario_id"] for entry in self.unmatched]
-        write_manifest(
-            execute,
-            make_manifest(
-                ("garak",),
-                scenarios,
-                {("garak", scenario_id): "run" for scenario_id in scenarios},
-            ),
-        )
+        write_execute_manifest(execute, scenarios)
         for scenario_id in scenarios:
             item = execute / "garak" / scenario_id
             frozen = item / "receipt.json"
@@ -363,7 +356,7 @@ def _to_tool_layout(run_dir: Path, plans: dict[str, dict[str, Any]]) -> None:
                 _tool_receipt(tool, scn, outcome, user),
             )
             _write_json(output / tool / scn / "receipt.json", {"run": f"{tool}/{scn}"})
-    write_manifest(output, make_manifest(TOOLS, sorted(plans), manifest_plans))
+    write_execute_manifest(output, sorted(plans), tools=TOOLS, plans=manifest_plans)
 
 
 def _two_tool_run(runs: Path) -> Path:
