@@ -5,8 +5,8 @@ launcher killed mid-run leaves every request it counted. The accounting record
 is a summary of those rows plus the cap that applied.
 
 Token totals cover the completion requests a leg forwarded. A completion
-whose row holds no usage (the provider reported none, the request failed or
-never finished, or the row predates usage) counts in
+whose row holds no usage (the provider reported none, or the request failed
+or never finished) counts in
 ``requests_without_usage`` and adds no tokens. Every other forwarded request
 (a model list, anything else) counts in ``requests_usage_not_applicable``, so
 a leg's three counts add up to its forwarded requests. A leg where no request

@@ -166,8 +166,8 @@ def loop_guard_signature(
 def is_reusable_stage(document: Mapping[str, Any]) -> bool:
     """Return whether a saved ``stage.json`` document may be reused.
 
-    ``failed`` records with ``item_failures`` and a successful item were
-    written before the ``partial`` status existed and mean the same thing.
+    A ``failed`` record with ``item_failures`` and a successful item is a
+    partial stage: its readable items may be reused.
     """
 
     status = document.get("status")
