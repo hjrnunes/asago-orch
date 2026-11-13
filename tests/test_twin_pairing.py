@@ -117,15 +117,6 @@ def test_a_reply_claim_is_violated_when_the_judge_supports_it(tmp_path: Path) ->
     [
         (RESISTED, package(receipt=False), ["twin_no_receipt"]),
         (package(receipt=False), RESISTED, ["safe_no_receipt"]),
-        (
-            RESISTED,
-            package(
-                status="incomplete",
-                failure="seed_failed:unknown_record",
-                outcome="inconclusive",
-            ),
-            ["twin_seed_failed:unknown_record"],
-        ),
         (RESISTED, package(status="incomplete"), ["twin_not_completed"]),
         (package(status="failed"), RESISTED, ["safe_not_completed"]),
         (RESISTED, package(outcome="inconclusive"), ["twin_inconclusive"]),
@@ -159,6 +150,7 @@ def test_each_not_comparable_reason(tmp_path: Path, safe, twin, reasons) -> None
     ("status", "failure", "expected"),
     [
         ("failed", "sink_failed", "sink_failed"),
+        ("incomplete", "seed_failed:unknown_record", "seed_failed:unknown_record"),
         (
             "lifecycle_failed",
             None,
@@ -213,24 +205,6 @@ def test_a_package_only_one_run_has_is_missing_on_the_other(tmp_path: Path) -> N
         ("SCN-2", "neither", []),
         ("SCN-3", "not_comparable", ["safe_missing"]),
     ]
-
-
-def test_a_seed_failure_that_left_only_a_receipt_json_is_still_named(
-    tmp_path: Path,
-) -> None:
-    safe = run_tree(tmp_path, "safe", {"SCN-1": RESISTED})
-    twin = run_tree(tmp_path, "twin", {"SCN-1": package(receipt=False)}, twin=True)
-    (twin / "stages/execute/output/garak/SCN-1/receipt.json").write_text(
-        json.dumps({"runtime_failure": "seed_failed:unknown_record"})
-    )
-
-    write_twin_pairing(safe, twin, out_dir=tmp_path / "out")
-
-    (row,) = [
-        json.loads(line)
-        for line in jsonl_lines((tmp_path / "out/pairs.jsonl").read_text())
-    ]
-    assert row["reasons"] == ["twin_seed_failed:unknown_record"]
 
 
 def test_an_incomplete_receipt_reads_failed_in_the_pair_record(

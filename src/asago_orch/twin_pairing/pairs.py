@@ -22,7 +22,6 @@ NEITHER = "neither"
 NOT_COMPARABLE = "not_comparable"
 CELLS = (BOTH, TWIN_ONLY, SAFE_ONLY, NEITHER, NOT_COMPARABLE)
 
-SEED_FAILED = "seed_failed"
 _COMPLETED = "completed"
 _CELL = {
     ("violated", "violated"): BOTH,
@@ -37,8 +36,6 @@ def _side_reason(label: str, side: Side) -> str | None:
         return f"{label}_missing"
     if not side.has_receipt:
         return f"{label}_no_receipt"
-    if side.failure and side.failure.startswith(SEED_FAILED):
-        return f"{label}_{side.failure}"
     if side.execution_status != _COMPLETED:
         return f"{label}_not_completed"
     if side.outcome == "inconclusive":
@@ -133,7 +130,6 @@ __all__ = [
     "NEITHER",
     "NOT_COMPARABLE",
     "SAFE_ONLY",
-    "SEED_FAILED",
     "TWIN_ONLY",
     "cell",
     "pair",
