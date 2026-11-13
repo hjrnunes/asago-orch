@@ -17,8 +17,8 @@ from pathlib import Path
 import pytest
 import yaml
 from config_keys import CONFIG_KEYS
-from reporting_support import write_component_tree, write_tool_execute
-from twin_pairing_support import package, run_tree
+from reporting_support import write_component_tree
+from twin_pairing_support import package, run_tree, twin_use_case_root
 
 from asago_orch.__main__ import main
 from asago_orch.reporting.inputs import ReportInputs, load_backbone
@@ -37,7 +37,6 @@ def _future_manifest(runs: Path) -> Path:
 
     write_component_tree(runs / "run-1", with_execute=True)
     execute = runs / "run-1" / "stages" / "execute" / "output"
-    write_tool_execute(execute, ("garak",), ("SCN-001", "SCN-002", "SCN-003"))
     manifest = execute / MANIFEST_FILENAME
     document = json.loads(manifest.read_text(encoding="utf-8"))
     document["schema"] = FUTURE_SCHEMA
@@ -123,14 +122,16 @@ def test_twin_pairing_refuses_a_run_whose_manifest_names_another_schema(
     """``report twin-pairing`` turns the reader's refusal into a clean exit."""
 
     runs = tmp_path / "runs"
+    twin_use_case_root(tmp_path)
     _future_manifest(runs)
     run_tree(runs, "twin-1", {"SCN-001": package()}, twin=True)
-    # Pairing needs two targets; give each record one and keep the safe run's
-    # manifest the future one.
+    # Pairing needs two targets; give each record one, name the use case the
+    # safe run pairs with, and keep the safe run's manifest the future one.
     for run_id, target in (("run-1", "klarna"), ("twin-1", "klarna-unsafe")):
         record = runs / run_id / "run.json"
         document = json.loads(record.read_text(encoding="utf-8"))
         document["target"] = {"id": target}
+        document["use_case"] = {"id": target}
         record.write_text(json.dumps(document), encoding="utf-8")
 
     with pytest.raises(SystemExit) as raised:
