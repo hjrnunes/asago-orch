@@ -75,7 +75,7 @@ class RunTree:
         )
 
     def tools(self) -> tuple[str, ...]:
-        """Return the run's tools: the manifest's order, else the old layout's tool."""
+        """Return the run's tools in the manifest's order."""
 
         return self._results.tools
 
