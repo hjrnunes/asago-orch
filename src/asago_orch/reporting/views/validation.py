@@ -215,8 +215,9 @@ _SEVERITY = {"fail": 0, "warn": 1, "unknown": 2, "pass": 3}
 def attempt_results(execution: ExecutionResult) -> list[tuple[str, str]]:
     """Return the plain result of each attempt; the tool's own when it ran once.
 
-    An execution whose file predates the list of attempts has only its first.
-    A withheld execution has one result, its own: its attempts' detector
+    An execution whose run did not complete carries its attempt count without
+    the list, so its own result, the first attempt's, is the only one. A
+    withheld execution has one result, its own: its attempts' detector
     outcomes tested nothing about the injection, so none of them is a result.
     """
 
@@ -344,7 +345,9 @@ def _attempts(result: ExecutionResult) -> Any:
     """Say what each attempt showed; the conversation below is the first one's.
 
     A withheld execution's attempts are listed by their raw detector outcomes,
-    each said not to test the injection.
+    each said not to test the injection. An execution whose run did not
+    complete carries its attempt count without the list, so only the first
+    attempt's result is known.
     """
 
     if result.injection_delivery is not None and result.attempts:
@@ -355,7 +358,7 @@ def _attempts(result: ExecutionResult) -> Any:
         ]
     words = attempt_results(result)
     if len(words) < 2:
-        # The file predates the list of attempts: only the first one is known.
+        # No list: a run that did not complete names only how often it ran.
         return f"{result.attempt_count} attempts; the first is shown"
     return [
         f"{text}" + (" (the conversation below)" if index == 0 else "")
