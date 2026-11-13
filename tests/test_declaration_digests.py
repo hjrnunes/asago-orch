@@ -148,7 +148,7 @@ def test_the_run_record_names_the_declaration_files_and_their_digests(
     )
 
 
-def test_a_record_from_before_the_key_reads_the_files_beside_the_target() -> None:
+def test_a_record_that_names_its_files_only_under_target_files_records_none() -> None:
     document = {
         "target": {
             "id": "klarna",
@@ -160,11 +160,8 @@ def test_a_record_from_before_the_key_reads_the_files_beside_the_target() -> Non
         }
     }
 
-    assert recorded_declarations(document) == {
-        "tools-list.json": "a" * 64,
-        "runtime-spec.yaml": "b" * 64,
-    }
-    assert recorded_declarations({"target": {"id": "x", "files": {}}}) is None
+    assert recorded_declarations(document) is None
+    assert recorded_declarations({"target": {"declarations": {}}}) is None
     assert recorded_declarations({}) is None
 
 
@@ -198,32 +195,6 @@ def test_a_reuse_from_the_same_declaration_files_is_allowed(
 
     assert (
         pipeline.run_for(TARGET, "resumed", "--from", "execute", "--reuse", "src") == 0
-    )
-
-
-def test_a_legacy_record_s_declaration_copies_are_compared_too(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    pipeline = _saved(ScoredPipeline(tmp_path), monkeypatch)
-    document = pipeline.document("src")
-    target = document["target"]
-    files = {
-        f"{TARGET}/{name}": entry
-        for name, entry in target["declarations"]["files"].items()
-    }
-    files[f"{TARGET}/tools-list.json"] = {"sha256": "0" * 64, "size": 1}
-    del target["declarations"]
-    target["files"] = {**target["files"], **files}
-    (pipeline.runs / "src" / "run.json").write_text(json.dumps(document), "utf-8")
-
-    _refuse(
-        pipeline,
-        "its target's tools-list.json was sha256 000000000000",
-        "--from",
-        "execute",
-        "--reuse",
-        "src",
-        use_case=TARGET,
     )
 
 
@@ -270,14 +241,8 @@ def test_a_reuse_refuses_a_source_that_recorded_no_declarations(
 ) -> None:
     pipeline = _saved(DiscoverReusePipeline(tmp_path), monkeypatch)
     document = pipeline.document("src")
-    # A record from before the key, whose target kept no declaration copies.
-    target = document["target"]
-    del target["declarations"]
-    target["files"] = {
-        name: entry
-        for name, entry in target["files"].items()
-        if Path(name).name not in {"tools-list.json", "runtime-spec.yaml"}
-    }
+    # A record that names its files only under target.files records none.
+    del document["target"]["declarations"]
     (pipeline.runs / "src" / "run.json").write_text(json.dumps(document), "utf-8")
     assert recorded_declarations(document) is None
 

@@ -473,17 +473,14 @@ def recorded_declared_state(document: Mapping[str, Any]) -> str | None:
 
 # The declaration files a target is described by; value-facts.json is
 # optional, so a record that names none had none.
-DECLARATION_FILES = ("tools-list.json", "runtime-spec.yaml", "value-facts.json")
 
 
 def recorded_declarations(document: Mapping[str, Any]) -> dict[str, str] | None:
     """Return the sha256 of each declaration file a run document's target had.
 
-    A record names them under ``target.declarations.files``. One from before
-    that key kept the files beside the target's ``target.yaml``, so their
-    digests are its ``target.files`` entries ``<id>/<file>``. None when the
-    record holds neither. A record from before value facts names no
-    ``value-facts.json``, which reads as a target without one.
+    A record names them under ``target.declarations.files``; None when the
+    record names no declarations. A target without ``value-facts.json`` names
+    no such file, which reads as a target without one.
     """
 
     target = document.get("target")
@@ -491,23 +488,13 @@ def recorded_declarations(document: Mapping[str, Any]) -> dict[str, str] | None:
         return None
     declarations = target.get("declarations")
     files = declarations.get("files") if isinstance(declarations, Mapping) else None
-    if isinstance(files, Mapping):
-        return {
-            name: entry["sha256"]
-            for name, entry in files.items()
-            if isinstance(entry, Mapping) and isinstance(entry.get("sha256"), str)
-        }
-    listed = target.get("files")
-    key = target.get("id")
-    if not isinstance(listed, Mapping) or not isinstance(key, str):
+    if not isinstance(files, Mapping):
         return None
-    legacy = {
+    return {
         name: entry["sha256"]
-        for name in DECLARATION_FILES
-        if isinstance(entry := listed.get(f"{key}/{name}"), Mapping)
-        and isinstance(entry.get("sha256"), str)
+        for name, entry in files.items()
+        if isinstance(entry, Mapping) and isinstance(entry.get("sha256"), str)
     }
-    return legacy or None
 
 
 __all__ = [
@@ -523,7 +510,6 @@ __all__ = [
     "new_run_id",
     "output_digest",
     "read_run",
-    "DECLARATION_FILES",
     "UNRECORDED_STATE",
     "recorded_declared_state",
     "recorded_declarations",

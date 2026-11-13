@@ -415,11 +415,10 @@ def check_reuse_declarations(
     it has one, is what the scanner reads into the profile, so a stage that
     read the target is reused only when each file either side recorded has the
     same digest on the other. A file only one side names differs: a source
-    from before value facts was scanned without them, so it is refused when
-    this run's target has them. A source that recorded no declarations is
-    refused too: nothing shows which files its discover scanned, and a run
-    from before the record named them may have published its profile before
-    discover marked the carriers, every ``attacker_influence`` left
+    whose target has no value facts is refused when this run's target has
+    them. A source whose record names no declarations is refused too: nothing
+    shows which files its discover scanned, so its profile may have been
+    published without the carriers marked, every ``attacker_influence`` left
     ``unknown``. The target checkout's commit (``target.revision``) is not
     compared: a source made at another commit, or from a dirty checkout, is
     reused when every digest matches. ``reused`` and ``readers`` are as for
