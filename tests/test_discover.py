@@ -454,6 +454,35 @@ def test_discover_profiles_fall_back_to_the_configured_default(
     }
 
 
+def test_discover_gateway_profile_defaults_to_the_capture_query_profile(
+    tmp_path: Path,
+) -> None:
+    config = _config(tmp_path)
+    stage = config.stage("discover")
+    stage.settings["capture_query_profile"] = "luna"
+    stage.settings.pop("gateway_profile", None)
+
+    profiles = make_discover_runner(
+        config, config.use_case("demo")
+    ).fingerprint_profiles(stage)
+
+    assert profiles["capture_query_profile"][0] == "luna"
+    assert profiles["gateway_profile"][0] == "luna"
+
+
+def test_discover_reads_the_discovery_mode_setting(tmp_path: Path) -> None:
+    config = _config(tmp_path)
+    stage = config.stage("discover")
+    stage.settings["discovery_mode"] = "full"
+
+    commands = make_discover_runner(config, config.use_case("demo")).plan_commands(
+        stage, _run(config, tmp_path)
+    )
+
+    scanner = next(command for command in commands if "asago-target-scan" in command[0])
+    assert scanner[scanner.index("--mode") + 1] == "full"
+
+
 def test_discover_rejects_an_mcp_url_without_the_port_placeholder(
     tmp_path: Path,
 ) -> None:

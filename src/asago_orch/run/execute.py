@@ -334,12 +334,8 @@ class ExecuteRunner(StageDefaults):
             producer.path,
             _setting(
                 judge,
-                ("profiles_file", "model_profiles_file"),
-                _setting(
-                    options,
-                    ("profiles_file", "model_profiles_file"),
-                    DEFAULT_PROFILES_FILE,
-                ),
+                ("profiles_file",),
+                _setting(options, ("profiles_file",), DEFAULT_PROFILES_FILE),
             ),
             "judge profiles_file",
         )
@@ -436,11 +432,7 @@ class ExecuteRunner(StageDefaults):
 
         return _producer_path(
             producer_root,
-            _setting(
-                options,
-                ("profiles_file", "model_profiles_file"),
-                DEFAULT_PROFILES_FILE,
-            ),
+            _setting(options, ("profiles_file",), DEFAULT_PROFILES_FILE),
             "profiles_file",
         )
 

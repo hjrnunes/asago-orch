@@ -188,11 +188,10 @@ uv run asago-orch plan --target klarna --to author --profile luna
 ```
 
 Use `discover.settings.gateway_profile` when a discovery planner profile must
-differ from the target gateway profile. The legacy
-`capture_query_profile` setting still supplies both values when
-`gateway_profile` is absent. See [Qualification](docs/qualification.md) for
-the optional reasoning-model request controls, non-strict JSON Schema option,
-and fallback behavior.
+differ from the target gateway profile. The `capture_query_profile` setting
+supplies `gateway_profile` when `gateway_profile` is absent. See
+[Qualification](docs/qualification.md) for the optional reasoning-model request
+controls, non-strict JSON Schema option, and fallback behavior.
 
 ### Execute target and judge profiles
 
