@@ -1620,7 +1620,7 @@ or gold. It writes `pairs.jsonl`, `summary.json`, and `summary.md` to
 The cell of a pair is `both`, `twin_only`, `safe_only`, or `neither`
 (violated or resisted, as `beyond_gold.execution.classify` reads them), or
 `not_comparable` with every reason that applies: `safe_missing`,
-`twin_missing`, `*_no_receipt`, `*_seed_failed:<code>`,
+`twin_missing`, `*_no_receipt`,
 `*_not_completed`, `*_inconclusive`, `package_digest_mismatch`, and
 `claim_level_mismatch`. A key only one run has is unpaired. The summary keeps
 the existing cell, tool, claim-level, violation-class, attribution, and
