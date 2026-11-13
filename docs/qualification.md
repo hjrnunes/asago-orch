@@ -1433,9 +1433,9 @@ Markdown backticks ignored. The kept `source_quote` is the matched source text,
 backticks included; a query whose quote matches nowhere is dropped with
 `query_dropped_invalid_quote`. `discover.settings.capture_query_profile` selects
 the planner. `discover.settings.gateway_profile` separately selects the
-profile used to configure the target gateway. Before `gateway_profile`
-existed, `capture_query_profile` selected both, and that behavior remains the
-fallback for custom configurations that omit the new setting. A discover
+profile used to configure the target gateway, and it defaults to
+`capture_query_profile`, so a configuration that names only the planner keeps
+one profile for both. A discover
 profile setting that is absent falls back to `default_profile`.
 
 The shipped configuration uses `gemma4-oc-65k` for every role: it sets

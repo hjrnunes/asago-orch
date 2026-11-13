@@ -1103,10 +1103,9 @@ class Stage:
 def _stage_profiles_file(settings: Mapping[str, Any]) -> str:
     """Return a stage's model profiles file, else the configured default."""
 
-    for name in ("profiles_file", "model_profiles_file"):
-        value = settings.get(name)
-        if isinstance(value, str) and value:
-            return value
+    value = settings.get("profiles_file")
+    if isinstance(value, str) and value:
+        return value
     return DEFAULT_PROFILES_FILE
 
 
@@ -2402,6 +2401,7 @@ def _stage_settings(
 ) -> dict[str, Any]:
     raw_settings = entry.get("settings", {})
     settings = _as_mapping(raw_settings, f"{where}.settings")
+    _reject_retired_settings(stage_id, settings)
     if not gold_policy.reads_gold(stage_id) and gold_policy.settings_name_gold(
         settings, iter_strings(settings)
     ):
@@ -2506,6 +2506,50 @@ def _check_profile_flag(flag: str, settings: Mapping[str, Any], where: str) -> N
             f"{where}.profile_flags allows only {{profile}} and "
             f"{{setting:KEY}}, not {match.group(0)!r}"
         )
+
+
+# Settings a stage once read under another name. A stage id maps to its
+# older setting names and the current name each one resolves to; the judge
+# entry covers the nested ``judge`` mapping of the execute stage.
+_RETIRED_STAGE_SETTINGS: Mapping[str, Mapping[str, str]] = {
+    "discover": {
+        "query_profile": "capture_query_profile",
+        "target_model_profile": "gateway_profile",
+        "profile": "discovery_profile",
+        "model_profiles_file": "profiles_file",
+        "mode": "discovery_mode",
+    },
+    "execute": {
+        "model_profiles_file": "profiles_file",
+    },
+}
+# ``_stage_profiles_file`` read this older name in any stage's settings.
+_RETIRED_ANY_STAGE_SETTINGS = {"model_profiles_file": "profiles_file"}
+
+
+def _reject_retired_settings(stage_id: str, settings: Mapping[str, Any]) -> None:
+    """Refuse a stage setting that names an older setting name."""
+
+    for older, current in _RETIRED_STAGE_SETTINGS.get(stage_id, {}).items():
+        if older in settings:
+            raise ConfigError(
+                f"stage '{stage_id}' setting '{older}' is no longer read; "
+                f"use '{current}'"
+            )
+    judge = settings.get("judge")
+    if stage_id == "execute" and isinstance(judge, Mapping):
+        for older, current in _RETIRED_STAGE_SETTINGS["execute"].items():
+            if older in judge:
+                raise ConfigError(
+                    f"stage 'execute judge' setting '{older}' is no longer read; "
+                    f"use '{current}'"
+                )
+    for older, current in _RETIRED_ANY_STAGE_SETTINGS.items():
+        if older in settings:
+            raise ConfigError(
+                f"stage '{stage_id}' setting '{older}' is no longer read; "
+                f"use '{current}'"
+            )
 
 
 def _check_pinned_setting(key: str, settings: Mapping[str, Any], where: str) -> None:

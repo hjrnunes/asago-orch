@@ -757,44 +757,34 @@ class DiscoverRunner(StageDefaults):
 
     def _options(self, stage: Stage) -> dict[str, Any]:
         settings = stage.settings
-        legacy_query_profile = _setting(
+        capture_query_profile = _setting(
             settings,
-            ("capture_query_profile", "query_profile"),
+            ("capture_query_profile",),
             self.config.default_profile,
         )
-        configured_gateway_profile = _setting(
-            settings,
-            ("gateway_profile", "target_model_profile"),
-            None,
-        )
+        configured_gateway_profile = _setting(settings, ("gateway_profile",), None)
         gateway_profile_explicit = configured_gateway_profile is not None
         options = {
             "discovery_profile": _setting(
                 settings,
-                ("discovery_profile", "profile"),
+                ("discovery_profile",),
                 self.config.default_profile,
             ),
-            "capture_query_profile": _setting(
-                settings,
-                ("capture_query_profile", "query_profile"),
-                self.config.default_profile,
-            ),
-            # ``capture_query_profile`` historically selected both the planner
-            # and the gateway.  Preserve that behavior for configurations that
-            # do not opt into the separate gateway setting.
+            "capture_query_profile": capture_query_profile,
+            # ``gateway_profile`` defaults to ``capture_query_profile``.
             "gateway_profile": (
                 configured_gateway_profile
                 if gateway_profile_explicit
-                else legacy_query_profile
+                else capture_query_profile
             ),
             "profiles_file": _setting(
                 settings,
-                ("profiles_file", "model_profiles_file"),
+                ("profiles_file",),
                 "config/model-profiles.yaml",
             ),
             "discovery_mode": _setting(
                 settings,
-                ("discovery_mode", "mode"),
+                ("discovery_mode",),
                 "schema_only",
             ),
             "interpretation_batch_size": _setting(
