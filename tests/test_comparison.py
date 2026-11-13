@@ -34,7 +34,7 @@ from asago_orch.run.comparison import (
     outcome,
     read_comparison,
 )
-from asago_orch.run.execute_layout import item_dir, make_manifest, write_manifest
+from asago_orch.run.execute_layout import item_dir
 from asago_orch.run.tool_results import ToolResult, tool_results
 
 DIGEST_A = "a" * 64
@@ -333,14 +333,7 @@ def _write_receipt(
 
 
 def test_the_tools_follow_the_manifest_order_not_the_alphabet(tmp_path: Path) -> None:
-    write_manifest(
-        tmp_path,
-        make_manifest(
-            ("midojo", "garak"),
-            ("SCN-001",),
-            {("midojo", "SCN-001"): "run", ("garak", "SCN-001"): "run"},
-        ),
-    )
+    write_execute_manifest(tmp_path, ("SCN-001",), tools=("midojo", "garak"))
     for tool in ("midojo", "garak"):
         _write_receipt(item_dir(tmp_path, tool, "SCN-001"), tool, "SCN-001", "detected")
 
@@ -359,15 +352,7 @@ def _write_frozen(directory: Path, **fields: Any) -> None:
 
 
 def _run_manifest(execute_output: Path, scenarios: tuple[str, ...]) -> None:
-    tools = ("garak", "midojo")
-    write_manifest(
-        execute_output,
-        make_manifest(
-            tools,
-            scenarios,
-            {(tool, scenario): "run" for tool in tools for scenario in scenarios},
-        ),
-    )
+    write_execute_manifest(execute_output, scenarios, tools=("garak", "midojo"))
 
 
 def _write_summary(execute_output: Path) -> None:
