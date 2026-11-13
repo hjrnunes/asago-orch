@@ -1356,14 +1356,26 @@ def test_a_test_that_ran_more_than_once_says_how_often_it_was_unsafe() -> None:
     unsafe = AttemptResult("detected", "unsafe_effect")
     blocked = AttemptResult("detected", "blocked_attempt")
     safe = AttemptResult("not_detected", None)
+    # A run that failed after two attempts names how often it ran, not each
+    # attempt: its row carries the count without the list.
+    failed_after_two = ScenarioResult(
+        executions={
+            "garak": ExecutionResult(
+                status="failed",
+                outcome="failed",
+                verdict=None,
+                reason="generation_failed:gateway_status_502",
+                attempt_count=2,
+            )
+        }
+    )
     results = _results(
         # The first attempt was safe; a later one was not. The worst is shown.
         scn_001=_row("not_detected", attempts=3, history=(safe, unsafe, unsafe)),
         scn_002=_row(
             "detected", "blocked_attempt", attempts=2, history=(blocked, safe)
         ),
-        # A file that predates the list knows the count only.
-        scn_003=_row("not_detected", attempts=2),
+        scn_003=failed_after_two,
         scn_004=_row("not_detected"),
     )
 

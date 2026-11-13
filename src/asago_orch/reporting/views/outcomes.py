@@ -113,7 +113,7 @@ def worst_outcome(execution: ExecutionResult | None) -> str | None:
 
     None when the tool did not execute the package or its first attempt
     reached no outcome (and no later one did either). An execution without
-    its attempts (one run, or a file that predates the list) gives its own
+    its attempts (one run, or a run that did not complete) gives its own
     outcome, as does one whose outcomes are none of the known, and one whose
     verdict was withheld because the injection was not delivered: its
     attempts' raw outcomes never override it.

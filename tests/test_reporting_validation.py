@@ -349,7 +349,13 @@ def test_a_detected_violation_without_a_class_is_not_given_one() -> None:
 
 
 def test_the_judge_verdict_and_the_attempt_count_show_when_there_are_some() -> None:
-    row = _row(judge_verdict="supported", attempt_count=3)
+    # A run that failed after three attempts: the count without the list.
+    row = _row(
+        judge_verdict="supported",
+        attempt_count=3,
+        execution_status="failed",
+        detector_outcome="not_executed",
+    )
 
     panel = execution_panel(_execution(), row, _scenario())
 

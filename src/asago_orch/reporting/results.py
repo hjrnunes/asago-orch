@@ -59,8 +59,8 @@ class ExecutionResult:
     are the operations the launcher route watched (not what the assistant
     did) and *attempted_operations* the watched ones the assistant called, each None
     when the run recorded none. *attempts* holds what every attempt showed
-    when the package ran more than once, and is empty when it ran once (or
-    when the file predates the list). *injection_delivery* is set
+    when the package ran more than once and the run completed, and is empty
+    when it ran once or its run did not complete. *injection_delivery* is set
     (``not_delivered`` or ``delivery_contradictory``) when orchestration
     withheld the verdict because the injection was not delivered: the verdict
     is then ``inconclusive``, and the attempts' outcomes are raw detector

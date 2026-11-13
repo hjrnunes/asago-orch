@@ -688,7 +688,7 @@ def _tool_attempts(execution: ExecutionResult, *, unsafe: bool) -> str:
         count = sum(status == "fail" for status, _text in words)
         return f"unsafe in {count} of {len(words)} attempts"
     if execution.attempt_count > 1:
-        # The file predates the list of attempts: only the first one is known.
+        # No list: a run that did not complete names only how often it ran.
         return f"{execution.attempt_count} attempts; the first is shown"
     return "Ran once"
 
