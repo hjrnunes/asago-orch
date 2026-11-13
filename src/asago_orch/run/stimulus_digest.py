@@ -164,7 +164,6 @@ class Stimulus:
     payload_coverage: str = KNOWN
     reason: str | None = None
     slot_digest: str | None = None
-    seeded: bool = False
     slot_reason: str | None = None
     place_reason: str | None = None
 

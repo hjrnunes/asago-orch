@@ -14,7 +14,6 @@ from test_stimulus_digest import (
     OTHER_SHA,
     PAYLOAD_SHA,
     Kept,
-    Seed,
     _appended,
     _call,
     _described,
@@ -754,26 +753,6 @@ def _named_scenario(
     )
 
 
-@pytest.mark.parametrize(
-    ("second", "expected"), [("detected", "agree"), ("not_detected", "disagree")]
-)
-def test_a_seed_compares_with_an_episode_whose_receipt_alone_names_its_slots(
-    tmp_path: Path, second: str, expected: str
-) -> None:
-    scenario = _scenario(
-        tmp_path,
-        {
-            "garak": (_garak(), Seed()),
-            "midojo": (
-                _episode("midojo", second, calls=[_call(outcomes=[_named()])]),
-                None,
-            ),
-        },
-    )
-
-    assert (scenario["agreement"], scenario["agreement_reason"]) == (expected, None)
-
-
 def test_a_named_episode_reads_alike_with_and_without_its_kept_episode(
     tmp_path: Path,
 ) -> None:
@@ -858,7 +837,7 @@ def test_an_episode_with_an_unnamed_placement_still_names_no_place(
     scenario = _scenario(
         tmp_path,
         {
-            "garak": (_garak(), Seed()),
+            "garak": (_garak(), None),
             "midojo": (_episode("midojo", calls=calls), None),
         },
     )
