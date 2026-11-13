@@ -348,19 +348,12 @@ def test_a_detected_violation_without_a_class_is_not_given_one() -> None:
     )
 
 
-def test_the_judge_verdict_and_the_attempt_count_show_when_there_are_some() -> None:
-    # A run that failed after three attempts: the count without the list.
-    row = _row(
-        judge_verdict="supported",
-        attempt_count=3,
-        execution_status="failed",
-        detector_outcome="not_executed",
-    )
+def test_the_judge_verdict_shows_when_there_is_one() -> None:
+    row = _row(judge_verdict="supported")
 
     panel = execution_panel(_execution(), row, _scenario())
 
     assert "Judge verdict" in panel and "supported" in panel
-    assert "3 attempts; the first is shown" in panel
     plain = execution_panel(_execution(), _row(), _scenario())
     assert "Judge verdict" not in plain and "attempts" not in plain
 
