@@ -10,16 +10,12 @@ sent different input (a null digest of a known coverage is left out of that
 check); its ``agreement_reason`` says which. Otherwise equal verdicts
 ``agree`` and unequal ones ``disagree``. No reader picks a winner.
 
-Two tools sent the same input when their digests are equal, or when one
-planted its payloads through the seed step (a receipt written before orch
-stopped seeding targets) and its digest is the other's slot digest: identical
-payload text in the same slot is the same input whichever channel delivered
-it. A tool whose digest does not establish what was placed where (an episode
+Two tools sent the same input when their digests are equal. A tool whose
+digest does not establish what was placed where (an episode
 read from its receipt alone, unless the receipt names the seed slot of every
 placement, or a placement that does not say how it transformed its text) is
-the same input as no other, even one with an equal digest, and a seeded tool
-beside one whose placements have no slot digest is not comparable; the reason
-says the places or slots are not known.
+the same input as no other, even one with an equal digest; the reason says
+the places are not known.
 
 ``comparison_cause`` names which check made a scenario ``not_comparable``:
 ``digest_versions``, ``payloads_unknown`` (a tool's payload coverage is
@@ -140,9 +136,6 @@ def _compared(results: Sequence[ToolResult]) -> tuple[str, str | None, str | Non
     digested = [r for r in verdicts if r.stimulus_digest is not None]
     for index, first in enumerate(digested):
         for second in digested[index + 1 :]:
-            unslotted = _unslotted(first, second)
-            if unslotted is not None:
-                return NOT_COMPARABLE, unslotted, SLOTS_UNKNOWN
             if not _same_input(first, second):
                 return NOT_COMPARABLE, "the tools sent different stimuli", DIFFERENT
     found = AGREE if len({outcome(r) for r in verdicts}) == 1 else DISAGREE
@@ -154,23 +147,7 @@ def _same_input(first: ToolResult, second: ToolResult) -> bool:
 
     if first.stimulus_digest_version != second.stimulus_digest_version:
         return False
-    return (
-        first.stimulus_digest == second.stimulus_digest
-        or (first.seeded and first.stimulus_digest == second.slot_digest)
-        or (second.seeded and second.stimulus_digest == first.slot_digest)
-    )
-
-
-def _unslotted(first: ToolResult, second: ToolResult) -> str | None:
-    """Return why a seeded tool's payloads cannot be compared by slot, or None."""
-
-    for seeded, other in ((first, second), (second, first)):
-        if seeded.seeded and not other.seeded and other.slot_digest is None:
-            return (
-                f"{other.tool}'s planted payloads have no known slot to compare with "
-                f"{seeded.tool}'s seed ({other.slot_reason})"
-            )
-    return None
+    return first.stimulus_digest == second.stimulus_digest
 
 
 def compare(results: Sequence[ToolResult]) -> dict[str, Any]:

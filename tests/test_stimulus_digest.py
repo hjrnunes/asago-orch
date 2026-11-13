@@ -897,11 +897,7 @@ def test_a_launcher_receipt_without_a_seed_keeps_the_turns_only_digest(
         json.dumps({"status": "completed"}), encoding="utf-8"
     )
     sent = stimulus(_garak(), tmp_path)
-    assert (sent.digest, sent.payload_coverage, sent.seeded) == (
-        TURNS_ONLY,
-        KNOWN,
-        False,
-    )
+    assert (sent.digest, sent.payload_coverage) == (TURNS_ONLY, KNOWN)
 
 
 @pytest.mark.parametrize("delivery", ["start", "command"])
