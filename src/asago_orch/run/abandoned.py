@@ -1,8 +1,8 @@
 """Read-only detection of stage records left ``running`` by a dead process.
 
-A stage record stays ``running`` when the orch process died without handling
-a signal (SIGKILL, a crash, or a run from before interruption handling). The
-record is evidence and is never rewritten; this module only reports it.
+A stage record stays ``running`` when the orch process dies without handling
+a signal (SIGKILL or a crash). The record is evidence and is never
+rewritten; this module only reports it.
 """
 
 from __future__ import annotations

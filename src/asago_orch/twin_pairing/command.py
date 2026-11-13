@@ -14,8 +14,8 @@ from asago_orch.twin_pairing.side import RunTree, read_run_tree
 from asago_orch.twin_pairing.summary import render_markdown, summarize
 
 # The configured use-cases root, or a function that returns it: pairing asks
-# for it only when a record names a use case, so a pair of records from before
-# use cases needs no configuration.
+# for it only when a record names a use case, so a run that records no use
+# case needs no configuration.
 UseCaseRoot = Path | Callable[[], Path] | None
 
 

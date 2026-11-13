@@ -459,7 +459,7 @@ def recorded_declared_state(document: Mapping[str, Any]) -> str | None:
     """Return the digest of the declared state a run document's target had.
 
     None when the target declared no state: its record's ``runtime_context``
-    is not ``declared``, as in every record from before declared state.
+    names a context that is not ``declared`` or names none at all.
     :data:`UNRECORDED_STATE` when the context was declared but the record keeps
     no ``state_sha256``.
     """

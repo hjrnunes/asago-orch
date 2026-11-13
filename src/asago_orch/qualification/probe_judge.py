@@ -9,10 +9,10 @@ raw reply, and outcome under ``judges.RubricJudge``.
 A later probe run loads those records as saved replies: a judge request
 whose messages, model and prompt version equal a saved exchange's takes the
 saved raw reply without a model call, so a rescore of the same packages makes
-no judge call. The reuse is an identity check, not a key match: a record
-written before the records named their prompt version is never reused, and a
+no judge call. The reuse is an identity check, not a key match: an exchange
+that names no prompt version is never reused, and a
 request whose saved exchanges disagree on the raw reply is refused and
-dispatched again — the deliberate re-judge. A refused reuse is named in the
+dispatched again: the deliberate re-judge. A refused reuse is named in the
 new record's exchange under ``reuse_refused`` (``identity-missing``,
 ``model-mismatch``, ``prompt-version-mismatch``, ``conflicting-replies``).
 A change of judge model, prompt version, rubric, or reply dispatches the
@@ -220,10 +220,9 @@ def _identity_problem(
     """Return why one saved exchange may not answer, or None when it may.
 
     ``model`` is the record's own model, taken as it is; the prompt version
-    is the exchange's. A record written before the records named their
-    prompt version carries no identity and is never reused, and a model that
-    is missing, not a string or empty is no identity either — never the
-    string of whatever the record left there.
+    is the exchange's. An exchange that names no prompt version, and a model
+    that is missing, not a string or empty, carry no identity and are never
+    reused: never the string of whatever the record left there.
     """
 
     saved_version = exchange.get("prompt_version")

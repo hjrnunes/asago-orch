@@ -1446,8 +1446,7 @@ class _LiveRunCapture:
         consumer's ledger record of it:
         the tool's decoded object (``result``) and the MCP ``tools/call``
         result as received (``native_result``), which the consumer leaves
-        null when no answer arrived. A consumer checkout from before it kept
-        the MCP result prints no ``native_result``; the call records null.
+        null when no answer arrived.
         """
 
         if self.preparation is None or not self.setup_target_called:

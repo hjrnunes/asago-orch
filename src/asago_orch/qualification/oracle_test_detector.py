@@ -31,8 +31,8 @@ this process only through ``ASAGO_JUDGE_BASE_URL`` and
 exchange record per judged probe, and ``--judge-reuse`` names directories of
 saved records whose raw replies replace a judge call for the same request
 under the same judge identity: the same model and the same prompt version,
-with every saved exchange of the request agreeing on the raw reply. A record
-written before the records named their prompt version is never reused; a
+with every saved exchange of the request agreeing on the raw reply. An
+exchange that names no prompt version is never reused; a
 refused reuse dispatches the request again and is named in the new record
 under ``reuse_refused``.
 
