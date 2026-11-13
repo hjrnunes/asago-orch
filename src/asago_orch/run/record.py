@@ -471,10 +471,6 @@ def recorded_declared_state(document: Mapping[str, Any]) -> str | None:
     return digest if isinstance(digest, str) and digest else UNRECORDED_STATE
 
 
-# The declaration files a target is described by; value-facts.json is
-# optional, so a record that names none had none.
-
-
 def recorded_declarations(document: Mapping[str, Any]) -> dict[str, str] | None:
     """Return the sha256 of each declaration file a run document's target had.
 
