@@ -1628,10 +1628,10 @@ the authority for the `runtime-contract` and `capability-gap` contracts, which
 `asago_package` carries; orch loads their schemas from the library. The
 consumer is the authority for the `runtime-context` contract; orch mirrors it at
 `contracts/runtime-context/`, and doctor checks that mirror the same
-way. The consumer also owns `execution-receipt` and `midojo-delivery`: its
-`asago_bundle_core` ships the first and its `asago_injection_spec` the second,
-and orch writes both through those libraries, so it keeps no copy and no
-`contracts:` entry names them. The producer-owned target-profile contract
+way. The consumer also owns `execution-receipt`: its
+`asago_bundle_core` ships it, and orch writes it through that library, so it
+keeps no copy and no `contracts:` entry names it. The producer-owned
+target-profile contract
 continues to be checked through the configured producer and consumer
 authority/mirror pair. The mini-agents own each live target's declaration:
 `data/targets/<id>/tools-list.json` and `runtime-spec.yaml` are byte-identical
