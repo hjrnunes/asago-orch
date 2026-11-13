@@ -595,7 +595,7 @@ def _check_lock_versions(
         version = _lock_version(document)
         if version is not None and version != authority_version:
             problems.append(
-                f"contract {contract.id}: lock schema_version {version!r} "
+                f"contract {contract.id}: lock version {version!r} "
                 f"({_mirror_label(contract, mirror)}) differs from "
                 f"{authority_version!r} (authority)"
             )

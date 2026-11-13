@@ -118,7 +118,7 @@ def test_doctor_names_the_versions_of_a_mirror_lock_of_another_schema(
     output = capsys.readouterr().out
     # The finding names the mirror, its version and the authority's.
     assert (
-        f"contract kit: lock schema_version {MIRROR_VERSION!r} "
+        f"contract kit: lock version {MIRROR_VERSION!r} "
         f"(kit consumer mirror) differs from {AUTHORITY_VERSION!r} (authority)"
     ) in output
     assert "contract kit: DIFFERS" in output
@@ -141,4 +141,4 @@ def test_doctor_reports_no_version_finding_when_the_locks_agree(
 
     output = capsys.readouterr().out
     assert "contract kit: ok (2 files; producer authority, consumer mirror)" in output
-    assert "lock schema_version" not in output
+    assert "lock version" not in output
