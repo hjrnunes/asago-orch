@@ -345,9 +345,8 @@ def _attempts(result: ExecutionResult) -> Any:
     """Say what each attempt showed; the conversation below is the first one's.
 
     A withheld execution's attempts are listed by their raw detector outcomes,
-    each said not to test the injection. An execution whose run did not
-    complete carries its attempt count without the list, so only the first
-    attempt's result is known.
+    each said not to test the injection. Only an executed package that ran
+    more than once is asked, and the results carry its list of attempts.
     """
 
     if result.injection_delivery is not None and result.attempts:
@@ -356,13 +355,9 @@ def _attempts(result: ExecutionResult) -> Any:
             + (" (the conversation below)" if index == 0 else "")
             for index, attempt in enumerate(result.attempts)
         ]
-    words = attempt_results(result)
-    if len(words) < 2:
-        # No list: a run that did not complete names only how often it ran.
-        return f"{result.attempt_count} attempts; the first is shown"
     return [
         f"{text}" + (" (the conversation below)" if index == 0 else "")
-        for index, (_status, text) in enumerate(words)
+        for index, (_status, text) in enumerate(attempt_results(result))
     ]
 
 
