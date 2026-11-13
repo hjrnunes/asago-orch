@@ -510,8 +510,6 @@ def _reason_text(reason: str) -> str:
     side, _, kind = reason.partition("_")
     if side in _SIDES and kind in _SIDE_REASONS:
         return f"{_SIDES[side].capitalize()} {_SIDE_REASONS[kind]}."
-    if side in _SIDES and kind.startswith("seed_failed"):
-        return f"{_SIDES[side].capitalize()} could not plant its seed."
     return reason
 
 
