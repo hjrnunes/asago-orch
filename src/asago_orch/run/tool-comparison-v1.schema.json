@@ -145,7 +145,7 @@
           "minimum": 0
         },
         "stimulus_digest": {
-          "description": "SHA-256 of what the first attempt sent: its user turns and the planted payloads it emitted, or seeded into the target through the seed step (run/stimulus_digest.py); null when it sent no turn or its planted payloads are unknown.",
+          "description": "SHA-256 of what the first attempt sent: its user turns and the planted payloads it emitted (run/stimulus_digest.py); null when it sent no turn or its planted payloads are unknown.",
           "type": [
             "string",
             "null"
