@@ -1115,8 +1115,7 @@ def render_markdown(
     """Return a short human summary of a score document.
 
     *use_case* and *target* are the ids the run record names. Without them
-    both read as the score's ``target``, the use case's id, as a record from
-    before use cases names one bundle as both.
+    both read as the score's ``target``, which is the use case's id.
     """
 
     benchmark = score["benchmark"]

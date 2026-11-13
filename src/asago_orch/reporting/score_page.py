@@ -86,9 +86,8 @@ def render_score_page(
     *engineering_href* is the engineering report's path relative to the page;
     each scenario links to ``<engineering_href>#<scenario id>``. With a
     *backbone* the page also carries the gold map. *use_case* and *target* are
-    the ids the run record names; without them both read as the score's
-    ``target``, the use case's id, as a record from before use cases names one
-    bundle as both.
+    the ids the run record names. Without them both read as the score's
+    ``target``, which is the use case's id.
     """
 
     benchmark = score["benchmark"]

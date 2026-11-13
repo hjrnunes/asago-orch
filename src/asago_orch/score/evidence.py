@@ -826,8 +826,8 @@ class ExecutionEvidence:
 
     ``results`` is keyed by ``(tool, scenario_id)``; an executed result's
     ``fields`` also carry its ``violation_class`` (and each attempt's).
-    ``tools`` are the execute stage's own (its manifest, or the old layout's
-    receipts), and ``comparison`` maps each scenario to its agreement.
+    ``tools`` come from the execute manifest, and ``comparison`` maps each
+    scenario to its agreement.
     """
 
     available: bool
@@ -884,8 +884,8 @@ def load_execution(
 ) -> ExecutionEvidence:
     """Load the per-tool results of the named packages.
 
-    The results and their tools come from ``tool_results`` (the manifest, or
-    the old layout's receipts), the agreement from ``read_comparison``.
+    The results and their tools come from ``tool_results`` and the execute
+    manifest; the agreement comes from ``read_comparison``.
     ``author_output`` supplies each package's ``tool_call_condition.json`` so
     that a detected ``not_called`` condition classifies as an omission.
     """
