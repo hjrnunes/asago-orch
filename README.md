@@ -419,8 +419,7 @@ stored, and it carries the injection spec's compatibility range
 spec in the Garak interpreter with MiDojo's host interceptor in front of the
 target's MCP endpoint (see `docs/qualification.md`, "The Garak route"). Orch
 reads a compiled package's document only from `injection-spec.json`, which
-holds the `asago-midojo-package-v1` envelope; a kept episode without that file
-counts as a missing episode.
+holds the `asago-midojo-package-v1` envelope.
 
 Tests marked `midojo` need the pinned Garak interpreter
 (`scripts/setup-garak.sh`, which needs the MiDojo checkout
