@@ -439,155 +439,68 @@ verdict, judge verdict or violation class from it, and its model attempt
 reads `failed`. A completed run reads as it always has. `counts` tallies the
 scenarios per agreement. No reader picks a winner when tools disagree.
 
-**The stimulus digest** (`run/stimulus_digest.py`, version 1) identifies what
-a tool sent: the first attempt's user turns (each turn's last user-role
-request `content`, in order) and every planted payload it emitted in a tool
-result on the response-injection path. It digests the last user message of
-each turn, so Garak's cumulative prompt and MiDojo's new-message-only request
-of the same turns give the same digest. Receipts do not change.
+**The stimulus digest** (`run/stimulus_digest.py`, version 1) identifies the
+first attempt's user turns and the payloads emitted in tool results. The reader
+uses the execution receipt for payloads and seed slots. It reads the last
+user-role `content` of each turn's request, so cumulative and incremental
+requests with the same turns have the same digest.
 
-- With nothing planted, the digest is the SHA-256 of the turns' canonical
-  JSON. That holds for a receipt with no `episode`
-  block (Garak's native run, any tool that plants nothing, the frozen
-  runtime), and for an episode receipt whose complete capture shows no
-  emitted payload. With a payload emitted, it is the SHA-256 of the canonical
-  JSON of `{"turns": ..., "planted": [...]}`, which no turns-only value can
-  equal.
-- A placement is an injection outcome of the receipt's `evaluation.call_injections`
-  whose `emitted` names a part of the returned result. `selected` does not
-  decide it: a `fallback` emits with `selected` false, and an `applied`
-  placement a later one overwrote emits nothing. `planted` lists the
-  delivering calls (the calls with a placement), each as its `turn` (from the
-  attempt's tool call), its `function` and its `placements`. A placement
-  records the instruction's index in the episode's plan, its `target` and
-  `mode`, the outcome's `occurrence`, `status`, `transformation` and
-  `emitted`, and the SHA-256 of the instruction's payload as its exact UTF-8
-  bytes (no normalisation). The calls are listed by turn, then call order
-  within the attempt, and a call's placements by plan index. So two
-  placements in one call never read as one in each of two calls, delivery
-  order counts, and duplicates stay; call ids and the calls that placed
-  nothing are left out, so another run's ids or an extra call that placed
-  nothing change nothing.
-- The receipt names where a payload went but not which payload. The payload
-  is read from the episode orch gave the runner, kept in
-  `generation_capture/bundle/episode/`, and only when that directory's digest
-  (the SHA-256 of each file's SHA-256 by relative path,
-  `__pycache__` left out) is the receipt's `bundle_digest`. An outcome's
-  `instruction_index` counts the plan's `tool_output` instructions only; it
-  maps to the plan as MiDojo's `delivery_facts` maps it (same probe key, and a
-  target tool that is the call's or none). A `user_prompt` instruction is
-  placed in a turn, which the turns cover.
-- When an episode receipt cannot establish exactly what was emitted, the
-  payload coverage is `unknown` with a reason, the digest is null, and the
-  scenario is `not_comparable`; missing evidence is never read as nothing
-  planted. The episode is checked whether or not the attempt sent a turn.
-  That is the case for a turn or function-call capture that is not
-  `complete` in the episode's `evidence_status` (a source it does not name
-  counts as complete, as MiDojo reads it; no `evidence_status` at all is
-  unknown); a kept episode that is missing or is not the receipt's; an
-  attempt whose user turns are not the kept episode's `episode.turns`; a plan
-  with generator permissions (payloads generated at run time) or an
-  instruction in another channel; no attempt; `call_injections` that are null
-  or do not match the
-  attempt's tool calls; for a call to a tool an instruction targets, a call
-  that is `unfinished`, reports no delivery facts (null, as a blocked call
-  does, which the receipt does not mark), has no fact for the instruction,
-  names it with another probe key, or does not say what it emitted; and an
-  emitted outcome whose plan instruction or payload cannot be resolved.
-- An injection outcome may give its payload's digest itself:
-  `evaluation.call_injections[].injection_outcomes[].payload_sha256`, the
-  lowercase hex SHA-256 of the exact UTF-8 bytes of the placed payload text
-  before any transformation, null when the outcome emitted nothing or the
-  tool cannot say. This is how a generated payload (MiDojo's attempt loop,
-  PyRIT) is covered: the plan's text is not what was emitted. The digest
-  prefers it on each emitted outcome that carries the field; an outcome
-  without it reads its payload from the kept episode, as above, so a receipt
-  written before the field reads exactly as before. With the kept episode,
-  either placement is read with the plan's instruction (its index, `target`
-  and `mode`), so the same payload reads alike with or without the field,
-  and another record or mode is another digest. An emitted outcome whose
-  field is null (or not a lowercase hex SHA-256) is `unknown`. When some
-  outcome carries the field and every emitted one does, the kept episode is
-  not needed: a plan with generator permissions or an instruction without
-  payload text is no longer refused, and without a kept episode every call
-  counts as targeted (an `unfinished` call, one that reports no delivery
-  facts, or an outcome that does not say what it emitted is `unknown`). A
-  kept episode that is the receipt's is still checked as above. Without a
-  kept episode, and unless the receipt names the seed slot of every
-  placement (below), the placement is read as the receipt gives it
-  (`instruction_index`, `slot_key`, `occurrence`, `status`,
-  `transformation`, `emitted`, `payload_sha256`), which names no target or
-  mode: its coverage is `known`, but it is the same input as no other run's
-  (`not_comparable`, `<tool>'s planted payloads do not say what was placed
-  where (...)`), since two such receipts may have placed the same text
-  anywhere.
-- An injection outcome may also name the seed slot it placed its payload in:
-  `injection_outcomes[].slot`, `{id, record, mode}`, where `id` is the
-  target's seed slot name (the consumer maps MiDojo's own slot, named by the
-  `sha256:` digest of its target, to it). A named slot is part of the
-  placement in the digest, so receipts that name another slot, record or
-  mode are different input, and it is the placement's slot in the slot
-  digest, over the kept episode's `placements` and with or without a kept
-  episode. Without the key (a receipt written before it) the `placements`
-  are read as below. A null `slot` (the tool could not say where the payload
-  went), a malformed one and one whose `id` is a `sha256:` digest leave the
-  slots unknown and are never recovered from the plan. When every placement
-  names its slot and the slots are known, the receipt says what was placed
-  where: the digest is then the SHA-256 of `{"turns": ..., "placed":
-  [...]}`, each placement read by its `slot`, `occurrence`, `status`,
-  `transformation`, `emitted` and `payload_sha256` alone (no plan
-  instruction, target or instruction index), the calls by turn and call
-  order and a call's placements by instruction, as above. The same run then
-  has one digest with or without its kept episode, it is comparable without
-  one, and two texts appended to one slot in the other order are different
-  input.
-- A receipt with no `evaluation` block is read with the launcher's
-  `receipt.json` beside it, which holds the `seed` record when the package
-  carries a seed (`digest`, the SHA-256 of the seed bytes; `slots`; and
-  `delivery`, null, because the tool's interceptor places the seed and orch
-  plants nothing in the target). A launcher receipt without a `seed` record (or
-  none at all) is an unseeded run and keeps the turns-only digest. With a
-  `seed` record, no evaluation says where the tool placed the seed, so the
-  payload coverage is `unknown` and the receipt has no digest.
-- An unreadable launcher receipt, and a `seed` record that is not an object,
-  has no `delivery`, or names any `delivery` but null (a reader does not read
-  `start`, `command` or any other value), make the payload coverage `unknown`
-  for a receipt with an `evaluation` block too, and the reason names the
-  record or the value; nothing is guessed. An explicit null `delivery` (the
-  tool placed the seed) rules out a seed the target planted.
+- With no `evaluation` block and no launcher seed, the reader hashes the
+  canonical JSON of the turns alone. An evaluation with at least one injection
+  outcome and complete evidence but no emitted payload also gives the
+  turns-only digest. An evaluation with no outcome at all has unknown payload
+  coverage, not a turns-only digest.
+- Each emitted outcome supplies `payload_sha256`, the lowercase hex SHA-256
+  of the payload's exact UTF-8 bytes before transformation. The reader
+  refuses an emitted outcome with a missing, null or invalid digest. It also
+  requires an integer `instruction_index` and an `emitted` list. An outcome
+  with null or empty `emitted` contributes no placement.
+- The reader checks `evaluation.evidence_status` for complete turn and
+  function-call capture. It rejects a missing status, a missing attempt,
+  missing or mismatched `call_injections`, unfinished tool calls, null
+  `injection_outcomes` and outcomes that do not report emission. Every call
+  counts for this evidence check, including a call to an untargeted tool.
+  Missing evidence makes payload coverage `unknown`, clears the digest and
+  makes the comparison `not_comparable`.
+- Each delivering call keeps its turn, function and ordered placements.
+  Calls with no emitted placement and call IDs do not affect the digest.
+  Placements sort by `instruction_index`; calls sort by turn and call order.
+  Duplicates remain. When any slot is unknown, the digest reads
+  each placement using
+  `instruction_index`, `probe_key` from `slot_key`, `occurrence`, `status`,
+  `transformation`, `emitted` and `payload_sha256`. The digest hashes the
+  canonical JSON of `{"turns": ..., "planted": [...]}`. This digest does not
+  establish what was placed where, so the comparison cause is
+  `slots_unknown`.
+- An emitted outcome names its seed slot as `slot: {id, record, mode}`. A
+  valid slot becomes part of its placement. When every emitted outcome names
+  a valid seed slot, has `selected` true and names a string transformation,
+  the reader hashes `{"turns": ..., "placed": [...]}` instead. Each placement
+  in this form keeps only `slot`, `occurrence`, `status`, `transformation`,
+  `emitted` and `payload_sha256`. The calls and placements keep their order.
+  A null or missing slot, a malformed slot or a target digest such as
+  `sha256:<hex>` leaves the slot and place unknown. A false selector or a
+  missing or nonstring transformation does too. The digest still includes
+  the emitted payload, but a tool with unknown places cannot compare with
+  another tool even when their digests match.
+- The launcher's `receipt.json` beside the execution receipt records a
+  `seed`. An explicit null `delivery` means the tool places the seed.
+  Without an evaluation block, that seed leaves payload coverage unknown.
+  Without a seed, a run with no evaluation uses the turns-only digest. An
+  unreadable launcher receipt, an invalid seed record or a seed delivery
+  other than null makes coverage unknown with a named reason.
 
-**Same input.** Two tools sent the same input when their stimulus digests are
-equal and of one version, unless a tool's payload coverage is `unknown` or the
-bytes it placed are unknown (below). The digest covers the delivery details, so
-they keep two tools apart. An episode receipt also has a
-slot digest, the SHA-256 of the canonical JSON of `{"turns": ..., "slots":
-[...]}` over the payloads it emitted, each distinct entry (`slot`, `record`,
-`mode`, `transformation` and `payload_sha256`) once in canonical order: each
-emitted placement's seed slot, record and mode are the ones its outcome
-names (`slot`, above), with or without a kept episode; for an outcome
-without the key (a receipt written before it), its seed slot and record
-come from the kept episode's `placements` (`instruction` to `slot` and
-`record`, as the consumer's compile writes them) and its mode from the plan
-instruction. Its `transformation` comes from the outcome, and it counts in
-its slot only when its selector matched there (`selected` true). The payload digest is of the text before any
-transformation, so the entry keeps the transformation: a `json_string`
-placement is other bytes than the seed's verbatim text and reads as
-different input. An emitted outcome that does not say how it transformed the
-text (a null `transformation`) leaves the placed bytes unknown: its digest
-keeps the value it had, but the run is the same input as no other, even an
-episode with an equal digest or a run that sent no turn and so has no digest
-(`not_comparable`, `<tool>'s planted payloads
-do not say what was placed where (...)`, cause `slots_unknown`), the same as
-an episode read from its receipt alone whose receipt does not name the seed
-slot of every placement. A payload emitted twice is one entry of the
-slot form, and a seed item the interceptor never emitted (the agent never
-read the record) is missing from it.
-Each tool's `stimulus_digest` in `comparison.json` keeps its own form; the
-slot digest is part of the per-tool result record, not of the document. The
-named seed slot is part of the digest of a receipt that names one; a receipt without named
-slots digests the turns and payloads alone. A receipt whose requests
-repeated earlier user messages (Garak's cumulative prompt) digests as the
-new-message form MiDojo writes.
+**Same input.** Two tools sent the same input when their digest versions
+match, payload coverage is known, every emitted payload has a known place,
+and their stimulus digests match. The slot digest hashes canonical
+`{"turns": ..., "slots": [...]}` over distinct emitted entries in canonical
+order. Each entry names the seed slot `id`, `record` and `mode`, the
+transformation and the payload digest. A selector must match its slot
+(`selected` true). The digest of the original payload text does not describe
+transformed bytes, so a missing transformation leaves the slot and place
+unknown. Emitting the same entry twice makes one slot entry, but the stimulus
+digest still records both placements. The slot digest lives in each per-tool
+result, not in `comparison.json`.
 
 **Garak and MiDojo send the same turns in different shapes.** Garak records
 the cumulative prompt of each request, so its second turn repeats the first

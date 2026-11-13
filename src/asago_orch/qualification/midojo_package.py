@@ -5,9 +5,8 @@ A package a MiDojo adapter compiled holds a package envelope
 is MiDojo's v1 injection spec. Every reader looks only for that file name,
 accepts only that version and refuses any other by name.
 
-The module holds the file-name and envelope rules, so the adapt stage, the
-stimulus digest and a tool's entry can share them without importing one
-another's entry code.
+The module holds the file-name and envelope rules for the adapt and execute
+stages without importing either stage's entry code.
 """
 
 from __future__ import annotations
@@ -18,9 +17,6 @@ from typing import Any
 
 # The file a MiDojo adapter's compile writes.
 INJECTION_SPEC_FILE = "injection-spec.json"
-# Where the concrete bundle holds the compiled document, and the files the
-# runner leaves beside it.
-EPISODE_DIR = "episode"
 
 # The package envelope the compile writes.
 ENVELOPE_SCHEMA = "asago-midojo-package-v1"
