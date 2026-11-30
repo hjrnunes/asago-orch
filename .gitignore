@@ -36,3 +36,8 @@ output/
 
 # Brainstorming companion mockups (superpowers).
 .superpowers/
+
+# macOS metadata, IDE state and local tool config
+.DS_Store
+.idea/
+.jbcontextignore
