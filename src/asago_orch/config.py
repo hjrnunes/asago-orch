@@ -841,6 +841,12 @@ class Stage:
     # captures runtime-context.json, a declared one's writes it from the
     # target's example state, and one without state writes none.
     live_target_args: tuple[str, ...] = ()
+    # Exit codes of a subprocess stage that are typed domain outcomes of the
+    # component, by code, each with the failure kind it records.
+    exit_kinds: Mapping[int, str] = field(default_factory=dict)
+    # Files, relative to the stage's output directory, whose digest the
+    # attempt records whenever the component wrote them.
+    output_records: tuple[str, ...] = ()
 
     @property
     def reads_gold(self) -> bool:
@@ -2283,6 +2289,8 @@ def _load_stage(value: Any, where: str, seen: set[str]) -> Stage:
     _check_item_placeholders(argv, foreach, where)
     profile_flags = _stage_profile_flags(entry, settings, where)
     live_target_args = _stage_live_target_args(entry, argv, where)
+    exit_kinds = _stage_exit_kinds(entry, where)
+    output_records = _stage_output_records(entry, where)
     return Stage(
         id=stage_id,
         owner=str(entry.get("owner", "")),
@@ -2296,7 +2304,44 @@ def _load_stage(value: Any, where: str, seen: set[str]) -> Stage:
         foreach=foreach,
         profile_flags=profile_flags,
         live_target_args=live_target_args,
+        exit_kinds=exit_kinds,
+        output_records=output_records,
     )
+
+
+def _stage_exit_kinds(entry: Mapping[str, Any], where: str) -> dict[int, str]:
+    """Validate the typed exit codes of a subprocess stage."""
+
+    raw = entry.get("exit_kinds", {})
+    if not isinstance(raw, Mapping):
+        raise ConfigError(f"{where}.exit_kinds must map exit codes to failure kinds")
+    kinds: dict[int, str] = {}
+    for code, kind in raw.items():
+        if (
+            isinstance(code, bool)
+            or not isinstance(code, int)
+            or code <= 0
+            or not isinstance(kind, str)
+            or not kind
+        ):
+            raise ConfigError(
+                f"{where}.exit_kinds must map positive exit codes to failure kinds"
+            )
+        kinds[code] = kind
+    if kinds and entry.get("mode") != "subprocess":
+        raise ConfigError(f"{where}.exit_kinds applies only to a subprocess stage")
+    return kinds
+
+
+def _stage_output_records(entry: Mapping[str, Any], where: str) -> tuple[str, ...]:
+    raw = entry.get("output_records", [])
+    if not _is_string_list(raw) or any(
+        not name or Path(name).is_absolute() or ".." in Path(name).parts for name in raw
+    ):
+        raise ConfigError(
+            f"{where}.output_records must list relative file names in the output"
+        )
+    return tuple(dict.fromkeys(raw))
 
 
 def _stage_live_target_args(

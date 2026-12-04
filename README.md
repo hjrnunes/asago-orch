@@ -25,7 +25,7 @@ live package execution, and offline Garak detector probing. The producer retains
 target scanning and the model-profile file.
 
 The full pipeline is every stage the use case's inputs support:
-`discover → generate → author → adapt → execute → evaluate`, then `score`
+`discover → analyse → generate → author → adapt → execute → evaluate`, then `score`
 when the use case has a gold set. Gold scoring is development support, so
 the plan includes `score` only when the use case has a gold set: a mapping
 entry for its id in the `score` stage's `settings.gold_sets` in
@@ -40,7 +40,7 @@ observation `authored_test_recovery` reads `{"status": "no_gold_set"}`.
 `--to score` or `--from score` for such a use case fails before any stage runs,
 and the error names the use case.
 A use case whose target is declared (an agent that is not built yet; see
-Declared targets) runs `discover → generate → author → adapt → evaluate`:
+Declared targets) runs `discover → analyse → generate → author → adapt → evaluate`:
 `execute` and `score` are `not_planned`, `execute` with the reason
 `declared_target`. Selecting `execute` for it fails before any stage runs,
 naming the use case and the reason. A declared use case's default tools leave
@@ -54,6 +54,30 @@ the `discover` stage, runs the producer-owned
 the target. It writes discovery and capture evidence plus top-level
 `execution-target-profile.json` and `runtime-context.json`; its model profiles
 come from the producer-owned profiles file.
+`analyse` runs between `discover` and `generate` for every run; there is no
+flag to skip it and no legacy path from the use case straight to the producer.
+It is owned by the `stpa` repository (`asago-stpa`, pinned in `run.json`
+with the other repositories). The stage copies the use case text and the risk
+extraction, and the target's tool list (without the tools only discover lists),
+to `stages/analyse/output/inputs/`, then runs `asago-stpa analyse` and
+`asago-stpa validate` on `analysis.json`. Its settings in
+`config/projects.yaml` name the model `profile` and `profiles_file`, an optional
+`approved_profiles_file` and `replay` file, `max_requests`, `max_tokens`,
+`concurrency`, and `tools_completeness` (`complete`, `partial`, or `none` to
+pass no tools); `--stage-arg analyse=--profile` style overrides take the same
+names. Orch reads `run.adequacy` and `handoff.status` from `analysis.json` and
+writes them to `analysis-outcome.json`. An analysis that is not `adequate`, or
+whose handoff is `blocked`, ends the stage `blocked` with the failure kind
+`analysis_inadequate` or `analysis_blocked`, the values, and the withheld items;
+`generate` does not start, and nothing crashes. A bundle that fails
+`validate` is `analysis_invalid`, a failed command is `exit_code`. `generate`
+passes `--analysis stages/analyse/output/analysis.json`; the producer's exit
+codes 2, 3 and 4 are `analysis_schema_invalid` (failed), `analysis_refused` and
+`nothing_to_realise` (blocked), and `stage.json` keeps the digest and status
+counts of `test-work-ledger.json` after every attempt. `asago-orch doctor`
+checks the `asago-stpa` checkout and `schema` command, that the producer's pinned
+`stpa-analysis-v1` schema is byte-identical to `asago-stpa`'s, that
+`generate` offers `--analysis`, and any configured approval or replay file.
 `author` fans out one consumer invocation per sorted
 `scenarios/<SCN-ID>.yaml` handoff and requires its matching `.feature` file.
 Before it invokes the consumer, `author` skips a handoff that cannot become an

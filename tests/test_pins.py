@@ -99,7 +99,7 @@ def test_capture_records_every_configured_repository(config) -> None:
     skip_unless_present(config, config.repositories)
     pins = capture_pins(config, captured_at="2026-09-14T00:00:00+00:00")
     assert pins.schema_version == PINS_SCHEMA_VERSION
-    assert set(pins.repositories) == {"orch", "producer", "consumer", "target"}
+    assert set(pins.repositories) == {"orch", "producer", "consumer", "target", "stpa"}
     for key, pin in pins.repositories.items():
         assert pin.commit, f"{key} has no commit"
         assert len(pin.commit) == 40, key

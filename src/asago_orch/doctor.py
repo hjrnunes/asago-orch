@@ -8,6 +8,7 @@ from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from asago_orch.analysis_check import check_analysis
 from asago_orch.config import (
     ConfigError,
     ContractEndpoint,
@@ -65,6 +66,7 @@ def check(
     yield from check_free_port_range(config)
     yield from check_repositories(config)
     yield from check_contract_parity(config)
+    yield from check_analysis_stage(config)
     yield from check_tools(config)
     yield from check_condition_vectors(config)
     yield from check_use_case_inputs(config, use_case_id)
@@ -115,6 +117,13 @@ def check_repositories(config: ProjectsConfig) -> Iterator[Finding]:
             extras = check_repository_extras(repository)
             yield from map(_problem, extras.problems)
             yield from map(_line, extras.lines)
+
+
+def check_analysis_stage(config: ProjectsConfig) -> Iterator[Finding]:
+    """Check asago-stpa, the pinned analysis schema and the producer's CLI."""
+
+    for kind, text in check_analysis(config):
+        yield Finding(kind, text)
 
 
 def check_tools(config: ProjectsConfig) -> Iterator[Finding]:

@@ -24,7 +24,7 @@ from asago_orch.run.record import recorded_target, recorded_use_case
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 SHIPPED = REPO_ROOT / "config" / "projects.yaml"
-STAGES = ("discover", "generate", "author", "adapt", "execute")
+STAGES = ("discover", "analyse", "generate", "author", "adapt", "execute")
 
 
 def _config(tmp_path: Path) -> Path:
@@ -119,12 +119,17 @@ def test_a_second_use_case_plans_through_execute_against_its_target(
     assert _value(commands["author"], "--runtime-contract") == str(
         REPO_ROOT / "data" / "targets" / target / "runtime-contract.json"
     )
-    use_case_dir = config.parent.parent / "data" / "use-cases" / use_case
     generate = commands["generate"]
-    assert _value(generate, "--use-case") == f"@{use_case_dir / 'use-case.txt'}"
-    assert _value(generate, "--qualification-facts") == str(
-        use_case_dir / "qualification-facts.yaml"
+    assert _value(generate, "--analysis").endswith(
+        "/stages/analyse/output/analysis.json"
     )
+    for legacy in (
+        "--use-case",
+        "--risk-extraction",
+        "--sssom",
+        "--qualification-facts",
+    ):
+        assert legacy not in generate
 
 
 @pytest.mark.parametrize("target", ["klarna", "airbnb"])

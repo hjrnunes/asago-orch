@@ -8,7 +8,7 @@ pipeline boundary without taking ownership of component semantics.
 The full pipeline is every stage the use case's inputs support:
 
 ```text
-discover → generate → author → adapt → execute → evaluate [→ score]
+discover → analyse → generate → author → adapt → execute → evaluate [→ score]
 ```
 
 `score` is development support: the plan includes it only when the use case
@@ -26,7 +26,7 @@ A use case whose target is declared (decisions D404 to D407: an agent that is
 not built yet) plans
 
 ```text
-discover → generate → author → adapt → evaluate
+discover → analyse → generate → author → adapt → evaluate
 ```
 
 `execute` is `not_planned` with the reason `declared_target`, and so is `score`
@@ -37,6 +37,14 @@ reason. A stage that reads an unplanned stage runs without its output. A
 default tool whose compile needs a live target is left out of a
 declared use case's default tools, with a run note saying why; naming one
 with `--tool` is refused (see Targets).
+
+`analyse` is an in-process stage owned by the `stpa` repository. It runs
+`asago-stpa analyse` and `validate` and types the two fields orch reads from
+`analysis.json`: `run.adequacy` other than `adequate`, or `handoff.status` of
+`blocked`, ends the stage `blocked` (a domain outcome, not a crash) and
+`generate` does not start. The producer's `generate --analysis` exit codes 2,
+3 and 4 are typed the same way through the stage's `exit_kinds`, and its
+`test-work-ledger.json` is recorded through `output_records`.
 
 The hub owns order, stage selection, subprocess invocation, in-process runner
 boundaries, run records, output verification, execution, and scoring seams.

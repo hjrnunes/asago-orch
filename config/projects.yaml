@@ -44,6 +44,15 @@ repositories:
     extras:
       - target-discovery
 
+  # The STPA-Sec analysis: `asago-stpa analyse` and `validate` run between
+  # discover and generate, and the producer reads the `analysis.json` they
+  # leave.
+  stpa:
+    package: asago-stpa
+    path: ../asago-stpa
+    path_env: ASAGO_ORCH_STPA
+    interpreter: .venv/bin/python
+
   consumer:
     package: asago-artifact-generator
     path: ../asago-artifact-generator
@@ -645,10 +654,42 @@ stages:
       - "{setting:gateway_profile}"
     summary: Discover the selected target and capture its runtime context.
 
+  # The STPA-Sec analysis of the use case, on the risks and the target's tools.
+  # Inputs: the use case text, its risk extraction (target_inputs) and the
+  # target's tool list, which the stage prepares under output/inputs/. A run
+  # whose analysis is not adequate, or whose handoff is blocked, ends this
+  # stage `blocked` with the typed values in its failure; generate does not
+  # start. `replay` names a recorded replay file (no model call);
+  # `approved_profiles_file` is the approval file a live run needs.
+  # `tools_completeness` says whether the tool list names every tool the agent
+  # has (complete), some of them (partial), or none is passed (none).
+  - id: analyse
+    owner: stpa
+    mode: in_process
+    reads: [discover]
+    target_inputs:
+      - use_case
+      - risk_extraction
+    settings:
+      profile: gemma4-oc-65k
+      profiles_file: config/model-profiles.yaml
+      tools_completeness: complete
+      timeout_s: 3600
+    profile_flags: ["--profile", "{profile}"]
+    summary: Analyse the use case with STPA-Sec and validate the analysis bundle.
+
   - id: generate
     owner: producer
     mode: subprocess
-    reads: [discover]
+    reads: [discover, analyse]
+    # The producer's typed exits: 2 the analysis fails its schema, 3 it
+    # refuses an analysis that is not adequate, 4 an adequate analysis none of
+    # whose branches it can realise. It writes test-work-ledger.json each time.
+    exit_kinds:
+      2: analysis_schema_invalid
+      3: analysis_refused
+      4: nothing_to_realise
+    output_records: ["test-work-ledger.json"]
     argv:
       - "{bin:producer}/asago-scenario-generator"
       - "generate"
@@ -660,15 +701,8 @@ stages:
       - "{input:discover}/runtime-context.json"
       - "--observation-contract"
       - "{repo:producer}/data/contracts/observation-contract-v1.yaml"
-      # `@` makes the producer read the file; a bare path is taken as text.
-      - "--use-case"
-      - "@{target:use_case}"
-      - "--risk-extraction"
-      - "{target:risk_extraction}"
-      - "--sssom"
-      - "{target:sssom}"
-      - "--qualification-facts"
-      - "{target:qualification_facts}"
+      - "--analysis"
+      - "{input:analyse}/analysis.json"
       - "--profile"
       - "gemma4-oc-65k"
       - "--profiles-file"
