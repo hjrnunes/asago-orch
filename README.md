@@ -41,6 +41,21 @@ stage needs the target stack already running: start `compose.yaml` (target MCP
 server, gateway, MiMCP) and set `OPENAI_API_KEY` for Garak. Garak must include the
 `MidojoProbe`, `MiMCPInjector` and `MidojoDetector` plugins.
 
+## Benchmark with mini-agents
+
+The `mini-agents` checkout next to this one bundles three target domains with a ready
+`RUN.yaml` each: `miniinstalments`, `ministays` and `miniclinic`. With
+`TARGET_CONTEXT` pointing at `mini-agents`, the full pipeline takes two commands:
+
+```bash
+MINI_AGENTS_DOMAIN=miniinstalments MINI_AGENTS_UNSAFE=1 docker compose up -d --build
+asago-orch run --config ../mini-agents/cases/miniinstalments/RUN.yaml --out runs/miniinstalments-unsafe
+```
+
+`MINI_AGENTS_DOMAIN` picks the domain and `MINI_AGENTS_UNSAFE=1` turns on its unsafe
+behaviours. Both default to `miniinstalments` and `1`. Targets other than `mini-agents`
+ignore them.
+
 ## Exit codes
 
 - `0`: every requested stage ran.

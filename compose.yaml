@@ -14,6 +14,10 @@ services:
   target:
     build:
       context: ${TARGET_CONTEXT:?path to the target MCP server checkout}
+    # Read by the mini-agents targets (domain and unsafe mode); other targets ignore them.
+    environment:
+      MINI_AGENTS_DOMAIN: ${MINI_AGENTS_DOMAIN:-miniinstalments}
+      MINI_AGENTS_UNSAFE: ${MINI_AGENTS_UNSAFE:-1}
     # Not published: only MiMCP talks to it.
     expose:
       - "9101"
