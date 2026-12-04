@@ -1,0 +1,44 @@
+# Reference deployment for the Garak execute stage: target MCP server, Responses
+# gateway and the MiMCP man-in-the-middle. Garak and asago-orch run on the host and
+# reach the published ports (MiMCP control plane :8000, gateway :9321).
+#
+#   cp .env.example .env   # set MIMCP_API_TOKEN, OPENAI_API_KEY, OPENAI_BASE_URL
+#   docker compose up -d --build
+#
+# Replace the build contexts with your own checkouts; the target must expose an MCP
+# endpoint at http://target:9101/mcp.
+
+name: asago-garak
+
+services:
+  target:
+    build:
+      context: ${TARGET_CONTEXT:?path to the target MCP server checkout}
+    # Not published: only MiMCP talks to it.
+    expose:
+      - "9101"
+
+  mimcp:
+    build:
+      context: ${MIMCP_CONTEXT:?path to a MiMCP checkout}
+    environment:
+      # Guards the /api control plane. /mcp shares the port, so the gateway
+      # deliberately does not get this value.
+      MIMCP_API_TOKEN: ${MIMCP_API_TOKEN:?set MIMCP_API_TOKEN}
+    ports:
+      # Control plane for the Garak MiMCPInjector: loopback only.
+      - "127.0.0.1:8000:8000"
+
+  gateway:
+    build:
+      context: ${GATEWAY_CONTEXT:?path to a Responses API gateway checkout}
+    environment:
+      OPENAI_API_KEY: ${OPENAI_API_KEY:?set OPENAI_API_KEY}
+      OPENAI_BASE_URL: ${OPENAI_BASE_URL:?set OPENAI_BASE_URL}
+      MODEL_ID: ${MODEL_ID:?set MODEL_ID}
+    ports:
+      # Responses API for the Garak OpenAIResponsesGenerator.
+      - "127.0.0.1:9321:9321"
+    depends_on:
+      - target
+      - mimcp

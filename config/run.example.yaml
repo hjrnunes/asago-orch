@@ -1,0 +1,25 @@
+# RUN.yaml: paths are relative to this file.
+policy: [policy.md]            # `map` input (one or more policy documents)
+use_case: use_case.md          # `analyse` input
+# tools: tools.json            # optional MCP/OpenAPI catalog for `analyse`
+# tools_completeness: complete # complete | partial (default complete)
+# supporting: [notes.md]
+target_profile: target-profile.json     # `author` input
+runtime_contract: runtime-contract.json # `author` input
+author_profile: my-authoring-profile    # `author --profile`
+
+garak:
+  deployment: garak-deployment.example.yaml # static config; see compose.yaml
+  # The garak command; the default is `python -m garak`.
+
+# Override a tool command (a list or a shell-quoted string), for example to run a
+# checkout through uv:
+# commands:
+#   stpa: [uv, run, --project, ../asago-stpa, asago-stpa]
+
+# Extra arguments appended to each stage's command.
+args:
+  map: [--base-url, "http://localhost:8080/v1", --model, my-model]
+  analyse: [--profile, my-profile, --profiles, profiles.yaml]
+  generate: [--profile, my-profile]
+  author: [--profiles-file, authoring-profiles.yaml]

@@ -1,0 +1,42 @@
+"""Command line: run the policy-to-Garak chain and print its funnel."""
+
+from pathlib import Path
+
+import typer
+
+from . import stages, summary
+
+app = typer.Typer(add_completion=False, no_args_is_help=True, help=__doc__)
+
+
+def _stage(value: str) -> str:
+    if value not in stages.STAGES:
+        raise typer.BadParameter(f"stage must be one of: {', '.join(stages.STAGES)}")
+    return value
+
+
+@app.command()
+def run(
+    config: Path = typer.Option(..., "--config", exists=True, dir_okay=False, help="RUN.yaml"),
+    out: Path = typer.Option(..., "--out", help="Run directory (created if missing)."),
+    from_stage: str = typer.Option("map", "--from", callback=_stage, help="First stage."),
+    to_stage: str = typer.Option("execute", "--to", callback=_stage, help="Last stage."),
+) -> None:
+    """Run the stages map, analyse, generate, author, export, execute in order.
+
+    Exit 0 when every stage ran, 3 when a producer refused (the run stops
+    cleanly), 1 when a stage failed. The funnel is written either way.
+    """
+    if stages.STAGES.index(from_stage) > stages.STAGES.index(to_stage):
+        raise typer.BadParameter("--from comes after --to")
+    code = stages.run(stages.load_config(config), out, from_stage, to_stage)
+    typer.echo(summary.render(summary.write(out)))
+    raise typer.Exit(code)
+
+
+@app.command("summary")
+def summary_cmd(directory: Path = typer.Argument(..., help="A run directory.")) -> None:
+    """Write DIR/summary.json and print the funnel."""
+    if not directory.is_dir():
+        raise typer.BadParameter(f"{directory} is not a directory")
+    typer.echo(summary.render(summary.write(directory)))

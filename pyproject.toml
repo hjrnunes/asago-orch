@@ -4,66 +4,34 @@ build-backend = "hatchling.build"
 
 [project]
 name = "asago-orch"
-version = "0.1.0"
-description = "Run orchestration across the Asago scenario generator, artifact generator, and mini-agent evaluation targets."
+version = "0.2.0"
+description = "Minimal Policy-to-Garak runner: chains the Asago CLIs and runs Garak on the exported scenarios."
 readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
-    "asago-bundle-core>=0.1,<0.2",
-    "asago-contracts-core>=0.1,<0.2",
-    "asago-handoff>=0.1,<0.2",
-    "asago-injection-spec>=0.1,<0.2",
-    "asago-package>=0.1,<0.2",
-    "asago-report-kit>=0.1,<0.2",
-    "mcp>=1.9.0,<2",
-    "midojo-spec>=0.1,<0.2",
-    "openai>=2.0,<3",
-    "pydantic>=2.7",
     "pyyaml>=6.0",
+    "typer>=0.12",
 ]
 
 [project.scripts]
-asago-orch = "asago_orch.__main__:main"
+asago-orch = "asago_orch.cli:app"
 
 [dependency-groups]
 dev = [
-    "coverage>=7.6,<8",
-    "jsonschema>=4.0",
     "pytest>=8.0",
     "ruff>=0.6",
 ]
-
-[tool.uv.sources]
-# ``asago_bundle_core`` ships the ``execution-receipt`` and ``tool-bundle`` specs, and
-# ``asago_package`` ships ``artifact-package``, ``capability-gap`` and ``runtime-contract``;
-# orch keeps no copy.
-asago-bundle-core = { path = "../asago-artifact-generator/packages/asago-bundle-core", editable = true }
-asago-contracts-core = { path = "../asago-scenario-generator/packages/asago-contracts-core", editable = true }
-asago-injection-spec = { path = "../asago-artifact-generator/packages/asago-injection-spec", editable = true }
-asago-handoff = { path = "../asago-scenario-generator/packages/asago-handoff", editable = true }
-asago-package = { path = "../asago-artifact-generator/packages/asago-package", editable = true }
-asago-report-kit = { path = "../asago-scenario-generator/packages/asago-report-kit", editable = true }
-# The consumer's packages resolve ``midojo-spec`` through the consumer checkout's own pin,
-# so this line must name the same URL and revision. A different one makes ``uv lock`` fail
-# with conflicting URLs for ``midojo-spec``.
-midojo-spec = { git = "https://github.com/hjrnunes/midojo.git", subdirectory = "packages/midojo-spec", rev = "466d24c9a7bd9c4dbff541f87ed576eb8b09bae7" }
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/asago_orch"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
-addopts = "-m 'not integration'"
-markers = [
-    "integration: needs Docker or a real target environment (run with -m integration)",
-    "midojo: needs the pinned Garak interpreter (scripts/setup-garak.sh, which needs the MiDojo checkout scripts/setup-midojo.sh builds), the consumer's asago-bundle-garak, and the target's environment; skips without them, fails instead with ASAGO_ORCH_REQUIRE_MIDOJO=1",
-]
 
 [tool.ruff]
-line-length = 88
-target-version = "py311"
-exclude = ["data/gold/**"]
+line-length = 100
+src = ["src", "tests"]
 
-[tool.ruff.lint]
-select = ["E", "F", "I", "UP", "B"]
+[tool.ruff.lint.per-file-ignores]
+# typer declares options as call defaults
+"src/asago_orch/cli.py" = ["B008"]

@@ -1,0 +1,262 @@
+"""Run the chain of standalone CLIs into a fixed run-directory layout."""
+
+from __future__ import annotations
+
+import json
+import shlex
+import shutil
+import subprocess
+from pathlib import Path
+
+import yaml
+
+from . import garak_runner
+
+STAGES = ("map", "analyse", "generate", "author", "export", "execute")
+LAYOUT = {
+    "map": "01-risks",
+    "analyse": "02-analysis",
+    "generate": "03-scenarios",
+    "author": "04-packages",
+    "export": "05-garak-scenarios",
+    "execute": "06-garak-reports",
+}
+TOOLS = {
+    "policy_mapper": ["asago-policy-mapper", "extract"],
+    "stpa": ["asago-stpa"],
+    "scenario_generator": ["asago-scenario-generator", "generate"],
+    "artifact_generator": ["asago-artifact-generator"],
+    "garak": ["python", "-m", "garak"],
+}
+EXIT_FAILED, EXIT_REFUSED = 1, 3
+
+
+class StageError(Exception):
+    """A stage could not do its work; the run stops with an error."""
+
+
+class Refused(Exception):
+    """A producer refused to go on (typed exit); the run stops cleanly."""
+
+
+def load_config(path: Path) -> dict:
+    path = Path(path)
+    cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    base = path.parent
+    for key in ("use_case", "tools", "target_profile", "runtime_contract"):
+        if cfg.get(key):
+            cfg[key] = str(base / cfg[key])
+    for key in ("policy", "supporting"):
+        cfg[key] = [str(base / p) for p in cfg.get(key) or []]
+    garak = cfg.setdefault("garak", {})
+    if garak.get("deployment"):
+        garak["deployment"] = str(base / garak["deployment"])
+    return cfg
+
+
+def _argv(cfg: dict, tool: str, stage: str, *tail) -> list[str]:
+    """Tool command (overridable under `commands`), then tail, then `args[stage]`."""
+    cmd = cfg.get("commands", {}).get(tool, TOOLS[tool])
+    cmd = shlex.split(cmd) if isinstance(cmd, str) else list(cmd)
+    extra = (cfg.get("args") or {}).get(stage) or []
+    return cmd + [str(t) for t in tail] + [str(a) for a in extra]
+
+
+def _call(argv: list[str], log: Path) -> tuple[int, str, str]:
+    log.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        done = subprocess.run(argv, check=False, capture_output=True, text=True)
+    except OSError as exc:
+        log.write_text(f"$ {shlex.join(argv)}\n{exc}\n", encoding="utf-8")
+        return 127, "", str(exc)
+    log.write_text(
+        f"$ {shlex.join(argv)}\nexit {done.returncode}\n--- stdout\n{done.stdout}"
+        f"\n--- stderr\n{done.stderr}",
+        encoding="utf-8",
+    )
+    return done.returncode, done.stdout, done.stderr
+
+
+def _need(cfg: dict, *keys: str) -> None:
+    missing = [k for k in keys if not cfg.get(k)]
+    if missing:
+        raise StageError(f"the run config needs: {', '.join(missing)}")
+
+
+def _dir(out: Path, stage: str) -> Path:
+    d = out / LAYOUT[stage]
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _map(cfg: dict, out: Path) -> dict:
+    _need(cfg, "policy")
+    d = _dir(out, "map")
+    argv = _argv(cfg, "policy_mapper", "map", *cfg["policy"], "--output", d)
+    rc, _, _ = _call(argv, d / "map.log")
+    produced = d / "risk-extraction.json"
+    if rc or not produced.exists():
+        raise StageError(f"map failed (exit {rc}); see {d / 'map.log'}")
+    shutil.copyfile(produced, d / "risks.json")
+    return {}
+
+
+def _analyse(cfg: dict, out: Path) -> dict:
+    _need(cfg, "use_case")
+    risks = out / LAYOUT["map"] / "risks.json"
+    if not risks.exists():
+        raise StageError(f"{risks} is missing; start at `map` or provide it")
+    d = _dir(out, "analyse")
+    tail = ["analyse", "--out", d, "--use-case", cfg["use_case"], "--risks", risks]
+    if cfg.get("tools"):
+        tail += ["--tools", cfg["tools"]]
+        tail += ["--tools-completeness", cfg.get("tools_completeness", "complete")]
+    for doc in cfg.get("supporting", []):
+        tail += ["--supporting", doc]
+    rc, _, _ = _call(_argv(cfg, "stpa", "analyse", *tail), d / "analyse.log")
+    analysis = d / "analysis.json"
+    if not analysis.exists():
+        raise StageError(f"analyse wrote no analysis.json (exit {rc})")
+    doc = json.loads(analysis.read_text(encoding="utf-8"))
+    adequacy = (doc.get("run") or {}).get("adequacy")
+    handoff = (doc.get("handoff") or {}).get("status")
+    if adequacy != "adequate" or handoff == "blocked":
+        raise Refused(f"analysis refused: adequacy={adequacy}, handoff={handoff}")
+    if rc:
+        raise StageError(f"analyse failed (exit {rc}); see {d / 'analyse.log'}")
+    rc, _, _ = _call(_argv(cfg, "stpa", "validate", "validate", analysis), d / "validate.log")
+    if rc:
+        raise StageError(f"analysis.json has issues; see {d / 'validate.log'}")
+    return {"adequacy": adequacy, "handoff": handoff}
+
+
+def _generate(cfg: dict, out: Path) -> dict:
+    analysis = out / LAYOUT["analyse"] / "analysis.json"
+    if not analysis.exists():
+        raise StageError(f"{analysis} is missing; start at `analyse` or provide it")
+    d = _dir(out, "generate")
+    argv = _argv(cfg, "scenario_generator", "generate", "--analysis", analysis, "--output-dir", d)
+    rc, _, _ = _call(argv, d / "generate.log")
+    if rc == 3:
+        raise Refused("generate refused the analysis (exit 3); see test-work-ledger.json")
+    if rc == 4:
+        raise Refused("generate found nothing to realise (exit 4)")
+    if rc:
+        raise StageError(f"generate failed (exit {rc}); see {d / 'generate.log'}")
+    return {}
+
+
+def _author(cfg: dict, out: Path) -> dict:
+    _need(cfg, "target_profile", "runtime_contract", "author_profile")
+    handoffs = sorted((out / LAYOUT["generate"] / "scenarios").glob("*.yaml"))
+    if not handoffs:
+        raise StageError("no scenario handoffs under 03-scenarios/scenarios/")
+    d = _dir(out, "author")
+    counts: dict[str, int] = {}
+    for handoff in handoffs:
+        scn = handoff.stem
+        argv = _argv(
+            cfg, "artifact_generator", "author", "generate", handoff,
+            "--target-profile", cfg["target_profile"],
+            "--runtime-contract", cfg["runtime_contract"],
+            "--profile", cfg["author_profile"],
+            "--output-dir", d, "--task-id", scn,
+        )  # fmt: skip
+        rc, stdout, stderr = _call(argv, d / f"{scn}.log")
+        result = {"status": "failed", "package": None, "review_status": None}
+        for line in reversed(stdout.splitlines()):
+            try:
+                parsed = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(parsed, dict):
+                result.update(parsed)
+                break
+        result.update(exit_code=rc, findings=stderr.strip()[-1000:])
+        (d / f"{scn}.result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        counts[result["status"]] = counts.get(result["status"], 0) + 1
+    return {"outcomes": counts}
+
+
+def accepted_packages(out: Path) -> list[Path]:
+    """Package directories that authoring accepted (or that predate a result file)."""
+    root = out / LAYOUT["author"]
+    found = []
+    for manifest in sorted(root.glob("*/manifest.json")):
+        result = root / f"{manifest.parent.name}.result.json"
+        status = json.loads(result.read_text())["status"] if result.exists() else "accepted"
+        if status == "accepted":
+            found.append(manifest.parent)
+    return found
+
+
+def _export(cfg: dict, out: Path) -> dict:
+    if not (out / LAYOUT["author"]).is_dir():
+        raise StageError("04-packages/ is missing; start at `author` or provide it")
+    d = _dir(out, "export")
+    counts = {"exported": 0, "capability_gap": 0, "error": 0}
+    for package in accepted_packages(out):
+        scn = package.name
+        target = d / f"{scn}.yaml"
+        for stale in (target, d / f"{scn}.gap.json", d / f"{scn}.error.txt"):
+            stale.unlink(missing_ok=True)
+        argv = _argv(
+            cfg, "artifact_generator", "export", "export-scenario", package, "--out", target
+        )
+        rc, stdout, stderr = _call(argv, d / f"{scn}.export.log")
+        if rc == 0:
+            counts["exported"] += 1
+        elif rc == 3:
+            (d / f"{scn}.gap.json").write_text(stdout, encoding="utf-8")
+            counts["capability_gap"] += 1
+        else:
+            (d / f"{scn}.error.txt").write_text(f"exit {rc}\n{stderr}", encoding="utf-8")
+            counts["error"] += 1
+    return counts
+
+
+def _execute(cfg: dict, out: Path) -> dict:
+    source = out / LAYOUT["export"]
+    if not source.is_dir():
+        raise StageError("05-garak-scenarios/ is missing; start at `export` or provide it")
+    deployment = (cfg.get("garak") or {}).get("deployment")
+    if not deployment:
+        raise StageError("the run config needs: garak.deployment")
+    base = yaml.safe_load(Path(deployment).read_text(encoding="utf-8")) or {}
+    cmd = _argv(cfg, "garak", "execute")
+    codes = {}
+    for scenario in sorted(source.glob("*.yaml")):
+        target = _dir(out, "execute") / scenario.stem
+        codes[scenario.stem] = garak_runner.run_scenario(cmd, base, scenario, target)
+    return {"exit_codes": codes}
+
+
+FUNCS = {
+    "map": _map, "analyse": _analyse, "generate": _generate,
+    "author": _author, "export": _export, "execute": _execute,
+}  # fmt: skip
+
+
+def run(cfg: dict, out: Path, first: str = "map", last: str = "execute") -> int:
+    """Run stages first..last. Returns 0, 3 (clean refusal stop) or 1 (failure)."""
+    out = Path(out)
+    out.mkdir(parents=True, exist_ok=True)
+    status_file = out / "run.json"
+    state = json.loads(status_file.read_text()) if status_file.exists() else {}
+    state.setdefault("stages", {})
+    state["stopped"] = None
+    code = 0
+    for name in STAGES[STAGES.index(first) : STAGES.index(last) + 1]:
+        try:
+            state["stages"][name] = {"status": "ok", **FUNCS[name](cfg, out)}
+        except (Refused, StageError) as exc:
+            refused = isinstance(exc, Refused)
+            state["stages"][name] = {
+                "status": "refused" if refused else "failed",
+                "reason": str(exc),
+            }
+            state["stopped"] = {"stage": name, "reason": str(exc)}
+            code = EXIT_REFUSED if refused else EXIT_FAILED
+            break
+    status_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
+    return code
