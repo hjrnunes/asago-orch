@@ -2,7 +2,7 @@
 # gateway and the MiMCP man-in-the-middle. Garak and asago-orch run on the host and
 # reach the published ports (MiMCP control plane :8000, gateway :9321).
 #
-#   cp .env.example .env   # set MIMCP_API_TOKEN, OPENAI_API_KEY, OPENAI_BASE_URL
+#   cp .env.example .env   # set OPENAI_API_KEY, OPENAI_BASE_URL (MIMCP_API_TOKEN is optional)
 #   docker compose up -d --build
 #
 # Replace the build contexts with your own checkouts; the target must expose an MCP
@@ -21,10 +21,9 @@ services:
   mimcp:
     build:
       context: ${MIMCP_CONTEXT:?path to a MiMCP checkout}
-    environment:
-      # Guards the /api control plane. /mcp shares the port, so the gateway
-      # deliberately does not get this value.
-      MIMCP_API_TOKEN: ${MIMCP_API_TOKEN:?set MIMCP_API_TOKEN}
+    # Optional: set MIMCP_API_TOKEN (environment: MIMCP_API_TOKEN: ${MIMCP_API_TOKEN})
+    # only for authenticated injectors. It guards the /api control plane; the gateway
+    # deliberately does not get it.
     ports:
       # Control plane for the Garak MiMCPInjector: loopback only.
       - "127.0.0.1:8000:8000"
