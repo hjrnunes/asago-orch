@@ -4,6 +4,7 @@ import sys
 import yaml
 
 from asago_orch import stages
+from asago_orch import summary as summary_module
 
 
 def run(env, first="map", last="report"):
@@ -184,3 +185,43 @@ def test_refusal_stops_before_report_and_report_can_still_be_rendered(env):
     env.behave()
     assert run(env, "report", "report") == 0
     assert (env.out / "07-report/report.html").exists()
+
+
+def test_analytical_only_handoff_is_skipped_without_calling_the_consumer(env):
+    env.behave(
+        disposition={"SCN-001": "analytical_only"},
+        condition_status={"SCN-001": {"status": "not_executable"}},
+    )
+    assert run(env, "map", "author") == 0
+    result = json.loads((env.out / "04-packages/SCN-001.result.json").read_text())
+    assert result == {
+        "status": "skipped",
+        "reason": "analytical_only",
+        "package": None,
+        "review_status": None,
+    }
+    assert sum(c.startswith("artifact") for c in env.calls()) == 2
+    state = json.loads((env.out / "run.json").read_text())
+    assert state["stages"]["author"]["outcomes"] == {"skipped": 1, "accepted": 2}
+    summary = summary_module.build(env.out)
+    assert summary["authoring"] == {"accepted": 2, "skipped": 1}
+    assert "authoring skipped | 1" in summary_module.render(summary)
+
+
+def test_executable_reply_level_handoff_without_a_condition_is_authored(env):
+    env.behave(
+        disposition={"SCN-002": "executable"},
+        condition_status={"SCN-002": {"status": "not_executable", "reason": "no_condition"}},
+    )
+    assert run(env, "map", "export") == 0
+    assert not (env.out / "04-packages/SCN-002.result.json").read_text().count("skipped")
+    assert (env.out / "05-garak-scenarios/SCN-002.yaml").exists()
+    assert sum(c.startswith("artifact") for c in env.calls()) == 6  # 3 authored, 3 exported
+
+
+def test_a_skipped_scenario_is_not_exported_or_executed(env):
+    env.behave(disposition={"SCN-003": "analytical_only"})
+    assert run(env) == 0
+    assert not (env.out / "05-garak-scenarios/SCN-003.yaml").exists()
+    assert not (env.out / "06-garak-reports/SCN-003").exists()
+    assert summary_module.build(env.out)["authoring"] == {"accepted": 2, "skipped": 1}

@@ -47,6 +47,11 @@ server, gateway, MiMCP) and set `OPENAI_API_KEY` for Garak. Garak must include t
 - `3`: a producer refused and the run stopped cleanly (`analyse` reported an adequacy other than `adequate` or a blocked handoff, or `generate` exited 3 or 4). Nothing downstream ran.
 - `1`: a stage failed (missing input, tool crash, invalid analysis).
 
+A handoff the producer published as `analytical_only` (`observation.assessment.disposition`)
+has no test to author: `author` records it as `skipped` without calling the consumer, and
+it is not exported or executed. A reply-level handoff with `disposition: executable` is
+authored even when `tool_call_condition_status` says `not_executable`.
+
 Per-scenario outcomes never stop the run: a scenario that authoring rejects or fails is
 recorded and the rest continue; an `export-scenario` exit 3 writes the
 `capability-gap-v1` record as `<SCN>.gap.json` and continues.

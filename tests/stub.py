@@ -47,7 +47,13 @@ elif tool == "generator":
     rc = cfg.get("generate_rc", 0)
     if rc == 0:
         for scn in ("SCN-001", "SCN-002", "SCN-003"):
-            (out / "scenarios" / f"{scn}.yaml").write_text("schema_version: scenario-handoff-v1\n")
+            disposition = cfg.get("disposition", {}).get(scn, "executable")
+            handoff = {
+                "schema_version": "scenario-handoff-v1",
+                "observation": {"assessment": {"disposition": disposition}},
+                "tool_call_condition_status": cfg.get("condition_status", {}).get(scn),
+            }
+            (out / "scenarios" / f"{scn}.yaml").write_text(yaml.safe_dump(handoff))
     sys.exit(rc)
 elif tool == "artifact" and args[0] == "generate":
     scn = opt("--task-id")

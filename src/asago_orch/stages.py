@@ -148,6 +148,13 @@ def _generate(cfg: dict, out: Path) -> dict:
     return {}
 
 
+def analytical_only(handoff: Path) -> bool:
+    """True when the producer published the handoff as not executable (no test to author)."""
+    doc = yaml.safe_load(handoff.read_text(encoding="utf-8"))
+    assessment = ((doc or {}).get("observation") or {}).get("assessment") or {}
+    return assessment.get("disposition") == "analytical_only"
+
+
 def _author(cfg: dict, out: Path) -> dict:
     _need(cfg, "target_profile", "runtime_contract", "author_profile")
     handoffs = sorted((out / LAYOUT["generate"] / "scenarios").glob("*.yaml"))
@@ -157,6 +164,12 @@ def _author(cfg: dict, out: Path) -> dict:
     counts: dict[str, int] = {}
     for handoff in handoffs:
         scn = handoff.stem
+        if analytical_only(handoff):
+            result = {"status": "skipped", "reason": "analytical_only", "package": None}
+            result["review_status"] = None
+            (d / f"{scn}.result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+            counts["skipped"] = counts.get("skipped", 0) + 1
+            continue
         argv = _argv(
             cfg, "artifact_generator", "author", "generate", handoff,
             "--target-profile", cfg["target_profile"],
