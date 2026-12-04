@@ -3,7 +3,7 @@
 Runs the Policy-to-Garak loop end to end and prints one funnel:
 
 ```text
-map -> analyse -> generate -> author -> export -> execute
+map -> analyse -> generate -> author -> export -> execute -> report
 ```
 
 | Stage | Command | Writes |
@@ -14,6 +14,7 @@ map -> analyse -> generate -> author -> export -> execute
 | `author` | `asago-artifact-generator generate` (per scenario) | `04-packages/<SCN>/`, `<SCN>.result.json` |
 | `export` | `asago-artifact-generator export-scenario` | `05-garak-scenarios/<SCN>.yaml` or `<SCN>.gap.json` |
 | `execute` | `garak --config` (per scenario) | `06-garak-reports/<SCN>/<SCN>.report.jsonl`, `result.json` |
+| `report` | `asago-report --run-dir RUN --out-dir 07-report` | `07-report/report.html`, `report.md`, `report.log` |
 
 ## Use
 
@@ -23,6 +24,16 @@ uv run asago-orch run --config config/run.example.yaml --out runs/demo
 uv run asago-orch run --config RUN.yaml --out runs/demo --from export   # reuse authored packages
 uv run asago-orch run --config RUN.yaml --out runs/demo --from analyse --to generate
 uv run asago-orch summary runs/demo
+```
+
+`report` refreshes `summary.json` first, then calls `asago-report`; it is the default last
+stage, so a plain `run` ends with the report. Set `target_name: "Name"` (or
+`report.target_name`) in the config to pass `--target-name`; `commands.report` and
+`args.report` work as for every other tool. To render a report again without running
+anything else, including for a run that stopped on a refusal (exit 3):
+
+```bash
+uv run asago-orch run --config RUN.yaml --out runs/demo --from report --to report
 ```
 
 The CLIs must be on `PATH` (or set under `commands:` in the config). The `execute`

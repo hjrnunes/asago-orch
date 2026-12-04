@@ -19,6 +19,15 @@ def test_run_prints_funnel_and_exit_code(env):
     assert (env.out / "summary.json").exists()
 
 
+def test_run_defaults_to_report_and_can_rerender_alone(env):
+    result = runner.invoke(app, ["run", "--config", str(env.config), "--out", str(env.out)])
+    assert result.exit_code == 0
+    assert (env.out / "07-report/report.html").exists()
+    args = ["run", "--config", str(env.config), "--out", str(env.out), "--from", "report"]
+    only = runner.invoke(app, args)
+    assert only.exit_code == 0 and env.calls()[-1].startswith("report")
+
+
 def test_refusal_exits_3_and_reports(env):
     env.behave(adequacy="no_scenarios")
     result = runner.invoke(app, ["run", "--config", str(env.config), "--out", str(env.out)])

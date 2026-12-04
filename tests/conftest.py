@@ -39,6 +39,7 @@ def env(tmp_path, monkeypatch):
                     "scenario_generator": stub("generator"),
                     "artifact_generator": stub("artifact"),
                     "garak": stub("garak"),
+                    "report": stub("report"),
                 },
             }
         )

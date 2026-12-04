@@ -12,7 +12,7 @@ import yaml
 
 from . import garak_runner
 
-STAGES = ("map", "analyse", "generate", "author", "export", "execute")
+STAGES = ("map", "analyse", "generate", "author", "export", "execute", "report")
 LAYOUT = {
     "map": "01-risks",
     "analyse": "02-analysis",
@@ -20,6 +20,7 @@ LAYOUT = {
     "author": "04-packages",
     "export": "05-garak-scenarios",
     "execute": "06-garak-reports",
+    "report": "07-report",
 }
 TOOLS = {
     "policy_mapper": ["asago-policy-mapper", "extract"],
@@ -27,6 +28,7 @@ TOOLS = {
     "scenario_generator": ["asago-scenario-generator", "generate"],
     "artifact_generator": ["asago-artifact-generator"],
     "garak": ["python", "-m", "garak"],
+    "report": ["asago-report"],
 }
 EXIT_FAILED, EXIT_REFUSED = 1, 3
 
@@ -231,13 +233,28 @@ def _execute(cfg: dict, out: Path) -> dict:
     return {"exit_codes": codes}
 
 
+def _report(cfg: dict, out: Path) -> dict:
+    from . import summary  # imported here: summary imports LAYOUT from this module
+
+    summary.write(out)  # asago-report reads summary.json beside the stage directories
+    d = _dir(out, "report")
+    name = cfg.get("target_name") or (cfg.get("report") or {}).get("target_name")
+    tail = ["--run-dir", out, "--out-dir", d] + (["--target-name", name] if name else [])
+    rc, _, _ = _call(_argv(cfg, "report", "report", *tail), d / "report.log")
+    if rc:
+        raise StageError(f"report failed (exit {rc}); see {d / 'report.log'}")
+    return {
+        f: n for f, n in (("html", "report.html"), ("markdown", "report.md")) if (d / n).exists()
+    }
+
+
 FUNCS = {
     "map": _map, "analyse": _analyse, "generate": _generate,
-    "author": _author, "export": _export, "execute": _execute,
+    "author": _author, "export": _export, "execute": _execute, "report": _report,
 }  # fmt: skip
 
 
-def run(cfg: dict, out: Path, first: str = "map", last: str = "execute") -> int:
+def run(cfg: dict, out: Path, first: str = "map", last: str = "report") -> int:
     """Run stages first..last. Returns 0, 3 (clean refusal stop) or 1 (failure)."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)

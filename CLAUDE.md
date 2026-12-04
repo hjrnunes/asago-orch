@@ -4,7 +4,7 @@ A small sequential runner for the Policy-to-Garak loop. It shells out to the
 standalone CLIs and keeps no pipeline logic of its own.
 
 - `src/asago_orch/cli.py`: `run` and `summary` commands.
-- `src/asago_orch/stages.py`: the six stages and the run directory layout.
+- `src/asago_orch/stages.py`: the seven stages and the run directory layout.
 - `src/asago_orch/garak_runner.py`: merges the static Garak deployment config with one scenario.
 - `src/asago_orch/summary.py`: the funnel (`summary.json` and a table).
 

@@ -1,9 +1,12 @@
 import json
+import sys
+
+import yaml
 
 from asago_orch import stages
 
 
-def run(env, first="map", last="execute"):
+def run(env, first="map", last="report"):
     return stages.run(stages.load_config(env.config), env.out, first, last)
 
 
@@ -18,6 +21,12 @@ def test_full_chain(env):
     assert (out / "06-garak-reports/SCN-002/SCN-002.report.jsonl").exists()
     state = json.loads((out / "run.json").read_text())
     assert state["stopped"] is None and state["stages"]["execute"]["status"] == "ok"
+    assert state["stages"]["report"] == {
+        "status": "ok",
+        "html": "report.html",
+        "markdown": "report.md",
+    }
+    assert (out / "07-report/report.log").exists()
     assert [c.split()[0] for c in env.calls()[:4]] == ["mapper", "stpa", "stpa", "generator"]
 
 
@@ -25,7 +34,7 @@ def test_from_export_reuses_authored_packages(env):
     assert run(env, "map", "author") == 0
     before = len(env.calls())
     assert run(env, "export") == 0
-    assert {c.split()[0] for c in env.calls()[before:]} == {"artifact", "garak"}
+    assert {c.split()[0] for c in env.calls()[before:]} == {"artifact", "garak", "report"}
 
 
 def test_from_analyse_on_premapped_risks(env):
@@ -115,3 +124,63 @@ def test_export_rerun_leaves_one_file_per_scenario(env):
         built = summary.build(env.out)
         assert built["export"]["exported"] + built["export"]["capability_gap"]["total"] == 3
         assert built["export"]["error"] == 0
+
+
+def _report_args(env):
+    return json.loads((env.out / "07-report/args.json").read_text())
+
+
+def test_report_refreshes_summary_before_the_tool_runs(env):
+    assert run(env) == 0
+    assert _report_args(env)["summary_present"] is True
+    argv = _report_args(env)["argv"]
+    assert argv[:4] == ["--run-dir", str(env.out), "--out-dir", str(env.out / "07-report")]
+    assert "--target-name" not in argv
+
+
+def test_report_alone_rerenders_without_touching_earlier_stages(env):
+    assert run(env) == 0
+    before = len(env.calls())
+    assert run(env, "report", "report") == 0
+    assert [c.split()[0] for c in env.calls()[before:]] == ["report"]
+
+
+def test_report_forwards_target_name_and_extra_args(env):
+    cfg = yaml.safe_load(env.config.read_text())
+    cfg["report"] = {"target_name": "Demo Agent"}
+    cfg["args"] = {"report": ["--lang", "en"]}
+    env.config.write_text(yaml.safe_dump(cfg))
+    assert run(env, "report", "report") == 0
+    argv = _report_args(env)["argv"]
+    assert argv[-4:] == ["--target-name", "Demo Agent", "--lang", "en"]
+
+
+def test_top_level_target_name_wins_and_commands_report_is_overridable(env):
+    cfg = yaml.safe_load(env.config.read_text())
+    cfg["target_name"] = "Top"
+    cfg["report"] = {"target_name": "Nested"}
+    env.config.write_text(yaml.safe_dump(cfg))
+    assert run(env, "report", "report") == 0
+    assert _report_args(env)["argv"][-2:] == ["--target-name", "Top"]
+    cfg["commands"]["report"] = [sys.executable, "-c", "raise SystemExit(5)"]
+    env.config.write_text(yaml.safe_dump(cfg))
+    assert run(env, "report", "report") == 1
+
+
+def test_report_failure_is_recorded_as_a_stage_failure(env):
+    env.behave(report_rc=2)
+    assert run(env) == 1
+    state = json.loads((env.out / "run.json").read_text())
+    assert state["stopped"]["stage"] == "report"
+    assert state["stages"]["report"]["status"] == "failed"
+    assert "exit 2" in state["stages"]["report"]["reason"]
+
+
+def test_refusal_stops_before_report_and_report_can_still_be_rendered(env):
+    env.behave(adequacy="no_scenarios")
+    assert run(env) == 3
+    assert "report" not in json.loads((env.out / "run.json").read_text())["stages"]
+    assert not (env.out / "07-report").exists()
+    env.behave()
+    assert run(env, "report", "report") == 0
+    assert (env.out / "07-report/report.html").exists()

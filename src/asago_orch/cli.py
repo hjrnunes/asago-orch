@@ -20,9 +20,9 @@ def run(
     config: Path = typer.Option(..., "--config", exists=True, dir_okay=False, help="RUN.yaml"),
     out: Path = typer.Option(..., "--out", help="Run directory (created if missing)."),
     from_stage: str = typer.Option("map", "--from", callback=_stage, help="First stage."),
-    to_stage: str = typer.Option("execute", "--to", callback=_stage, help="Last stage."),
+    to_stage: str = typer.Option("report", "--to", callback=_stage, help="Last stage."),
 ) -> None:
-    """Run the stages map, analyse, generate, author, export, execute in order.
+    """Run the stages map, analyse, generate, author, export, execute, report in order.
 
     Exit 0 when every stage ran, 3 when a producer refused (the run stops
     cleanly), 1 when a stage failed. The funnel is written either way.

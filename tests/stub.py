@@ -67,6 +67,14 @@ elif tool == "artifact":
         print(json.dumps({"kind": "capability_gap", "scenario_id": scn, "reason": "multi_turn"}))
         sys.exit(3)
     Path(opt("--out")).write_text("schema_version: '0.3'\n")
+elif tool == "report":
+    out = Path(opt("--out-dir"))
+    seen = (Path(opt("--run-dir")) / "summary.json").exists()
+    (out / "args.json").write_text(json.dumps({"argv": args, "summary_present": seen}))
+    if cfg.get("report_rc", 0) == 0:
+        (out / "report.html").write_text("<html></html>")
+        (out / "report.md").write_text("# report\n")
+    sys.exit(cfg.get("report_rc", 0))
 elif tool == "garak":
     run = yaml.safe_load(Path(opt("--config")).read_text())
     prefix = run["reporting"]["report_prefix"]
