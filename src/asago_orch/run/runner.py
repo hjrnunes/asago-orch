@@ -41,6 +41,7 @@ from asago_orch.run.inputs import (
     stage_copies,
 )
 from asago_orch.run.interrupt import StageInterrupted
+from asago_orch.run.output_records import output_records
 from asago_orch.run.process import launch, prepend_interpreter_bin
 from asago_orch.run.profiles import (
     argv_profile_names,
@@ -1237,6 +1238,13 @@ class RunRunner:
                     argv,
                     log_path,
                 )
+                records = output_records(
+                    stage.output_records, self.ledger.stage_output_dir(stage.id)
+                )
+                if records:
+                    attempt.subprocesses = [{"output_records": records}]
+                    if attempt.failure is not None:
+                        attempt.failure["output_records"] = records
         except StageFailure as error:
             self._apply_result(attempt, error.result, log_path)
             if error.interrupted is not None:
@@ -1675,6 +1683,14 @@ class RunRunner:
             return None, self._failure("spawn_error", str(exc), log_path)
 
         if exit_code:
+            kind = stage.exit_kinds.get(exit_code)
+            if kind is not None:
+                return exit_code, self._failure(
+                    kind,
+                    f"{stage.owner} exited {exit_code}: {kind}",
+                    log_path,
+                    exit_code=exit_code,
+                )
             return exit_code, self._failure(
                 "exit_code",
                 f"exit code {exit_code}",

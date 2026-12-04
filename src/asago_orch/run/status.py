@@ -16,6 +16,17 @@ READABLE_STATUSES = frozenset({"succeeded", "partial", "reused"})
 STOPPING_STATUSES = frozenset({"failed", "blocked"})
 # Failure kinds that mean the stage never ran rather than ran and failed.
 BLOCKING_FAILURE_KINDS = frozenset({"gold_leak", "missing_runner"})
+# Failure kinds that a component reports as a typed domain outcome: it ran and
+# refused its input on purpose, so the stage is blocked and its successors do
+# not start. Anything else the component does wrong stays a failure.
+DOMAIN_STOP_KINDS = frozenset(
+    {
+        "analysis_inadequate",
+        "analysis_blocked",
+        "analysis_refused",
+        "nothing_to_realise",
+    }
+)
 # Failure kinds that leave a stage partial while at least one item succeeded:
 # some items failed, or every item succeeded and the finalize command failed.
 PARTIAL_FAILURE_KINDS = frozenset({"item_failures", "finalize_failed"})
@@ -125,7 +136,7 @@ def attempt_status(
     if interrupted:
         return "interrupted"
     kind = (failure or {}).get("kind")
-    if kind in BLOCKING_FAILURE_KINDS:
+    if kind in BLOCKING_FAILURE_KINDS or kind in DOMAIN_STOP_KINDS:
         return "blocked"
     if failure is None and exit_code in (None, 0):
         return "succeeded"

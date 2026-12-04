@@ -81,6 +81,7 @@ from asago_orch.score.conditions import REPORT_KEY, declared_grounding
 ROOT = Path(__file__).resolve().parents[1]
 FIXTURE_PROFILES = Path(__file__).parent / "fixtures" / "profiles"
 DECLARED_PLAN = ("discover", "generate", "author", "adapt", "evaluate")
+SHIPPED_DECLARED_PLAN = ("discover", "analyse", *DECLARED_PLAN[1:])
 REFUSAL = (
     rf"use case '{DECLARED}' has declared target '{DECLARED}', which is never "
     r"started; the {stage} stage cannot be selected \(declared_target\)"
@@ -153,7 +154,7 @@ def test_the_shipped_plan_for_a_declared_use_case(tmp_path: Path) -> None:
     config = _shipped(tmp_path)
     planned, ledger = _plan(config, DECLARED, tmp_path)
 
-    assert tuple(planned) == DECLARED_PLAN
+    assert tuple(planned) == SHIPPED_DECLARED_PLAN
     assert all(outcome.status == "not_attempted" for outcome in planned.values())
     assert ledger.not_planned == {"execute": DECLARED_TARGET, "score": "no_gold_set"}
     discover_output = (ledger.stage_dir("discover") / "output").resolve()
@@ -209,7 +210,7 @@ def test_without_declared_state_generate_and_author_get_no_observations(
     config = _shipped(tmp_path, state=False)
     planned, ledger = _plan(config, DECLARED, tmp_path)
 
-    assert tuple(planned) == DECLARED_PLAN
+    assert tuple(planned) == SHIPPED_DECLARED_PLAN
     for stage_id in ("generate", "author"):
         argv = _argv(planned[stage_id])
         assert "--target-observations" not in argv
@@ -277,6 +278,7 @@ def test_the_shipped_plan_for_a_live_use_case_is_unchanged(tmp_path: Path) -> No
 
     assert tuple(planned) == (
         "discover",
+        "analyse",
         "generate",
         "author",
         "adapt",

@@ -1,6 +1,6 @@
 # Asago orchestration guide
 
-`asago-orch` runs the full pipeline (`discover → generate → author → adapt → execute → evaluate`, then `score` when the use case has a gold set) and owns order, run records, qualification tooling (`src/asago_orch/qualification/`), execution, and scoring; components own semantics in the repositories named by `config/projects.yaml`.
+`asago-orch` runs the full pipeline (`discover → analyse → generate → author → adapt → execute → evaluate`, then `score` when the use case has a gold set) and owns order, run records, qualification tooling (`src/asago_orch/qualification/`), execution, and scoring; components own semantics in the repositories named by `config/projects.yaml`.
 
 - Change producer, consumer, and target behavior in the owning repository. Before editing a sibling checkout, read its `CLAUDE.md` and run its own gates there.
 - Keep `data/gold/` reachable only by `score`; generation and authoring receive use-case information because gold input contaminates recovery scores.

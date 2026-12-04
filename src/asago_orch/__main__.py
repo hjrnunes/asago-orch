@@ -749,6 +749,14 @@ def default_registry(
             extra_argv=extra_argv.get("adapt", ()),
             scenarios=scenarios,
         )
+    if config.has_stage("analyse"):
+        from asago_orch.run.analyse import make_analyse_runner
+
+        registry["analyse"] = make_analyse_runner(
+            config,
+            target_bundle,
+            extra_argv=extra_argv.get("analyse", ()),
+        )
     if config.has_stage("discover"):
         registry["discover"] = make_discover_runner(
             config,

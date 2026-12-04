@@ -39,7 +39,13 @@ def config() -> ProjectsConfig:
 def test_shipped_config_resolves(config: ProjectsConfig) -> None:
     assert config.version == 1
     assert config.python_floor == ">=3.12"
-    assert set(config.repositories) == {"orch", "producer", "consumer", "target"}
+    assert set(config.repositories) == {
+        "orch",
+        "producer",
+        "consumer",
+        "target",
+        "stpa",
+    }
 
 
 def test_shipped_config_runs_every_stage_on_the_65k_profile(
@@ -148,6 +154,7 @@ def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
     assert len(ids) == len(set(ids))
     assert ids == [
         "discover",
+        "analyse",
         "generate",
         "author",
         "adapt",
@@ -155,6 +162,10 @@ def test_stage_ids_are_unique_and_lookup_works(config: ProjectsConfig) -> None:
         "evaluate",
         "score",
     ]
+    assert config.stage("analyse").owner == "stpa"
+    assert config.stage("analyse").mode == "in_process"
+    assert config.stage("analyse").reads == ("discover",)
+    assert config.stage("generate").reads == ("discover", "analyse")
     assert config.stage("discover").owner == "orch"
     assert config.stage("discover").mode == "in_process"
     assert config.stage("author").owner == "consumer"
@@ -213,7 +224,10 @@ def test_placeholders_render_to_real_interpreters(config: ProjectsConfig) -> Non
     generation = config.stage("generate").resolve_argv(
         config,
         output_dir=REPO_ROOT / "runs",
-        input_dirs={"discover": REPO_ROOT / "runs" / "discover"},
+        input_dirs={
+            "discover": REPO_ROOT / "runs" / "discover",
+            "analyse": REPO_ROOT / "runs" / "analyse",
+        },
         use_case=target,
     )
     producer_bin = config.repository("producer").interpreter.parent.resolve()
@@ -2017,6 +2031,7 @@ def test_shipped_profile_flags_cover_only_the_model_producing_stages() -> None:
 
     assert [stage.id for stage in loaded.stages if stage.profile_flags] == [
         "discover",
+        "analyse",
         "generate",
         "author",
     ]
