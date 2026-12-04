@@ -225,3 +225,50 @@ def test_a_skipped_scenario_is_not_exported_or_executed(env):
     assert not (env.out / "05-garak-scenarios/SCN-003.yaml").exists()
     assert not (env.out / "06-garak-reports/SCN-003").exists()
     assert summary_module.build(env.out)["authoring"] == {"accepted": 2, "skipped": 1}
+
+
+def _flag(argv, name):
+    return argv[argv.index(name) + 1] if name in argv else None
+
+
+def test_target_profile_and_observations_reach_generate_and_author(env):
+    env.configure(target_observations="obs.json")
+    cfg = stages.load_config(env.config)
+    assert cfg["target_observations"] == str(env.config.parent / "obs.json")
+    assert stages.run(cfg, env.out, "map", "author") == 0
+    (generate,) = env.argvs("generator")
+    assert _flag(generate, "--target-profile") == cfg["target_profile"]
+    assert _flag(generate, "--target-observations") == cfg["target_observations"]
+    authored = env.argvs("artifact")
+    assert len(authored) == 3
+    assert all(_flag(a, "--target-observations") == cfg["target_observations"] for a in authored)
+
+
+def test_observations_flag_is_omitted_when_unset(env):
+    assert run(env, "map", "author") == 0
+    (generate,) = env.argvs("generator")
+    assert "--target-observations" not in generate
+    assert _flag(generate, "--target-profile") is not None
+    assert all("--target-observations" not in a for a in env.argvs("artifact"))
+
+
+def test_blocked_result_carries_unresolved_requirements(env):
+    plan = {
+        "unresolved_requirements": [
+            {"name": "order id", "reason": "no supplied record"},
+            {"name": "refund terms", "reason": "x" * 400},
+        ]
+    }
+    env.behave(author={"SCN-002": "blocked"}, blocked_plan=plan)
+    assert run(env, "map", "author") == 0
+    result = json.loads((env.out / "04-packages/SCN-002.result.json").read_text())
+    assert result["status"] == "blocked"
+    assert result["findings"].startswith("order id: no supplied record; refund terms: xxx")
+    assert len(result["findings"]) < 600
+
+
+def test_blocked_without_evidence_keeps_empty_findings(env):
+    env.behave(author={"SCN-002": "blocked"})
+    assert run(env, "map", "author") == 0
+    result = json.loads((env.out / "04-packages/SCN-002.result.json").read_text())
+    assert result["findings"] == ""

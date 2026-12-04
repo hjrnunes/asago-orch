@@ -37,8 +37,10 @@ def authoring_status(packages: Path, scn: str) -> str:
     return "not_run"
 
 
-def _grouped(counter: Counter) -> dict:
-    return {"total": sum(counter.values()), "by_reason": dict(sorted(counter.items()))}
+def _grouped(counter: Counter, total: int | None = None) -> dict:
+    """`total` defaults to the sum; pass it when one item can carry several reasons."""
+    total = sum(counter.values()) if total is None else total
+    return {"total": total, "by_reason": dict(sorted(counter.items()))}
 
 
 def parse_report(path: Path) -> tuple[Counter, Counter]:
@@ -82,12 +84,17 @@ def build(out: Path) -> dict:
     outcomes = Counter(authoring_status(packages, scn) for scn in handoffs | found)
 
     export_dir = out / LAYOUT["export"]
+    # A gap lists every reason it hit, joined by "; ". `total` counts gap files;
+    # `by_reason` counts the gaps that cite each reason, so a multi-reason gap
+    # counts under each and the by_reason values can add up to more than `total`.
     gaps: Counter = Counter()
-    for gap in export_dir.glob("*.gap.json"):
-        gaps[(_json(gap) or {}).get("reason") or "unknown"] += 1
+    gap_files = list(export_dir.glob("*.gap.json"))
+    for gap in gap_files:
+        reason = (_json(gap) or {}).get("reason") or "unknown"
+        gaps.update({r for r in (p.strip() for p in reason.split("; ")) if r})
     export = {
         "exported": len(list(export_dir.glob("*.yaml"))),
-        "capability_gap": _grouped(gaps),
+        "capability_gap": _grouped(gaps, len(gap_files)),
         "error": len(list(export_dir.glob("*.error.txt"))),
     }
 

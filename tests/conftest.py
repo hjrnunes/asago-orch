@@ -57,5 +57,16 @@ def env(tmp_path, monkeypatch):
         def calls():
             return log.read_text().splitlines()
 
+        @staticmethod
+        def argvs(tool):
+            lines = Path(str(log) + ".argv").read_text().splitlines()
+            return [a[1:] for a in map(json.loads, lines) if a[0] == tool]
+
+        @staticmethod
+        def configure(**keys):
+            doc = yaml.safe_load(cfg_path.read_text())
+            doc.update(keys)
+            cfg_path.write_text(yaml.safe_dump(doc))
+
     Env.behave()
     return Env

@@ -41,6 +41,26 @@ stage needs the target stack already running: start `compose.yaml` (target MCP
 server, gateway, MiMCP) and set `OPENAI_API_KEY` for Garak. Garak must include the
 `MidojoProbe`, `MiMCPInjector` and `MidojoDetector` plugins.
 
+## Target inputs and approvals
+
+`target_profile` goes to `generate` (`--target-profile`) and `author`.
+`target_observations` is optional: when set, it goes to `generate` and `author` as
+`--target-observations`. Both paths are relative to `RUN.yaml`.
+
+A live `analyse` (`--profile` with `--profiles`) reads an `approved-profiles.toml` that lists
+the allowed model families, and `asago-stpa` exits 2 before it reads any profile secret
+when no file lists the profile. It looks for the file in this order: `--approved-profiles`,
+`$ASAGO_STPA_APPROVED_PROFILES`, `$XDG_CONFIG_HOME/asago-stpa/approved-profiles.toml`,
+`~/.config/asago-stpa/approved-profiles.toml`. Pass it explicitly through the config:
+
+```yaml
+args:
+  analyse: [--profile, my-profile, --profiles, profiles.yaml, --approved-profiles, approved-profiles.toml]
+```
+
+A blocked authoring result copies the plan's unresolved requirements into `findings` in
+`<SCN>.result.json` when the consumer printed nothing else.
+
 ## Benchmark with mini-agents
 
 The `mini-agents` checkout next to this one bundles three target domains with a ready
@@ -79,5 +99,10 @@ status and reason, authoring outcomes (`accepted`, `blocked`, `unresolved`, `fai
 results per generation (`detected` for 1.0, `not_detected` for 0.0, `inconclusive`
 for `None` grouped by `midojo_inconclusive` reason). A scenario whose Garak run exits
 non-zero or leaves no readable report counts under `error`.
+
+For `export capability_gap`, `total` is the number of `.gap.json` files. A gap lists every
+reason it hit, joined by `; `, and `by_reason` counts the gaps that cite each reason. A
+gap with two reasons therefore counts under both, so the `by_reason` values can add up to
+more than `total`.
 
 The earlier evaluation harness is preserved at the git tag `archive/eval-harness-v1`.

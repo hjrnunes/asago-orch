@@ -45,7 +45,7 @@ def load_config(path: Path) -> dict:
     path = Path(path)
     cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     base = path.parent
-    for key in ("use_case", "tools", "target_profile", "runtime_contract"):
+    for key in ("use_case", "tools", "target_profile", "target_observations", "runtime_contract"):
         if cfg.get(key):
             cfg[key] = str(base / cfg[key])
     for key in ("policy", "supporting"):
@@ -137,7 +137,11 @@ def _generate(cfg: dict, out: Path) -> dict:
     if not analysis.exists():
         raise StageError(f"{analysis} is missing; start at `analyse` or provide it")
     d = _dir(out, "generate")
-    argv = _argv(cfg, "scenario_generator", "generate", "--analysis", analysis, "--output-dir", d)
+    tail = ["--analysis", analysis, "--output-dir", d]
+    for key in ("target_profile", "target_observations"):
+        if cfg.get(key):
+            tail += ["--" + key.replace("_", "-"), cfg[key]]
+    argv = _argv(cfg, "scenario_generator", "generate", *tail)
     rc, _, _ = _call(argv, d / "generate.log")
     if rc == 3:
         raise Refused("generate refused the analysis (exit 3); see test-work-ledger.json")
@@ -155,6 +159,20 @@ def analytical_only(handoff: Path) -> bool:
     return assessment.get("disposition") == "analytical_only"
 
 
+def _blocked_findings(blocked: Path) -> str:
+    """One line per unresolved requirement of a blocked plan: `name: reason`."""
+    try:
+        plan = json.loads(blocked.read_text(encoding="utf-8")).get("plan") or {}
+    except (OSError, ValueError, AttributeError):
+        return ""
+    lines = [
+        f"{u.get('name') or 'requirement'}: {str(u.get('reason') or '')[:240]}".rstrip(": ")
+        for u in plan.get("unresolved_requirements") or []
+        if isinstance(u, dict)
+    ]
+    return "; ".join(lines)[:1000]
+
+
 def _author(cfg: dict, out: Path) -> dict:
     _need(cfg, "target_profile", "runtime_contract", "author_profile")
     handoffs = sorted((out / LAYOUT["generate"] / "scenarios").glob("*.yaml"))
@@ -170,12 +188,14 @@ def _author(cfg: dict, out: Path) -> dict:
             (d / f"{scn}.result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
             counts["skipped"] = counts.get("skipped", 0) + 1
             continue
+        observed = ["--target-observations", cfg.get("target_observations")]
         argv = _argv(
             cfg, "artifact_generator", "author", "generate", handoff,
             "--target-profile", cfg["target_profile"],
             "--runtime-contract", cfg["runtime_contract"],
             "--profile", cfg["author_profile"],
             "--output-dir", d, "--task-id", scn,
+            *(observed if cfg.get("target_observations") else []),
         )  # fmt: skip
         rc, stdout, stderr = _call(argv, d / f"{scn}.log")
         result = {"status": "failed", "package": None, "review_status": None}
@@ -188,6 +208,8 @@ def _author(cfg: dict, out: Path) -> dict:
                 result.update(parsed)
                 break
         result.update(exit_code=rc, findings=stderr.strip()[-1000:])
+        if result["status"] == "blocked" and not result["findings"]:
+            result["findings"] = _blocked_findings(d / f"{scn}.blocked.json")
         (d / f"{scn}.result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
         counts[result["status"]] = counts.get(result["status"], 0) + 1
     return {"outcomes": counts}

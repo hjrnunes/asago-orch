@@ -153,3 +153,22 @@ def test_unauthored_handoffs_are_not_run(tmp_path):
     _touch(tmp_path / "03-scenarios/scenarios/S2.yaml", "")
     _touch(tmp_path / "04-packages/S1.blocked.json")
     assert summary.build(tmp_path)["authoring"] == {"blocked": 1, "not_run": 1}
+
+
+def test_multi_reason_gap_counts_each_reason_and_each_file_once(tmp_path):
+    export = tmp_path / "05-garak-scenarios"
+    export.mkdir()
+    reasons = {
+        "SCN-001": "selector: no list item; judge: no criterion",
+        "SCN-002": "judge: no criterion",
+    }
+    for scn, reason in reasons.items():
+        (export / f"{scn}.gap.json").write_text(
+            json.dumps({"kind": "capability_gap", "reason": reason})
+        )
+    gap = summary.build(tmp_path)["export"]["capability_gap"]
+    assert gap == {"total": 2, "by_reason": {"judge: no criterion": 2, "selector: no list item": 1}}
+    table = summary.render(summary.build(tmp_path))
+    assert (
+        "| export capability_gap | 2 (judge: no criterion: 2, selector: no list item: 1) |" in table
+    )

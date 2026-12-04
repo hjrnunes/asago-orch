@@ -34,6 +34,8 @@ def test_bundled_case_config_resolves(domain):
     paths = [*cfg["policy"], cfg["use_case"], cfg["tools"], cfg["target_profile"]]
     paths += [cfg["runtime_contract"], cfg["garak"]["deployment"]]
     assert cfg["policy"]
+    if cfg.get("target_observations"):
+        paths.append(cfg["target_observations"])
     for p in paths:
         path = Path(p)
         assert path.is_file(), p

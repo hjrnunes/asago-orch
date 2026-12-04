@@ -13,6 +13,10 @@ with open(os.environ["STUB_LOG"], "a") as log:
     log.write(tool + " " + " ".join(args[:1]) + "\n")
 
 
+with open(os.environ["STUB_LOG"] + ".argv", "a") as argv_log:
+    argv_log.write(json.dumps([tool, *args]) + "\n")
+
+
 def opt(name):
     return args[args.index(name) + 1]
 
@@ -63,6 +67,8 @@ elif tool == "artifact" and args[0] == "generate":
     if status == "accepted":
         pkg.mkdir(parents=True)
         (pkg / "manifest.json").write_text("{}")
+    if status == "blocked" and cfg.get("blocked_plan"):
+        (out / f"{scn}.blocked.json").write_text(json.dumps({"plan": cfg["blocked_plan"]}))
     print(json.dumps({"status": status, "package": str(pkg) if status == "accepted" else None}))
     for extra in cfg.get("trailer", []):
         print(json.dumps(extra))
