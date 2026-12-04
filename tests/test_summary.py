@@ -115,3 +115,41 @@ def test_real_shapes_ledger_and_gap(tmp_path):
     s = summary.build(tmp_path)
     assert s["stpa_branches"]["excluded"]["total"] == 1
     assert s["export"]["capability_gap"]["by_reason"] == {"unsupported_predicate": 1}
+
+
+def _touch(path, text="{}"):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text)
+
+
+def test_authoring_status_precedence(tmp_path):
+    pk = tmp_path / "04-packages"
+    _touch(pk / "A.result.json", '{"status": "unresolved"}')
+    _touch(pk / "A" / "manifest.json")  # the result file wins
+    _touch(pk / "B" / "manifest.json")
+    _touch(pk / "B.blocked.json")  # a manifest wins over blocked
+    _touch(pk / "B.failure-evidence.json")
+    _touch(pk / "C.blocked.json")
+    _touch(pk / "C.failure-evidence.json")  # blocked wins over failure evidence
+    _touch(pk / "D.failure-evidence.json")
+    _touch(pk / "E.result.json", "not json")  # unreadable result counts as failed
+    expected = {"A": "unresolved", "B": "accepted", "C": "blocked", "D": "failed"}
+    expected |= {"E": "failed", "F": "not_run"}
+    assert {s: summary.authoring_status(pk, s) for s in expected} == expected
+
+
+def test_standalone_packages_without_handoffs(tmp_path):
+    pk = tmp_path / "04-packages"
+    for scn in ("S1", "S2", "S3"):
+        _touch(pk / f"{scn}.failure-evidence.json")
+        _touch(pk / f"{scn}.cli.log", "")
+    _touch(pk / "S1" / "manifest.json")
+    _touch(pk / "S2.blocked.json")
+    assert summary.build(tmp_path)["authoring"] == {"accepted": 1, "blocked": 1, "failed": 1}
+
+
+def test_unauthored_handoffs_are_not_run(tmp_path):
+    _touch(tmp_path / "03-scenarios/scenarios/S1.yaml", "")
+    _touch(tmp_path / "03-scenarios/scenarios/S2.yaml", "")
+    _touch(tmp_path / "04-packages/S1.blocked.json")
+    assert summary.build(tmp_path)["authoring"] == {"blocked": 1, "not_run": 1}

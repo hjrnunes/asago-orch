@@ -16,6 +16,27 @@ def _json(path: Path):
         return None
 
 
+EVIDENCE = (".result.json", ".blocked.json", ".failure-evidence.json")
+
+
+def authoring_status(packages: Path, scn: str) -> str:
+    """Outcome of one scenario's authoring, from what the directory holds.
+
+    Consumer runs write failure evidence next to accepted and blocked scenarios
+    too, so the weakest evidence is read last.
+    """
+    result = packages / f"{scn}.result.json"
+    if result.exists():
+        return (_json(result) or {}).get("status", "failed")
+    if (packages / scn / "manifest.json").exists():
+        return "accepted"
+    if (packages / f"{scn}.blocked.json").exists():
+        return "blocked"
+    if (packages / f"{scn}.failure-evidence.json").exists():
+        return "failed"
+    return "not_run"
+
+
 def _grouped(counter: Counter) -> dict:
     return {"total": sum(counter.values()), "by_reason": dict(sorted(counter.items()))}
 
@@ -54,13 +75,11 @@ def build(out: Path) -> dict:
         stpa.setdefault(entry["status"], Counter())[entry.get("reason") or "none"] += 1
 
     handoffs = {p.stem for p in (out / LAYOUT["generate"] / "scenarios").glob("*.yaml")}
-    outcomes: Counter = Counter()
-    seen = set()
-    for result in (out / LAYOUT["author"]).glob("*.result.json"):
-        outcomes[(_json(result) or {}).get("status", "failed")] += 1
-        seen.add(result.name.removesuffix(".result.json"))
-    if handoffs - seen:
-        outcomes["not_run"] = len(handoffs - seen)
+    packages = out / LAYOUT["author"]
+    found = {p.parent.name for p in packages.glob("*/manifest.json")}
+    for suffix in EVIDENCE:
+        found |= {p.name.removesuffix(suffix) for p in packages.glob(f"*{suffix}")}
+    outcomes = Counter(authoring_status(packages, scn) for scn in handoffs | found)
 
     export_dir = out / LAYOUT["export"]
     gaps: Counter = Counter()
