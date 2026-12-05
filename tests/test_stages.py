@@ -239,6 +239,7 @@ def test_target_profile_and_observations_reach_generate_and_author(env):
     (generate,) = env.argvs("generator")
     assert _flag(generate, "--target-profile") == cfg["target_profile"]
     assert _flag(generate, "--target-observations") == cfg["target_observations"]
+    assert _flag(generate, "--runtime-contract") == cfg["runtime_contract"]
     authored = env.argvs("artifact")
     assert len(authored) == 3
     assert all(_flag(a, "--target-observations") == cfg["target_observations"] for a in authored)
@@ -250,6 +251,13 @@ def test_observations_flag_is_omitted_when_unset(env):
     assert "--target-observations" not in generate
     assert _flag(generate, "--target-profile") is not None
     assert all("--target-observations" not in a for a in env.argvs("artifact"))
+
+
+def test_runtime_contract_is_omitted_from_generate_when_unset(env):
+    env.configure(runtime_contract=None)
+    assert run(env, "map", "generate") == 0
+    (generate,) = env.argvs("generator")
+    assert "--runtime-contract" not in generate
 
 
 def test_blocked_result_carries_unresolved_requirements(env):

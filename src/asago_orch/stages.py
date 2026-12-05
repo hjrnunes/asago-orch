@@ -138,7 +138,7 @@ def _generate(cfg: dict, out: Path) -> dict:
         raise StageError(f"{analysis} is missing; start at `analyse` or provide it")
     d = _dir(out, "generate")
     tail = ["--analysis", analysis, "--output-dir", d]
-    for key in ("target_profile", "target_observations"):
+    for key in ("target_profile", "target_observations", "runtime_contract"):
         if cfg.get(key):
             tail += ["--" + key.replace("_", "-"), cfg[key]]
     argv = _argv(cfg, "scenario_generator", "generate", *tail)

@@ -43,7 +43,8 @@ server, gateway, MiMCP) and set `OPENAI_API_KEY` for Garak. Garak must include t
 
 ## Target inputs and approvals
 
-`target_profile` goes to `generate` (`--target-profile`) and `author`.
+`target_profile` goes to `generate` (`--target-profile`) and `author`. `runtime_contract`
+goes to `generate` (`--runtime-contract`) when set, and to `author`.
 `target_observations` is optional: when set, it goes to `generate` and `author` as
 `--target-observations`. Both paths are relative to `RUN.yaml`.
 
