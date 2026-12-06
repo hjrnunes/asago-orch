@@ -296,9 +296,13 @@ def run(cfg: dict, out: Path, first: str = "map", last: str = "report") -> int:
     status_file = out / "run.json"
     state = json.loads(status_file.read_text()) if status_file.exists() else {}
     state.setdefault("stages", {})
-    state["stopped"] = None
+    selected = STAGES[STAGES.index(first) : STAGES.index(last) + 1]
+    stopped = state.get("stopped")
+    # A stop recorded by a stage this run does not execute still holds.
+    state["stopped"] = stopped if stopped and stopped.get("stage") not in selected else None
     code = 0
-    for name in STAGES[STAGES.index(first) : STAGES.index(last) + 1]:
+    for name in selected:
+        status_file.write_text(json.dumps(state, indent=2), encoding="utf-8")  # summary reads it
         try:
             state["stages"][name] = {"status": "ok", **FUNCS[name](cfg, out)}
         except (Refused, StageError) as exc:

@@ -227,6 +227,27 @@ def test_a_skipped_scenario_is_not_exported_or_executed(env):
     assert summary_module.build(env.out)["authoring"] == {"accepted": 2, "skipped": 1}
 
 
+def test_report_rerun_keeps_an_earlier_stop(env):
+    env.behave(adequacy="no_scenarios")
+    assert run(env) == 3
+    assert run(env, "report", "report") == 0
+    state = json.loads((env.out / "run.json").read_text())
+    assert state["stopped"]["stage"] == "analyse"
+    assert state["stages"]["analyse"]["status"] == "refused"
+    assert state["stages"]["report"]["status"] == "ok"
+    kept = json.loads((env.out / "summary.json").read_text())["stopped"]
+    assert kept == state["stopped"]
+
+
+def test_rerun_from_a_stopped_stage_clears_the_stop_in_both_files(env):
+    env.behave(adequacy="no_scenarios")
+    assert run(env) == 3
+    env.behave()
+    assert run(env, "analyse", "report") == 0
+    assert json.loads((env.out / "run.json").read_text())["stopped"] is None
+    assert json.loads((env.out / "summary.json").read_text())["stopped"] is None
+
+
 def _flag(argv, name):
     return argv[argv.index(name) + 1] if name in argv else None
 
