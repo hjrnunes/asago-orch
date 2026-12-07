@@ -30,11 +30,23 @@ uv run asago-orch summary runs/demo
 stage, so a plain `run` ends with the report. Set `target_name: "Name"` (or
 `report.target_name`) in the config to pass `--target-name`; `commands.report` and
 `args.report` work as for every other tool. To render a report again without running
-anything else, including for a run that stopped on a refusal (exit 3):
+anything else, including for a run that stopped on a refusal (exit 3; `stopped`
+is preserved in `run.json` and `summary.json`):
 
 ```bash
 uv run asago-orch run --config RUN.yaml --out runs/demo --from report --to report
 ```
+
+For a design-time (`proposed`) assessment with no live MCP target or Garak stack,
+run stages 1-3 and then render the report:
+
+```bash
+uv run asago-orch run --config RUN.yaml --out runs/demo --from map --to generate
+uv run asago-orch run --config RUN.yaml --out runs/demo --from report --to report
+```
+
+For turnkey agent-guided setup (demo or custom inputs) and blind gold-set
+evaluation, see `asago-skill`.
 
 The CLIs must be on `PATH` (or set under `commands:` in the config). The `execute`
 stage needs the target stack already running: start `compose.yaml` (target MCP
