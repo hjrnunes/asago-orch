@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import copy
 import json
-import subprocess
 from pathlib import Path
 
 import yaml
+
+from .proc import run_captured
 
 
 def build_config(deployment: dict, scenario: Path, report_dir: Path, prefix: str) -> dict:
@@ -33,7 +34,7 @@ def run_scenario(cmd: list[str], deployment: dict, scenario: Path, outdir: Path)
     )
     argv = [*cmd, "--config", str(config)]
     try:
-        done = subprocess.run(argv, check=False, capture_output=True, text=True)
+        done = run_captured(argv, f"execute ({prefix})", outdir)
         code, log = done.returncode, f"{done.stdout}\n--- stderr\n{done.stderr}"
     except OSError as exc:
         code, log = 127, str(exc)

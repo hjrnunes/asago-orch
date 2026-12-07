@@ -5,12 +5,12 @@ from __future__ import annotations
 import json
 import shlex
 import shutil
-import subprocess
 from pathlib import Path
 
 import yaml
 
 from . import garak_runner
+from .proc import run_captured
 
 STAGES = ("map", "analyse", "generate", "author", "export", "execute", "report")
 LAYOUT = {
@@ -64,10 +64,15 @@ def _argv(cfg: dict, tool: str, stage: str, *tail) -> list[str]:
     return cmd + [str(t) for t in tail] + [str(a) for a in extra]
 
 
+def _label(log: Path) -> str:
+    stage = next((s for s, d in LAYOUT.items() if d == log.parent.name), log.parent.name)
+    return stage if log.stem == stage else f"{stage} ({log.stem})"
+
+
 def _call(argv: list[str], log: Path) -> tuple[int, str, str]:
     log.parent.mkdir(parents=True, exist_ok=True)
     try:
-        done = subprocess.run(argv, check=False, capture_output=True, text=True)
+        done = run_captured(argv, _label(log), log.parent)
     except OSError as exc:
         log.write_text(f"$ {shlex.join(argv)}\n{exc}\n", encoding="utf-8")
         return 127, "", str(exc)
