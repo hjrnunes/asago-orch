@@ -50,7 +50,8 @@ def test_build_accounts_for_every_item(env):
     assert s["execution"]["error"]["total"] == 0
 
 
-def test_garak_failures_count_as_errors(env):
+def test_garak_failures_count_as_errors(env, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
     env.behave(
         garak={
             "SCN-001": {"lines": None, "exit": 0},

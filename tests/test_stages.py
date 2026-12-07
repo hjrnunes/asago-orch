@@ -22,11 +22,9 @@ def test_full_chain(env):
     assert (out / "06-garak-reports/SCN-002/SCN-002.report.jsonl").exists()
     state = json.loads((out / "run.json").read_text())
     assert state["stopped"] is None and state["stages"]["execute"]["status"] == "ok"
-    assert state["stages"]["report"] == {
-        "status": "ok",
-        "html": "report.html",
-        "markdown": "report.md",
-    }
+    report = state["stages"]["report"]
+    assert report.pop("started_at") <= report.pop("finished_at")
+    assert report == {"status": "ok", "html": "report.html", "markdown": "report.md"}
     assert (out / "07-report/report.log").exists()
     assert [c.split()[0] for c in env.calls()[:4]] == ["mapper", "stpa", "stpa", "generator"]
 
@@ -301,3 +299,71 @@ def test_blocked_without_evidence_keeps_empty_findings(env):
     assert run(env, "map", "author") == 0
     result = json.loads((env.out / "04-packages/SCN-002.result.json").read_text())
     assert result["findings"] == ""
+
+
+def _upto_export(env):
+    assert run(env, last="export") == 0
+
+
+def test_garak_without_reports_and_no_key_fails_fast(env, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    _upto_export(env)
+    env.behave(garak={s: {"lines": None} for s in ("SCN-001", "SCN-002", "SCN-003")})
+    assert run(env, first="execute", last="execute") == 1
+    reason = json.loads((env.out / "run.json").read_text())["stages"]["execute"]["reason"]
+    assert "OPENAI_API_KEY" in reason and "garak.log" in reason
+    assert len(env.argvs("garak")) == 1
+
+
+def test_garak_without_any_report_fails_naming_the_log(env, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    _upto_export(env)
+    env.behave(garak={s: {"lines": None} for s in ("SCN-001", "SCN-002", "SCN-003")})
+    assert run(env, first="execute", last="execute") == 1
+    reason = json.loads((env.out / "run.json").read_text())["stages"]["execute"]["reason"]
+    assert "garak.log" in reason
+    assert len(env.argvs("garak")) == 3
+
+
+def test_mixed_garak_reports_still_complete_execute(env, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    _upto_export(env)
+    env.behave(garak={"SCN-001": {"lines": None}})
+    assert run(env, first="execute", last="execute") == 0
+    stage = json.loads((env.out / "run.json").read_text())["stages"]["execute"]
+    assert stage["status"] == "ok" and set(stage["exit_codes"]) == {"SCN-001", "SCN-002", "SCN-003"}
+
+
+def test_stage_is_running_on_disk_while_it_executes(env, monkeypatch):
+    (env.out).mkdir(parents=True)
+    (env.out / "run.json").write_text(
+        json.dumps({"stages": {"map": {"status": "refused", "reason": "old"}}})
+    )
+    seen = {}
+
+    def fake(cfg, out):
+        seen.update(json.loads((out / "run.json").read_text())["stages"]["map"])
+        return {}
+
+    monkeypatch.setitem(stages.FUNCS, "map", fake)
+    assert run(env, last="map") == 0
+    assert seen["status"] == "running" and seen["started_at"] and "reason" not in seen
+
+
+def test_finished_stages_keep_started_at_and_add_finished_at(env, monkeypatch):
+    for exc, status in (
+        (None, "ok"),
+        (stages.Refused("no"), "refused"),
+        (stages.StageError("x"), "failed"),
+    ):
+
+        def fake(cfg, out, exc=exc):
+            if exc:
+                raise exc
+            return {}
+
+        monkeypatch.setitem(stages.FUNCS, "map", fake)
+        run(env, last="map")
+        stage = json.loads((env.out / "run.json").read_text())["stages"]["map"]
+        assert stage["status"] == status
+        assert stage["started_at"] <= stage["finished_at"]

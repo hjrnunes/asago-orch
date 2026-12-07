@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import os
+import re
 import shlex
 import shutil
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
@@ -257,6 +260,12 @@ def _export(cfg: dict, out: Path) -> dict:
     return counts
 
 
+_KEY_HINT = (
+    "Set OPENAI_API_KEY; any non-empty placeholder such as OPENAI_API_KEY=unused "
+    "suffices for an unauthenticated local gateway."
+)
+
+
 def _execute(cfg: dict, out: Path) -> dict:
     source = out / LAYOUT["export"]
     if not source.is_dir():
@@ -266,10 +275,24 @@ def _execute(cfg: dict, out: Path) -> dict:
         raise StageError("the run config needs: garak.deployment")
     base = yaml.safe_load(Path(deployment).read_text(encoding="utf-8")) or {}
     cmd = _argv(cfg, "garak", "execute")
-    codes = {}
+    codes, reports = {}, []
     for scenario in sorted(source.glob("*.yaml")):
         target = _dir(out, "execute") / scenario.stem
         codes[scenario.stem] = garak_runner.run_scenario(cmd, base, scenario, target)
+        reports.append((target / f"{scenario.stem}.report.jsonl").exists())
+        if not reports[0] and len(reports) == 1:  # no report from the first scenario
+            log = target / "garak.log"
+            text = log.read_text(encoding="utf-8") if log.exists() else ""
+            if not os.environ.get("OPENAI_API_KEY", "").strip() or re.search(
+                r"OPENAI_API_KEY|ValueError|KeyError", text
+            ):
+                raise StageError(
+                    f"garak wrote no report for {scenario.stem}; see {log}. {_KEY_HINT}"
+                )
+    if reports and not any(reports):
+        raise StageError(
+            f"garak wrote no report for any scenario; see garak.log in {_dir(out, 'execute')}/*/"
+        )
     return {"exit_codes": codes}
 
 
@@ -294,6 +317,10 @@ FUNCS = {
 }  # fmt: skip
 
 
+def _now() -> str:
+    return datetime.now(UTC).isoformat(timespec="seconds")
+
+
 def run(cfg: dict, out: Path, first: str = "map", last: str = "report") -> int:
     """Run stages first..last. Returns 0, 3 (clean refusal stop) or 1 (failure)."""
     out = Path(out)
@@ -307,14 +334,19 @@ def run(cfg: dict, out: Path, first: str = "map", last: str = "report") -> int:
     state["stopped"] = stopped if stopped and stopped.get("stage") not in selected else None
     code = 0
     for name in selected:
+        started = _now()
+        state["stages"][name] = {"status": "running", "started_at": started}
         status_file.write_text(json.dumps(state, indent=2), encoding="utf-8")  # summary reads it
         try:
-            state["stages"][name] = {"status": "ok", **FUNCS[name](cfg, out)}
+            result = {"status": "ok", **FUNCS[name](cfg, out)}
+            state["stages"][name] = {**result, "started_at": started, "finished_at": _now()}
         except (Refused, StageError) as exc:
             refused = isinstance(exc, Refused)
             state["stages"][name] = {
                 "status": "refused" if refused else "failed",
                 "reason": str(exc),
+                "started_at": started,
+                "finished_at": _now(),
             }
             state["stopped"] = {"stage": name, "reason": str(exc)}
             code = EXIT_REFUSED if refused else EXIT_FAILED
