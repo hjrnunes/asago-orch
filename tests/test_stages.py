@@ -1,9 +1,14 @@
 import json
+import os
+import re
+import shutil
 import sys
+import time
 
+import pytest
 import yaml
 
-from asago_orch import stages
+from asago_orch import proc, stages
 from asago_orch import summary as summary_module
 
 
@@ -367,3 +372,122 @@ def test_finished_stages_keep_started_at_and_add_finished_at(env, monkeypatch):
         stage = json.loads((env.out / "run.json").read_text())["stages"]["map"]
         assert stage["status"] == status
         assert stage["started_at"] <= stage["finished_at"]
+
+
+def _artifact_calls(env):
+    return len(env.argvs("artifact"))
+
+
+def _results(env):
+    return {
+        p.name.split(".")[0]: json.loads(p.read_text())["status"]
+        for p in sorted((env.out / "04-packages").glob("*.result.json"))
+    }
+
+
+def test_author_runs_scenarios_concurrently(env, monkeypatch):
+    monkeypatch.setenv("ASAGO_ORCH_AUTHOR_WORKERS", "3")
+    env.behave(author_barrier=3)  # sequential authoring would time out and exit 9
+    assert run(env, "map", "author") == 0
+    assert _results(env) == {"SCN-001": "accepted", "SCN-002": "accepted", "SCN-003": "accepted"}
+    assert len(list((env.out / "04-packages").glob("*.log"))) == 3
+    state = json.loads((env.out / "run.json").read_text())
+    assert state["stages"]["author"]["outcomes"] == {"accepted": 3}
+
+
+def test_author_resume_skips_finished_and_reruns_the_rest(env):
+    env.behave(author={"SCN-001": "failed", "SCN-002": "rejected"})
+    assert run(env, "map", "author") == 0
+    assert _artifact_calls(env) == 3
+    env.behave(author={"SCN-002": "rejected"})
+    assert run(env, "author", "author") == 0
+    assert _artifact_calls(env) == 4  # only the failed SCN-001 again
+    assert _results(env) == {"SCN-001": "accepted", "SCN-002": "rejected", "SCN-003": "accepted"}
+    outcomes = json.loads((env.out / "run.json").read_text())["stages"]["author"]["outcomes"]
+    assert outcomes == {"accepted": 2, "rejected": 1}
+    shutil.rmtree(env.out / "04-packages/SCN-003")  # an accepted package that vanished
+    assert run(env, "author", "author") == 0
+    assert _artifact_calls(env) == 5
+    assert (env.out / "04-packages/SCN-003/manifest.json").exists()
+
+
+def test_author_force_reruns_everything(env, monkeypatch):
+    assert run(env, "map", "author") == 0
+    assert run(env, "author", "author") == 0
+    assert _artifact_calls(env) == 3
+    monkeypatch.setenv("ASAGO_ORCH_AUTHOR_FORCE", "1")
+    shutil.rmtree(env.out / "04-packages/SCN-001")  # stub refuses to overwrite a package
+    shutil.rmtree(env.out / "04-packages/SCN-002")
+    shutil.rmtree(env.out / "04-packages/SCN-003")
+    assert run(env, "author", "author") == 0
+    assert _artifact_calls(env) == 6
+
+
+def test_author_skipped_handoff_is_not_redone_on_resume(env):
+    env.behave(disposition={"SCN-001": "analytical_only"})
+    assert run(env, "map", "author") == 0
+    assert run(env, "author", "author") == 0
+    assert _artifact_calls(env) == 2
+    outcomes = json.loads((env.out / "run.json").read_text())["stages"]["author"]["outcomes"]
+    assert outcomes == {"skipped": 1, "accepted": 2}
+
+
+def test_author_prints_one_aggregate_heartbeat(env, monkeypatch, capsys):
+    monkeypatch.setenv("ASAGO_ORCH_AUTHOR_WORKERS", "3")
+    monkeypatch.setenv("ASAGO_ORCH_HEARTBEAT_SECONDS", "0.1")
+    env.behave(author_sleep=0.8)
+    assert run(env, "map", "author") == 0
+    err = capsys.readouterr().err
+    assert re.search(r"\[orch\] stage=author \d/3 done \(\d running, \dm\d\ds elapsed\)", err)
+    assert "still running" not in "\n".join(
+        line for line in err.splitlines() if "stage=author" in line
+    )
+
+
+def test_author_interrupt_terminates_every_child(env, monkeypatch):
+    monkeypatch.setenv("ASAGO_ORCH_AUTHOR_WORKERS", "3")
+    env.behave(author_sleep=60)
+    marks = env.out.parent / "calls.log.marks"
+
+    def interrupt(pending, timeout=None):
+        deadline = time.time() + 20
+        while len(list(marks.glob("*"))) < 3 or not all(p.read_text() for p in marks.iterdir()):
+            assert time.time() < deadline
+            time.sleep(0.02)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(stages, "wait", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run(env, "map", "author")
+    assert not proc._ACTIVE_CHILDREN
+    for mark in marks.iterdir():
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(mark.read_text()), 0)
+
+
+def test_generate_gets_max_workers_four_by_default(env):
+    assert run(env, "map", "generate") == 0
+    assert _flag(env.argvs("generator")[0], "--max-workers") == "4"
+
+
+def test_generate_workers_from_env_config_and_args(env, monkeypatch):
+    monkeypatch.setenv("ASAGO_ORCH_GENERATE_WORKERS", "7")
+    assert run(env, "map", "generate") == 0
+    assert _flag(env.argvs("generator")[-1], "--max-workers") == "7"
+    env.configure(generate_workers=2)
+    assert run(env, "generate", "generate") == 0
+    assert _flag(env.argvs("generator")[-1], "--max-workers") == "2"
+    env.configure(generate_workers=None, args={"generate": ["--max-workers", "9"]})
+    assert run(env, "generate", "generate") == 0
+    assert env.argvs("generator")[-1].count("--max-workers") == 1
+    assert _flag(env.argvs("generator")[-1], "--max-workers") == "9"
+    env.configure(args={"generate": ["--max-workers=5"]})
+    assert run(env, "generate", "generate") == 0
+    assert not any(a == "--max-workers" for a in env.argvs("generator")[-1])
+
+
+def test_invalid_worker_env_warns_and_uses_four(env, monkeypatch, capsys):
+    monkeypatch.setenv("ASAGO_ORCH_GENERATE_WORKERS", "0")
+    assert run(env, "map", "generate") == 0
+    assert _flag(env.argvs("generator")[0], "--max-workers") == "4"
+    assert "invalid ASAGO_ORCH_GENERATE_WORKERS" in capsys.readouterr().err

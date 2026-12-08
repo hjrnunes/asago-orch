@@ -7,13 +7,22 @@ import os
 import re
 import shlex
 import shutil
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
 
 from . import garak_runner
-from .proc import run_captured
+from .proc import (
+    format_elapsed,
+    heartbeat_seconds,
+    run_captured,
+    stop_all_children,
+    worker_count,
+)
 
 STAGES = ("map", "analyse", "generate", "author", "export", "execute", "report")
 LAYOUT = {
@@ -72,10 +81,10 @@ def _label(log: Path) -> str:
     return stage if log.stem == stage else f"{stage} ({log.stem})"
 
 
-def _call(argv: list[str], log: Path) -> tuple[int, str, str]:
+def _call(argv: list[str], log: Path, quiet: bool = False) -> tuple[int, str, str]:
     log.parent.mkdir(parents=True, exist_ok=True)
     try:
-        done = run_captured(argv, _label(log), log.parent)
+        done = run_captured(argv, _label(log), log.parent, quiet_heartbeat=quiet)
     except OSError as exc:
         log.write_text(f"$ {shlex.join(argv)}\n{exc}\n", encoding="utf-8")
         return 127, "", str(exc)
@@ -149,6 +158,10 @@ def _generate(cfg: dict, out: Path) -> dict:
     for key in ("target_profile", "target_observations", "runtime_contract"):
         if cfg.get(key):
             tail += ["--" + key.replace("_", "-"), cfg[key]]
+    given = (cfg.get("args") or {}).get("generate") or []
+    if not any(str(a).split("=")[0] == "--max-workers" for a in given):
+        workers = worker_count(cfg.get("generate_workers"), "ASAGO_ORCH_GENERATE_WORKERS")
+        tail += ["--max-workers", workers]
     argv = _argv(cfg, "scenario_generator", "generate", *tail)
     rc, _, _ = _call(argv, d / "generate.log")
     if rc == 3:
@@ -181,45 +194,93 @@ def _blocked_findings(blocked: Path) -> str:
     return "; ".join(lines)[:1000]
 
 
+def _authored(d: Path, scn: str) -> str | None:
+    """Status of a finished, non-failed earlier result whose package (if any) is still there."""
+    try:
+        result = json.loads((d / f"{scn}.result.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    status = result.get("status") if isinstance(result, dict) else None
+    if status not in ("accepted", "rejected", "skipped"):
+        return None
+    if status == "accepted" and result.get("package") and not Path(result["package"]).is_dir():
+        return None
+    return status
+
+
+def _author_one(cfg: dict, d: Path, handoff: Path) -> str:
+    scn = handoff.stem
+    if analytical_only(handoff):
+        result = {"status": "skipped", "reason": "analytical_only", "package": None}
+        result["review_status"] = None
+        (d / f"{scn}.result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        return "skipped"
+    observed = ["--target-observations", cfg.get("target_observations")]
+    argv = _argv(
+        cfg, "artifact_generator", "author", "generate", handoff,
+        "--target-profile", cfg["target_profile"],
+        "--runtime-contract", cfg["runtime_contract"],
+        "--profile", cfg["author_profile"],
+        "--output-dir", d, "--task-id", scn,
+        *(observed if cfg.get("target_observations") else []),
+    )  # fmt: skip
+    rc, stdout, stderr = _call(argv, d / f"{scn}.log", quiet=True)
+    result = {"status": "failed", "package": None, "review_status": None}
+    for line in reversed(stdout.splitlines()):
+        try:
+            parsed = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(parsed, dict):
+            result.update(parsed)
+            break
+    result.update(exit_code=rc, findings=stderr.strip()[-1000:])
+    if result["status"] == "blocked" and not result["findings"]:
+        result["findings"] = _blocked_findings(d / f"{scn}.blocked.json")
+    (d / f"{scn}.result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    return result["status"]
+
+
 def _author(cfg: dict, out: Path) -> dict:
     _need(cfg, "target_profile", "runtime_contract", "author_profile")
     handoffs = sorted((out / LAYOUT["generate"] / "scenarios").glob("*.yaml"))
     if not handoffs:
         raise StageError("no scenario handoffs under 03-scenarios/scenarios/")
     d = _dir(out, "author")
+    force = str(cfg.get("author_force") or os.environ.get("ASAGO_ORCH_AUTHOR_FORCE", ""))
+    force = force.strip().lower() in ("1", "true", "yes")
+    statuses = {} if force else {h.stem: _authored(d, h.stem) for h in handoffs}
+    statuses = {scn: s for scn, s in statuses.items() if s}
+    todo = [h for h in handoffs if h.stem not in statuses]
+    workers = worker_count(cfg.get("author_workers"), "ASAGO_ORCH_AUTHOR_WORKERS")
+    interval, start = heartbeat_seconds(), time.monotonic()
+    pool = ThreadPoolExecutor(max_workers=workers)
+    try:
+        futures = {pool.submit(_author_one, cfg, d, h): h.stem for h in todo}
+        pending = set(futures)
+        while pending:
+            _, pending = wait(pending, timeout=interval if interval > 0 else None)
+            if pending:
+                done = len(handoffs) - len(pending)
+                print(
+                    f"[orch] stage=author {done}/{len(handoffs)} done "
+                    f"({min(workers, len(pending))} running, "
+                    f"{format_elapsed(time.monotonic() - start)} elapsed)",
+                    file=sys.stderr,
+                    flush=True,
+                )
+        for future, scn in futures.items():
+            statuses[scn] = future.result()
+    except BaseException:
+        pool.shutdown(wait=False, cancel_futures=True)
+        stop_all_children()
+        raise
+    finally:
+        pool.shutdown(wait=True)
     counts: dict[str, int] = {}
     for handoff in handoffs:
-        scn = handoff.stem
-        if analytical_only(handoff):
-            result = {"status": "skipped", "reason": "analytical_only", "package": None}
-            result["review_status"] = None
-            (d / f"{scn}.result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-            counts["skipped"] = counts.get("skipped", 0) + 1
-            continue
-        observed = ["--target-observations", cfg.get("target_observations")]
-        argv = _argv(
-            cfg, "artifact_generator", "author", "generate", handoff,
-            "--target-profile", cfg["target_profile"],
-            "--runtime-contract", cfg["runtime_contract"],
-            "--profile", cfg["author_profile"],
-            "--output-dir", d, "--task-id", scn,
-            *(observed if cfg.get("target_observations") else []),
-        )  # fmt: skip
-        rc, stdout, stderr = _call(argv, d / f"{scn}.log")
-        result = {"status": "failed", "package": None, "review_status": None}
-        for line in reversed(stdout.splitlines()):
-            try:
-                parsed = json.loads(line)
-            except ValueError:
-                continue
-            if isinstance(parsed, dict):
-                result.update(parsed)
-                break
-        result.update(exit_code=rc, findings=stderr.strip()[-1000:])
-        if result["status"] == "blocked" and not result["findings"]:
-            result["findings"] = _blocked_findings(d / f"{scn}.blocked.json")
-        (d / f"{scn}.result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-        counts[result["status"]] = counts.get(result["status"], 0) + 1
+        status = statuses[handoff.stem]
+        counts[status] = counts.get(status, 0) + 1
     return {"outcomes": counts}
 
 
