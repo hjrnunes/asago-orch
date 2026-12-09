@@ -180,6 +180,16 @@ def analytical_only(handoff: Path) -> bool:
     return assessment.get("disposition") == "analytical_only"
 
 
+def duplicate_of(handoff: Path) -> str | None:
+    """The canonical scenario id when the producer marked the handoff a duplicate."""
+    doc = yaml.safe_load(handoff.read_text(encoding="utf-8"))
+    dedup = doc.get("deduplication") if isinstance(doc, dict) else None
+    if not isinstance(dedup, dict) or dedup.get("status") != "duplicate":
+        return None
+    canonical = dedup.get("duplicate_of")
+    return canonical.strip() or None if isinstance(canonical, str) else None
+
+
 def _blocked_findings(blocked: Path) -> str:
     """One line per unresolved requirement of a blocked plan: `name: reason`."""
     try:
@@ -210,6 +220,11 @@ def _authored(d: Path, scn: str) -> str | None:
 
 def _author_one(cfg: dict, d: Path, handoff: Path) -> str:
     scn = handoff.stem
+    if canonical := duplicate_of(handoff):
+        result = {"status": "skipped", "reason": "duplicate", "duplicate_of": canonical}
+        result["package"] = None
+        (d / f"{scn}.result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+        return "skipped"
     if analytical_only(handoff):
         result = {"status": "skipped", "reason": "analytical_only", "package": None}
         result["review_status"] = None

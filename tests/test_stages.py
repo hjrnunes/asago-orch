@@ -211,6 +211,52 @@ def test_analytical_only_handoff_is_skipped_without_calling_the_consumer(env):
     assert "authoring skipped | 1" in summary_module.render(summary)
 
 
+def test_duplicate_handoff_is_skipped_without_calling_the_consumer(env):
+    env.behave(deduplication={"SCN-003": {"status": "duplicate", "duplicate_of": " SCN-002 "}})
+    assert run(env, "map", "author") == 0
+    result = json.loads((env.out / "04-packages/SCN-003.result.json").read_text())
+    assert result == {
+        "status": "skipped",
+        "reason": "duplicate",
+        "duplicate_of": "SCN-002",
+        "package": None,
+    }
+    assert sum(c.startswith("artifact") for c in env.calls()) == 2
+    assert not (env.out / "04-packages/SCN-003").exists()
+    summary = summary_module.build(env.out)
+    assert summary["authoring"] == {"accepted": 2, "skipped": 1}
+    assert "authoring skipped | 1" in summary_module.render(summary)
+
+
+def test_canonical_handoff_is_authored(env):
+    env.behave(deduplication={"SCN-003": {"status": "canonical", "duplicate_of": "SCN-002"}})
+    assert run(env, "map", "author") == 0
+    result = json.loads((env.out / "04-packages/SCN-003.result.json").read_text())
+    assert result["status"] == "accepted"
+    assert sum(c.startswith("artifact") for c in env.calls()) == 3
+
+
+def test_duplicate_takes_precedence_over_analytical_only(env):
+    env.behave(
+        disposition={"SCN-001": "analytical_only"},
+        deduplication={"SCN-001": {"status": "duplicate", "duplicate_of": "SCN-002"}},
+    )
+    assert run(env, "map", "author") == 0
+    result = json.loads((env.out / "04-packages/SCN-001.result.json").read_text())
+    assert result["reason"] == "duplicate" and result["duplicate_of"] == "SCN-002"
+
+
+@pytest.mark.parametrize(
+    "dedup",
+    [None, "duplicate", [], {"status": "duplicate"}, {"status": "duplicate", "duplicate_of": "  "},
+     {"status": "duplicate", "duplicate_of": 17}, {"status": "canonical", "duplicate_of": "SCN-1"}],
+)  # fmt: skip
+def test_duplicate_of_ignores_malformed_deduplication(tmp_path, dedup):
+    handoff = tmp_path / "SCN-009.yaml"
+    handoff.write_text(yaml.safe_dump({"deduplication": dedup}))
+    assert stages.duplicate_of(handoff) is None
+
+
 def test_executable_reply_level_handoff_without_a_condition_is_authored(env):
     env.behave(
         disposition={"SCN-002": "executable"},

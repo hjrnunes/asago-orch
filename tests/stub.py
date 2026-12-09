@@ -58,6 +58,8 @@ elif tool == "generator":
                 "observation": {"assessment": {"disposition": disposition}},
                 "tool_call_condition_status": cfg.get("condition_status", {}).get(scn),
             }
+            if scn in cfg.get("deduplication", {}):
+                handoff["deduplication"] = cfg["deduplication"][scn]
             (out / "scenarios" / f"{scn}.yaml").write_text(yaml.safe_dump(handoff))
     sys.exit(rc)
 elif tool == "artifact" and args[0] == "generate":
