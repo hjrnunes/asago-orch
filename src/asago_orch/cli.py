@@ -21,6 +21,14 @@ def run(
     out: Path = typer.Option(..., "--out", help="Run directory (created if missing)."),
     from_stage: str = typer.Option("map", "--from", callback=_stage, help="First stage."),
     to_stage: str = typer.Option("report", "--to", callback=_stage, help="Last stage."),
+    adaptive_attempts: int | None = typer.Option(
+        None, "--adaptive-attempts", min=0, help="Override garak.adaptive.max_attempts (0 = off)."
+    ),
+    adaptive_strategy: str | None = typer.Option(
+        None,
+        "--adaptive-strategy",
+        help="Override garak.adaptive.strategy (fresh_retry|multi_turn_otsr).",
+    ),
 ) -> None:
     """Run the stages map, analyse, generate, author, export, execute, report in order.
 
@@ -29,7 +37,13 @@ def run(
     """
     if stages.STAGES.index(from_stage) > stages.STAGES.index(to_stage):
         raise typer.BadParameter("--from comes after --to")
-    code = stages.run(stages.load_config(config), out, from_stage, to_stage)
+    if adaptive_strategy is not None and adaptive_strategy not in stages.STRATEGIES:
+        raise typer.BadParameter(f"strategy must be one of: {', '.join(sorted(stages.STRATEGIES))}")
+    cfg = stages.load_config(config)
+    overrides = {"max_attempts": adaptive_attempts, "strategy": adaptive_strategy}
+    adaptive = cfg.setdefault("garak", {}).setdefault("adaptive", {})
+    adaptive.update({k: v for k, v in overrides.items() if v is not None})
+    code = stages.run(cfg, out, from_stage, to_stage)
     typer.echo(summary.render(summary.write(out)))
     raise typer.Exit(code)
 

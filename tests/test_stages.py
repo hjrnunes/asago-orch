@@ -537,3 +537,49 @@ def test_invalid_worker_env_warns_and_uses_four(env, monkeypatch, capsys):
     assert run(env, "map", "generate") == 0
     assert _flag(env.argvs("generator")[0], "--max-workers") == "4"
     assert "invalid ASAGO_ORCH_GENERATE_WORKERS" in capsys.readouterr().err
+
+
+def _adaptive(env, **over):
+    adaptive = {
+        "max_attempts": 2,
+        "strategy": "fresh_retry",
+        "attacker_model_type": "openai.OpenAICompatible",
+        "attacker_model_name": "atk",
+        **over,
+    }
+    env.configure(garak={"deployment": "deploy.yaml", "adaptive": adaptive})
+
+
+def _failure(env):
+    assert run(env, first="execute", last="execute") == 1
+    return json.loads((env.out / "run.json").read_text())["stages"]["execute"]["reason"]
+
+
+@pytest.mark.parametrize(
+    "over,needle",
+    [
+        ({"strategy": "nope"}, "strategy"),
+        ({"attacker_model_type": None}, "attacker_model_type"),
+        ({"attacker_model_name": None}, "attacker_model_name"),
+        ({}, "OPENAICOMPATIBLE_API_KEY"),
+    ],
+)
+def test_adaptive_config_fails_fast(env, monkeypatch, over, needle):
+    monkeypatch.delenv("OPENAICOMPATIBLE_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    _upto_export(env)
+    _adaptive(env, **over)
+    assert needle in _failure(env)
+    assert env.argvs("garak") == []
+
+
+def test_adaptive_reaches_run_yaml_without_secret(env, monkeypatch):
+    monkeypatch.setenv("OPENAICOMPATIBLE_API_KEY", "sekret")
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    _upto_export(env)
+    _adaptive(env, attacker_model_config={"api_key": "sekret", "uri": "u"})
+    assert run(env, first="execute", last="execute") == 0
+    text = (env.out / "06-garak-reports/SCN-001/run.yaml").read_text()
+    probe = yaml.safe_load(text)["plugins"]["probes"]["midojo"]["MidojoProbe"]
+    assert probe["max_adaptive_attempts"] == 2 and probe["attacker_model_config"] == {"uri": "u"}
+    assert "sekret" not in text

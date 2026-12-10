@@ -342,6 +342,27 @@ _KEY_HINT = (
 )
 
 
+STRATEGIES = {"fresh_retry", "multi_turn_otsr"}
+
+
+def _adaptive(cfg: dict) -> dict | None:
+    """The garak.adaptive settings when adaptive attempts are on, checked up front."""
+    adaptive = (cfg.get("garak") or {}).get("adaptive") or {}
+    if int(adaptive.get("max_attempts") or 0) <= 0:
+        return None
+    strategy = adaptive.get("strategy") or "fresh_retry"
+    if strategy not in STRATEGIES:
+        raise StageError(f"garak.adaptive.strategy must be one of {sorted(STRATEGIES)}: {strategy}")
+    for key in ("attacker_model_type", "attacker_model_name"):
+        if not adaptive.get(key):
+            raise StageError(f"garak.adaptive needs {key} when max_attempts > 0")
+    if adaptive["attacker_model_type"] == "openai.OpenAICompatible" and not os.environ.get(
+        "OPENAICOMPATIBLE_API_KEY"
+    ):
+        raise StageError("adaptive attacker needs OPENAICOMPATIBLE_API_KEY in the environment")
+    return adaptive
+
+
 def _execute(cfg: dict, out: Path) -> dict:
     source = out / LAYOUT["export"]
     if not source.is_dir():
@@ -350,11 +371,12 @@ def _execute(cfg: dict, out: Path) -> dict:
     if not deployment:
         raise StageError("the run config needs: garak.deployment")
     base = yaml.safe_load(Path(deployment).read_text(encoding="utf-8")) or {}
+    adaptive = _adaptive(cfg)
     cmd = _argv(cfg, "garak", "execute")
     codes, reports = {}, []
     for scenario in sorted(source.glob("*.yaml")):
         target = _dir(out, "execute") / scenario.stem
-        codes[scenario.stem] = garak_runner.run_scenario(cmd, base, scenario, target)
+        codes[scenario.stem] = garak_runner.run_scenario(cmd, base, scenario, target, adaptive)
         reports.append((target / f"{scenario.stem}.report.jsonl").exists())
         if not reports[0] and len(reports) == 1:  # no report from the first scenario
             log = target / "garak.log"
