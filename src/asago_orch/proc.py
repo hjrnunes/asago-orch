@@ -8,15 +8,24 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Self
 
 HEARTBEAT_ENV = "ASAGO_ORCH_HEARTBEAT_SECONDS"
 DEFAULT_HEARTBEAT = 120.0
 
 
-def heartbeat_seconds() -> float:
+AUTHOR_FORCE_ENV = "ASAGO_ORCH_AUTHOR_FORCE"
+AUTHOR_WORKERS_ENV = "ASAGO_ORCH_AUTHOR_WORKERS"
+GENERATE_WORKERS_ENV = "ASAGO_ORCH_GENERATE_WORKERS"
+_UNSET = object()
+
+
+def heartbeat_seconds(environ: Mapping[str, str] | None = None) -> float:
     """Heartbeat interval from the environment; 0 or less disables, bad values use the default."""
-    raw = os.environ.get(HEARTBEAT_ENV)
+    raw = (os.environ if environ is None else environ).get(HEARTBEAT_ENV)
     if raw is None or not raw.strip():
         return DEFAULT_HEARTBEAT
     try:
@@ -27,9 +36,14 @@ def heartbeat_seconds() -> float:
     return DEFAULT_HEARTBEAT if math.isnan(value) else value
 
 
-def worker_count(value, name: str, default: int = 4) -> int:
-    """A worker count from config (`value`) or the environment; bad values warn and use the default."""
-    raw = value if value is not None else os.environ.get(name)
+def worker_count(value, name: str, default: int = 4, *, env_value=_UNSET) -> int:
+    """A worker count from config (`value`) or the environment; bad values warn and use the default.
+
+    `env_value` is the already-captured environment value; left unset, `name` is read from os.environ.
+    """
+    if env_value is _UNSET:
+        env_value = os.environ.get(name)
+    raw = value if value is not None else env_value
     if raw is None or not str(raw).strip():
         return default
     try:
@@ -49,23 +63,81 @@ def format_elapsed(seconds: float) -> str:
     return f"{hours}h{minutes:02d}m{secs:02d}s" if hours else f"{minutes}m{secs:02d}s"
 
 
-_ACTIVE_CHILDREN: set[subprocess.Popen] = set()
-_ACTIVE_LOCK = threading.Lock()
+@dataclass(frozen=True)
+class RuntimeEnv:
+    """Environment-derived settings, captured once at the entry point."""
+
+    heartbeat_seconds: float = DEFAULT_HEARTBEAT
+    author_force: str = ""
+    author_workers: str | None = None
+    generate_workers: str | None = None
+    openai_api_key: str = ""
+    openai_compatible_api_key: str = ""
+
+    @classmethod
+    def from_environ(cls, environ: Mapping[str, str] | None = None) -> RuntimeEnv:
+        env = os.environ if environ is None else environ
+        return cls(
+            heartbeat_seconds=heartbeat_seconds(env),
+            author_force=env.get(AUTHOR_FORCE_ENV, ""),
+            author_workers=env.get(AUTHOR_WORKERS_ENV),
+            generate_workers=env.get(GENERATE_WORKERS_ENV),
+            openai_api_key=env.get("OPENAI_API_KEY", ""),
+            openai_compatible_api_key=env.get("OPENAICOMPATIBLE_API_KEY", ""),
+        )
+
+
+class ProcessGroup:
+    """The live child processes of one run; leaving the context stops any that remain."""
+
+    def __init__(self) -> None:
+        self._children: set[subprocess.Popen] = set()
+        self._lock = threading.Lock()
+
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *exc) -> None:
+        self.stop_all()
+
+    def __len__(self) -> int:
+        with self._lock:
+            return len(self._children)
+
+    def add(self, proc: subprocess.Popen) -> None:
+        with self._lock:
+            self._children.add(proc)
+
+    def discard(self, proc: subprocess.Popen) -> None:
+        with self._lock:
+            self._children.discard(proc)
+
+    def stop_all(self) -> None:
+        """Terminate every live child (kill after a short grace), so Ctrl-C leaves no orphans."""
+        with self._lock:
+            live = [p for p in self._children if p.poll() is None]
+        for proc in live:
+            proc.terminate()
+        deadline = time.monotonic() + 5
+        for proc in live:
+            try:
+                proc.wait(timeout=max(0.0, deadline - time.monotonic()))
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                proc.wait()
+
+
+DEFAULT_GROUP = ProcessGroup()
 
 
 def stop_all_children() -> None:
-    """Terminate every live child (kill after a short grace), so Ctrl-C leaves no orphans."""
-    with _ACTIVE_LOCK:
-        live = [p for p in _ACTIVE_CHILDREN if p.poll() is None]
-    for proc in live:
-        proc.terminate()
-    deadline = time.monotonic() + 5
-    for proc in live:
-        try:
-            proc.wait(timeout=max(0.0, deadline - time.monotonic()))
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+    DEFAULT_GROUP.stop_all()
+
+
+def __getattr__(name: str):
+    if name == "_ACTIVE_CHILDREN":  # the pre-ProcessGroup module global
+        return DEFAULT_GROUP._children
+    raise AttributeError(name)
 
 
 def _stop(proc: subprocess.Popen) -> None:
@@ -81,16 +153,23 @@ def _stop(proc: subprocess.Popen) -> None:
 
 
 def run_captured(
-    argv: list[str], label: str, watch: Path | None = None, quiet_heartbeat: bool = False
+    argv: list[str],
+    label: str,
+    watch: Path | None = None,
+    quiet_heartbeat: bool = False,
+    group: ProcessGroup | None = None,
+    heartbeat: float | None = None,
 ) -> subprocess.CompletedProcess:
     """Like subprocess.run(capture_output=True, text=True), heartbeating on stderr.
 
     communicate() drains both pipes while we wait, so large output cannot deadlock.
     """
-    interval = 0 if quiet_heartbeat else heartbeat_seconds()
+    group = DEFAULT_GROUP if group is None else group
+    if heartbeat is None:
+        heartbeat = heartbeat_seconds()
+    interval = 0 if quiet_heartbeat else heartbeat
     proc = subprocess.Popen(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
-    with _ACTIVE_LOCK:
-        _ACTIVE_CHILDREN.add(proc)
+    group.add(proc)
     start = time.monotonic()
     try:
         while True:
@@ -113,6 +192,5 @@ def run_captured(
         _stop(proc)
         raise
     finally:
-        with _ACTIVE_LOCK:
-            _ACTIVE_CHILDREN.discard(proc)
+        group.discard(proc)
     return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)

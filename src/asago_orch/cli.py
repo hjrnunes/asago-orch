@@ -5,6 +5,7 @@ from pathlib import Path
 import typer
 
 from . import stages, summary
+from .proc import RuntimeEnv
 
 app = typer.Typer(add_completion=False, no_args_is_help=True, help=__doc__)
 
@@ -43,7 +44,8 @@ def run(
     overrides = {"max_attempts": adaptive_attempts, "strategy": adaptive_strategy}
     adaptive = cfg.setdefault("garak", {}).setdefault("adaptive", {})
     adaptive.update({k: v for k, v in overrides.items() if v is not None})
-    code = stages.run(cfg, out, from_stage, to_stage)
+    env = RuntimeEnv.from_environ()
+    code = stages.run(cfg, out, from_stage, to_stage, env)
     typer.echo(summary.render(summary.write(out)))
     raise typer.Exit(code)
 

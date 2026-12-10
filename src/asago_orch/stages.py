@@ -2,25 +2,30 @@
 
 from __future__ import annotations
 
+import inspect
 import json
-import os
 import re
 import shlex
 import shutil
 import sys
 import time
+from collections.abc import Mapping
 from concurrent.futures import ThreadPoolExecutor, wait
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
 
-from . import garak_runner
+from . import garak_runner, proc
+from .garak_runner import AdaptiveConfig, parse_adaptive
 from .proc import (
+    AUTHOR_WORKERS_ENV,
+    GENERATE_WORKERS_ENV,
+    ProcessGroup,
+    RuntimeEnv,
     format_elapsed,
-    heartbeat_seconds,
     run_captured,
-    stop_all_children,
     worker_count,
 )
 
@@ -42,7 +47,20 @@ TOOLS = {
     "garak": ["python", "-m", "garak"],
     "report": ["asago-report"],
 }
+STRATEGIES = garak_runner.STRATEGIES
 EXIT_FAILED, EXIT_REFUSED = 1, 3
+
+
+@dataclass(frozen=True)
+class RunContext:
+    """What one run owns: the environment captured at entry and its child processes."""
+
+    env: RuntimeEnv
+    group: ProcessGroup
+
+
+def _env(ctx: RunContext | None) -> RuntimeEnv:
+    return ctx.env if ctx else RuntimeEnv.from_environ()
 
 
 class StageError(Exception):
@@ -81,10 +99,19 @@ def _label(log: Path) -> str:
     return stage if log.stem == stage else f"{stage} ({log.stem})"
 
 
-def _call(argv: list[str], log: Path, quiet: bool = False) -> tuple[int, str, str]:
+def _call(
+    argv: list[str], log: Path, quiet: bool = False, ctx: RunContext | None = None
+) -> tuple[int, str, str]:
     log.parent.mkdir(parents=True, exist_ok=True)
     try:
-        done = run_captured(argv, _label(log), log.parent, quiet_heartbeat=quiet)
+        done = run_captured(
+            argv,
+            _label(log),
+            log.parent,
+            quiet_heartbeat=quiet,
+            group=ctx.group if ctx else None,
+            heartbeat=ctx.env.heartbeat_seconds if ctx else None,
+        )
     except OSError as exc:
         log.write_text(f"$ {shlex.join(argv)}\n{exc}\n", encoding="utf-8")
         return 127, "", str(exc)
@@ -108,11 +135,11 @@ def _dir(out: Path, stage: str) -> Path:
     return d
 
 
-def _map(cfg: dict, out: Path) -> dict:
+def _map(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
     _need(cfg, "policy")
     d = _dir(out, "map")
     argv = _argv(cfg, "policy_mapper", "map", *cfg["policy"], "--output", d)
-    rc, _, _ = _call(argv, d / "map.log")
+    rc, _, _ = _call(argv, d / "map.log", ctx=ctx)
     produced = d / "risk-extraction.json"
     if rc or not produced.exists():
         raise StageError(f"map failed (exit {rc}); see {d / 'map.log'}")
@@ -120,7 +147,7 @@ def _map(cfg: dict, out: Path) -> dict:
     return {}
 
 
-def _analyse(cfg: dict, out: Path) -> dict:
+def _analyse(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
     _need(cfg, "use_case")
     risks = out / LAYOUT["map"] / "risks.json"
     if not risks.exists():
@@ -132,7 +159,7 @@ def _analyse(cfg: dict, out: Path) -> dict:
         tail += ["--tools-completeness", cfg.get("tools_completeness", "complete")]
     for doc in cfg.get("supporting", []):
         tail += ["--supporting", doc]
-    rc, _, _ = _call(_argv(cfg, "stpa", "analyse", *tail), d / "analyse.log")
+    rc, _, _ = _call(_argv(cfg, "stpa", "analyse", *tail), d / "analyse.log", ctx=ctx)
     analysis = d / "analysis.json"
     if not analysis.exists():
         raise StageError(f"analyse wrote no analysis.json (exit {rc})")
@@ -143,13 +170,14 @@ def _analyse(cfg: dict, out: Path) -> dict:
         raise Refused(f"analysis refused: adequacy={adequacy}, handoff={handoff}")
     if rc:
         raise StageError(f"analyse failed (exit {rc}); see {d / 'analyse.log'}")
-    rc, _, _ = _call(_argv(cfg, "stpa", "validate", "validate", analysis), d / "validate.log")
+    argv = _argv(cfg, "stpa", "validate", "validate", analysis)
+    rc, _, _ = _call(argv, d / "validate.log", ctx=ctx)
     if rc:
         raise StageError(f"analysis.json has issues; see {d / 'validate.log'}")
     return {"adequacy": adequacy, "handoff": handoff}
 
 
-def _generate(cfg: dict, out: Path) -> dict:
+def _generate(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
     analysis = out / LAYOUT["analyse"] / "analysis.json"
     if not analysis.exists():
         raise StageError(f"{analysis} is missing; start at `analyse` or provide it")
@@ -160,10 +188,14 @@ def _generate(cfg: dict, out: Path) -> dict:
             tail += ["--" + key.replace("_", "-"), cfg[key]]
     given = (cfg.get("args") or {}).get("generate") or []
     if not any(str(a).split("=")[0] == "--max-workers" for a in given):
-        workers = worker_count(cfg.get("generate_workers"), "ASAGO_ORCH_GENERATE_WORKERS")
+        workers = worker_count(
+            cfg.get("generate_workers"),
+            GENERATE_WORKERS_ENV,
+            env_value=_env(ctx).generate_workers,
+        )
         tail += ["--max-workers", workers]
     argv = _argv(cfg, "scenario_generator", "generate", *tail)
-    rc, _, _ = _call(argv, d / "generate.log")
+    rc, _, _ = _call(argv, d / "generate.log", ctx=ctx)
     if rc == 3:
         raise Refused("generate refused the analysis (exit 3); see test-work-ledger.json")
     if rc == 4:
@@ -173,21 +205,48 @@ def _generate(cfg: dict, out: Path) -> dict:
     return {}
 
 
-def analytical_only(handoff: Path) -> bool:
-    """True when the producer published the handoff as not executable (no test to author)."""
-    doc = yaml.safe_load(handoff.read_text(encoding="utf-8"))
+def _analytical(doc) -> bool:
     assessment = ((doc or {}).get("observation") or {}).get("assessment") or {}
     return assessment.get("disposition") == "analytical_only"
 
 
-def duplicate_of(handoff: Path) -> str | None:
-    """The canonical scenario id when the producer marked the handoff a duplicate."""
-    doc = yaml.safe_load(handoff.read_text(encoding="utf-8"))
-    dedup = doc.get("deduplication") if isinstance(doc, dict) else None
-    if not isinstance(dedup, dict) or dedup.get("status") != "duplicate":
+def _duplicate_of(doc) -> str | None:
+    dedup = doc.get("deduplication") if isinstance(doc, Mapping) else None
+    if not isinstance(dedup, Mapping) or dedup.get("status") != "duplicate":
         return None
     canonical = dedup.get("duplicate_of")
     return canonical.strip() or None if isinstance(canonical, str) else None
+
+
+def handoff_skip_reason(doc: Mapping) -> dict | None:
+    """The result record for a handoff that needs no authoring, else None. Duplicate wins."""
+    if not isinstance(doc, Mapping):
+        return None
+    if canonical := _duplicate_of(doc):
+        return {
+            "status": "skipped",
+            "reason": "duplicate",
+            "duplicate_of": canonical,
+            "package": None,
+        }
+    if _analytical(doc):
+        return {
+            "status": "skipped",
+            "reason": "analytical_only",
+            "package": None,
+            "review_status": None,
+        }
+    return None
+
+
+def analytical_only(handoff: Path) -> bool:
+    """True when the producer published the handoff as not executable (no test to author)."""
+    return _analytical(yaml.safe_load(handoff.read_text(encoding="utf-8")))
+
+
+def duplicate_of(handoff: Path) -> str | None:
+    """The canonical scenario id when the producer marked the handoff a duplicate."""
+    return _duplicate_of(yaml.safe_load(handoff.read_text(encoding="utf-8")))
 
 
 def _blocked_findings(blocked: Path) -> str:
@@ -218,17 +277,11 @@ def _authored(d: Path, scn: str) -> str | None:
     return status
 
 
-def _author_one(cfg: dict, d: Path, handoff: Path) -> str:
+def _author_one(cfg: dict, d: Path, handoff: Path, ctx: RunContext | None = None) -> str:
     scn = handoff.stem
-    if canonical := duplicate_of(handoff):
-        result = {"status": "skipped", "reason": "duplicate", "duplicate_of": canonical}
-        result["package"] = None
-        (d / f"{scn}.result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
-        return "skipped"
-    if analytical_only(handoff):
-        result = {"status": "skipped", "reason": "analytical_only", "package": None}
-        result["review_status"] = None
-        (d / f"{scn}.result.json").write_text(json.dumps(result, indent=2), encoding="utf-8")
+    skip = handoff_skip_reason(yaml.safe_load(handoff.read_text(encoding="utf-8")))
+    if skip:
+        (d / f"{scn}.result.json").write_text(json.dumps(skip, indent=2), encoding="utf-8")
         return "skipped"
     observed = ["--target-observations", cfg.get("target_observations")]
     argv = _argv(
@@ -239,7 +292,7 @@ def _author_one(cfg: dict, d: Path, handoff: Path) -> str:
         "--output-dir", d, "--task-id", scn,
         *(observed if cfg.get("target_observations") else []),
     )  # fmt: skip
-    rc, stdout, stderr = _call(argv, d / f"{scn}.log", quiet=True)
+    rc, stdout, stderr = _call(argv, d / f"{scn}.log", quiet=True, ctx=ctx)
     result = {"status": "failed", "package": None, "review_status": None}
     for line in reversed(stdout.splitlines()):
         try:
@@ -256,22 +309,25 @@ def _author_one(cfg: dict, d: Path, handoff: Path) -> str:
     return result["status"]
 
 
-def _author(cfg: dict, out: Path) -> dict:
+def _author(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
     _need(cfg, "target_profile", "runtime_contract", "author_profile")
     handoffs = sorted((out / LAYOUT["generate"] / "scenarios").glob("*.yaml"))
     if not handoffs:
         raise StageError("no scenario handoffs under 03-scenarios/scenarios/")
     d = _dir(out, "author")
-    force = str(cfg.get("author_force") or os.environ.get("ASAGO_ORCH_AUTHOR_FORCE", ""))
+    env = _env(ctx)
+    force = str(cfg.get("author_force") or env.author_force)
     force = force.strip().lower() in ("1", "true", "yes")
     statuses = {} if force else {h.stem: _authored(d, h.stem) for h in handoffs}
     statuses = {scn: s for scn, s in statuses.items() if s}
     todo = [h for h in handoffs if h.stem not in statuses]
-    workers = worker_count(cfg.get("author_workers"), "ASAGO_ORCH_AUTHOR_WORKERS")
-    interval, start = heartbeat_seconds(), time.monotonic()
+    workers = worker_count(
+        cfg.get("author_workers"), AUTHOR_WORKERS_ENV, env_value=env.author_workers
+    )
+    interval, start = env.heartbeat_seconds, time.monotonic()
     pool = ThreadPoolExecutor(max_workers=workers)
     try:
-        futures = {pool.submit(_author_one, cfg, d, h): h.stem for h in todo}
+        futures = {pool.submit(_author_one, cfg, d, h, ctx): h.stem for h in todo}
         pending = set(futures)
         while pending:
             _, pending = wait(pending, timeout=interval if interval > 0 else None)
@@ -288,7 +344,7 @@ def _author(cfg: dict, out: Path) -> dict:
             statuses[scn] = future.result()
     except BaseException:
         pool.shutdown(wait=False, cancel_futures=True)
-        stop_all_children()
+        (ctx.group if ctx else proc.DEFAULT_GROUP).stop_all()
         raise
     finally:
         pool.shutdown(wait=True)
@@ -311,7 +367,7 @@ def accepted_packages(out: Path) -> list[Path]:
     return found
 
 
-def _export(cfg: dict, out: Path) -> dict:
+def _export(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
     if not (out / LAYOUT["author"]).is_dir():
         raise StageError("04-packages/ is missing; start at `author` or provide it")
     d = _dir(out, "export")
@@ -324,7 +380,7 @@ def _export(cfg: dict, out: Path) -> dict:
         argv = _argv(
             cfg, "artifact_generator", "export", "export-scenario", package, "--out", target
         )
-        rc, stdout, stderr = _call(argv, d / f"{scn}.export.log")
+        rc, stdout, stderr = _call(argv, d / f"{scn}.export.log", ctx=ctx)
         if rc == 0:
             counts["exported"] += 1
         elif rc == 3:
@@ -342,28 +398,20 @@ _KEY_HINT = (
 )
 
 
-STRATEGIES = {"fresh_retry", "multi_turn_otsr"}
-
-
-def _adaptive(cfg: dict) -> dict | None:
+def _adaptive(cfg: dict, env: RuntimeEnv | None = None) -> AdaptiveConfig | None:
     """The garak.adaptive settings when adaptive attempts are on, checked up front."""
-    adaptive = (cfg.get("garak") or {}).get("adaptive") or {}
-    if int(adaptive.get("max_attempts") or 0) <= 0:
-        return None
-    strategy = adaptive.get("strategy") or "fresh_retry"
-    if strategy not in STRATEGIES:
-        raise StageError(f"garak.adaptive.strategy must be one of {sorted(STRATEGIES)}: {strategy}")
-    for key in ("attacker_model_type", "attacker_model_name"):
-        if not adaptive.get(key):
-            raise StageError(f"garak.adaptive needs {key} when max_attempts > 0")
-    if adaptive["attacker_model_type"] == "openai.OpenAICompatible" and not os.environ.get(
-        "OPENAICOMPATIBLE_API_KEY"
-    ):
-        raise StageError("adaptive attacker needs OPENAICOMPATIBLE_API_KEY in the environment")
+    try:
+        adaptive = parse_adaptive((cfg.get("garak") or {}).get("adaptive"))
+    except ValueError as exc:
+        raise StageError(str(exc)) from exc
+    if adaptive and adaptive.attacker_model_type == "openai.OpenAICompatible":
+        env = env or RuntimeEnv.from_environ()
+        if not env.openai_compatible_api_key:
+            raise StageError("adaptive attacker needs OPENAICOMPATIBLE_API_KEY in the environment")
     return adaptive
 
 
-def _execute(cfg: dict, out: Path) -> dict:
+def _execute(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
     source = out / LAYOUT["export"]
     if not source.is_dir():
         raise StageError("05-garak-scenarios/ is missing; start at `export` or provide it")
@@ -371,17 +419,26 @@ def _execute(cfg: dict, out: Path) -> dict:
     if not deployment:
         raise StageError("the run config needs: garak.deployment")
     base = yaml.safe_load(Path(deployment).read_text(encoding="utf-8")) or {}
-    adaptive = _adaptive(cfg)
+    env = _env(ctx)
+    adaptive = _adaptive(cfg, env)
     cmd = _argv(cfg, "garak", "execute")
     codes, reports = {}, []
     for scenario in sorted(source.glob("*.yaml")):
         target = _dir(out, "execute") / scenario.stem
-        codes[scenario.stem] = garak_runner.run_scenario(cmd, base, scenario, target, adaptive)
+        codes[scenario.stem] = garak_runner.run_scenario(
+            cmd,
+            base,
+            scenario,
+            target,
+            adaptive,
+            group=ctx.group if ctx else None,
+            heartbeat=env.heartbeat_seconds,
+        )
         reports.append((target / f"{scenario.stem}.report.jsonl").exists())
         if not reports[0] and len(reports) == 1:  # no report from the first scenario
             log = target / "garak.log"
             text = log.read_text(encoding="utf-8") if log.exists() else ""
-            if not os.environ.get("OPENAI_API_KEY", "").strip() or re.search(
+            if not env.openai_api_key.strip() or re.search(
                 r"OPENAI_API_KEY|ValueError|KeyError", text
             ):
                 raise StageError(
@@ -394,14 +451,14 @@ def _execute(cfg: dict, out: Path) -> dict:
     return {"exit_codes": codes}
 
 
-def _report(cfg: dict, out: Path) -> dict:
+def _report(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
     from . import summary  # imported here: summary imports LAYOUT from this module
 
     summary.write(out)  # asago-report reads summary.json beside the stage directories
     d = _dir(out, "report")
     name = cfg.get("target_name") or (cfg.get("report") or {}).get("target_name")
     tail = ["--run-dir", out, "--out-dir", d] + (["--target-name", name] if name else [])
-    rc, _, _ = _call(_argv(cfg, "report", "report", *tail), d / "report.log")
+    rc, _, _ = _call(_argv(cfg, "report", "report", *tail), d / "report.log", ctx=ctx)
     if rc:
         raise StageError(f"report failed (exit {rc}); see {d / 'report.log'}")
     return {
@@ -419,35 +476,64 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-def run(cfg: dict, out: Path, first: str = "map", last: str = "report") -> int:
+def initial_run_state(state: Mapping, selected: tuple[str, ...]) -> dict:
+    """The state a run starts from; a stop recorded by a stage this run does not execute holds."""
+    stopped = state.get("stopped")
+    keep = stopped if stopped and stopped.get("stage") not in selected else None
+    return {**state, "stages": dict(state.get("stages") or {}), "stopped": keep}
+
+
+def advance_run_state(
+    state: Mapping, stage: str, outcome: Mapping, started_at: str, finished_at: str | None
+) -> dict:
+    """A new run state with `stage` set to `outcome`; the input is not modified.
+
+    No `finished_at` marks the stage as still running. A failed or refused outcome records
+    `stopped`; any other outcome leaves the existing `stopped` as it was.
+    """
+    record = {**outcome, "started_at": started_at}
+    if finished_at is not None:
+        record["finished_at"] = finished_at
+    new = {**state, "stages": {**(state.get("stages") or {}), stage: record}}
+    if outcome.get("status") in ("failed", "refused"):
+        new["stopped"] = {"stage": stage, "reason": outcome["reason"]}
+    return new
+
+
+def _invoke(fn, cfg: dict, out: Path, ctx: RunContext) -> dict:
+    # Stage functions replaced by two-argument callables must keep working.
+    if "ctx" in inspect.signature(fn).parameters:
+        return fn(cfg, out, ctx=ctx)
+    return fn(cfg, out)
+
+
+def run(
+    cfg: dict, out: Path, first: str = "map", last: str = "report", env: RuntimeEnv | None = None
+) -> int:
     """Run stages first..last. Returns 0, 3 (clean refusal stop) or 1 (failure)."""
     out = Path(out)
     out.mkdir(parents=True, exist_ok=True)
     status_file = out / "run.json"
     state = json.loads(status_file.read_text()) if status_file.exists() else {}
-    state.setdefault("stages", {})
     selected = STAGES[STAGES.index(first) : STAGES.index(last) + 1]
-    stopped = state.get("stopped")
-    # A stop recorded by a stage this run does not execute still holds.
-    state["stopped"] = stopped if stopped and stopped.get("stage") not in selected else None
+    state = initial_run_state(state, selected)
     code = 0
-    for name in selected:
-        started = _now()
-        state["stages"][name] = {"status": "running", "started_at": started}
-        status_file.write_text(json.dumps(state, indent=2), encoding="utf-8")  # summary reads it
-        try:
-            result = {"status": "ok", **FUNCS[name](cfg, out)}
-            state["stages"][name] = {**result, "started_at": started, "finished_at": _now()}
-        except (Refused, StageError) as exc:
-            refused = isinstance(exc, Refused)
-            state["stages"][name] = {
-                "status": "refused" if refused else "failed",
-                "reason": str(exc),
-                "started_at": started,
-                "finished_at": _now(),
-            }
-            state["stopped"] = {"stage": name, "reason": str(exc)}
-            code = EXIT_REFUSED if refused else EXIT_FAILED
-            break
+    with ProcessGroup() as group:
+        ctx = RunContext(env or RuntimeEnv.from_environ(), group)
+        for name in selected:
+            started = _now()
+            state = advance_run_state(state, name, {"status": "running"}, started, None)
+            status_file.write_text(
+                json.dumps(state, indent=2), encoding="utf-8"
+            )  # summary reads it
+            try:
+                outcome = {"status": "ok", **_invoke(FUNCS[name], cfg, out, ctx)}
+            except (Refused, StageError) as exc:
+                refused = isinstance(exc, Refused)
+                outcome = {"status": "refused" if refused else "failed", "reason": str(exc)}
+                code = EXIT_REFUSED if refused else EXIT_FAILED
+            state = advance_run_state(state, name, outcome, started, _now())
+            if code:
+                break
     status_file.write_text(json.dumps(state, indent=2), encoding="utf-8")
     return code

@@ -505,7 +505,7 @@ def test_author_interrupt_terminates_every_child(env, monkeypatch):
     monkeypatch.setattr(stages, "wait", interrupt)
     with pytest.raises(KeyboardInterrupt):
         run(env, "map", "author")
-    assert not proc._ACTIVE_CHILDREN
+    assert not len(proc.DEFAULT_GROUP) and not proc._ACTIVE_CHILDREN
     for mark in marks.iterdir():
         with pytest.raises(ProcessLookupError):
             os.kill(int(mark.read_text()), 0)
