@@ -330,6 +330,34 @@ def test_runtime_contract_is_omitted_from_generate_when_unset(env):
     assert "--runtime-contract" not in generate
 
 
+def _exports(env):
+    return [a for a in env.argvs("artifact") if "export-scenario" in a]
+
+
+def test_protected_data_is_resolved_and_forwarded_to_export(env):
+    env.configure(protected_data="protected.json")
+    cfg = stages.load_config(env.config)
+    assert cfg["protected_data"] == str(env.config.parent / "protected.json")
+    assert stages.run(cfg, env.out, "map", "export") == 0
+    exports = _exports(env)
+    assert len(exports) == 3
+    assert all(_flag(a, "--protected-data") == cfg["protected_data"] for a in exports)
+
+
+def test_absolute_protected_data_is_preserved(env, tmp_path):
+    absolute = tmp_path / "elsewhere" / "protected.json"
+    env.configure(protected_data=str(absolute))
+    assert stages.load_config(env.config)["protected_data"] == str(absolute)
+
+
+def test_protected_data_is_omitted_when_unset(env):
+    assert stages.load_config(env.config).get("protected_data") is None
+    assert run(env, "map", "export") == 0
+    exports = _exports(env)
+    assert len(exports) == 3
+    assert all("--protected-data" not in a for a in exports)
+
+
 def test_blocked_result_carries_unresolved_requirements(env):
     plan = {
         "unresolved_requirements": [

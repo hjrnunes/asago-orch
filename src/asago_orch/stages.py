@@ -75,7 +75,14 @@ def load_config(path: Path) -> dict:
     path = Path(path)
     cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     base = path.parent
-    for key in ("use_case", "tools", "target_profile", "target_observations", "runtime_contract"):
+    for key in (
+        "use_case",
+        "tools",
+        "target_profile",
+        "target_observations",
+        "runtime_contract",
+        "protected_data",
+    ):
         if cfg.get(key):
             cfg[key] = str(base / cfg[key])
     for key in ("policy", "supporting"):
@@ -377,9 +384,10 @@ def _export(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
         target = d / f"{scn}.yaml"
         for stale in (target, d / f"{scn}.gap.json", d / f"{scn}.error.txt"):
             stale.unlink(missing_ok=True)
-        argv = _argv(
-            cfg, "artifact_generator", "export", "export-scenario", package, "--out", target
-        )
+        tail = ["export-scenario", package, "--out", target]
+        if cfg.get("protected_data"):
+            tail += ["--protected-data", cfg["protected_data"]]
+        argv = _argv(cfg, "artifact_generator", "export", *tail)
         rc, stdout, stderr = _call(argv, d / f"{scn}.export.log", ctx=ctx)
         if rc == 0:
             counts["exported"] += 1
