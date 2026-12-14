@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from . import garak_runner, proc
+from . import export_select, garak_runner, proc
 from .garak_runner import AdaptiveConfig, parse_adaptive
 from .proc import (
     AUTHOR_WORKERS_ENV,
@@ -377,7 +377,11 @@ def accepted_packages(out: Path) -> list[Path]:
 def _export(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
     if not (out / LAYOUT["author"]).is_dir():
         raise StageError("04-packages/ is missing; start at `author` or provide it")
+    limit = cfg.get("max_per_cell", 0)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        raise StageError("max_per_cell must be an integer >= 0")
     d = _dir(out, "export")
+    shutil.rmtree(d / export_select.CAPPED, ignore_errors=True)
     counts = {"exported": 0, "capability_gap": 0, "error": 0}
     for package in accepted_packages(out):
         scn = package.name
@@ -397,6 +401,11 @@ def _export(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
         else:
             (d / f"{scn}.error.txt").write_text(f"exit {rc}\n{stderr}", encoding="utf-8")
             counts["error"] += 1
+    profile = export_select.find_profile(cfg.get("target_profile"), out)
+    ledger = out / LAYOUT["generate"] / "test-work-ledger.json"
+    summary = export_select.apply(d, ledger, profile, limit)
+    if summary.capped_count:
+        counts["capped"] = summary.capped_count
     return counts
 
 
