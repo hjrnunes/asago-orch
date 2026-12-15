@@ -609,5 +609,8 @@ def test_adaptive_reaches_run_yaml_without_secret(env, monkeypatch):
     assert run(env, first="execute", last="execute") == 0
     text = (env.out / "06-garak-reports/SCN-001/run.yaml").read_text()
     probe = yaml.safe_load(text)["plugins"]["probes"]["midojo"]["MidojoProbe"]
-    assert probe["max_adaptive_attempts"] == 2 and probe["attacker_model_config"] == {"uri": "u"}
+    assert probe["max_adaptive_attempts"] == 2 and probe["attacker_model_config"] == {
+        "uri": "u",
+        "max_tokens": 2048,
+    }
     assert "sekret" not in text
