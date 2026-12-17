@@ -28,6 +28,7 @@ def test_parse_adaptive_canonical_keys():
         max_chars=500,
         attacker_model_type="openai.OpenAICompatible",
         attacker_model_name="atk",
+        attacker_model_config={"max_tokens": 2048},
     )
 
 
@@ -75,7 +76,7 @@ def test_parse_adaptive_rejects_bad_strategy_and_missing_attacker():
 def test_parse_adaptive_strips_api_key_in_any_case():
     cfg = {"uri": "u", "api_key": "a", "API_KEY": "b", "Api_Key": "c"}
     got = parse_adaptive({"max_attempts": 1, "attacker_model_config": cfg, **ATTACKER})
-    assert got.attacker_model_config == {"uri": "u"}
+    assert got.attacker_model_config == {"uri": "u", "max_tokens": 2048}
     assert "api_key" in cfg  # the input is untouched
 
 

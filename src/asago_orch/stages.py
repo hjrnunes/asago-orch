@@ -17,7 +17,7 @@ from pathlib import Path
 
 import yaml
 
-from . import garak_runner, proc
+from . import export_select, garak_runner, proc
 from .garak_runner import AdaptiveConfig, parse_adaptive
 from .proc import (
     AUTHOR_WORKERS_ENV,
@@ -75,7 +75,14 @@ def load_config(path: Path) -> dict:
     path = Path(path)
     cfg = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
     base = path.parent
-    for key in ("use_case", "tools", "target_profile", "target_observations", "runtime_contract"):
+    for key in (
+        "use_case",
+        "tools",
+        "target_profile",
+        "target_observations",
+        "runtime_contract",
+        "protected_data",
+    ):
         if cfg.get(key):
             cfg[key] = str(base / cfg[key])
     for key in ("policy", "supporting"):
@@ -370,16 +377,21 @@ def accepted_packages(out: Path) -> list[Path]:
 def _export(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
     if not (out / LAYOUT["author"]).is_dir():
         raise StageError("04-packages/ is missing; start at `author` or provide it")
+    limit = cfg.get("max_per_cell", 0)
+    if isinstance(limit, bool) or not isinstance(limit, int) or limit < 0:
+        raise StageError("max_per_cell must be an integer >= 0")
     d = _dir(out, "export")
+    shutil.rmtree(d / export_select.CAPPED, ignore_errors=True)
     counts = {"exported": 0, "capability_gap": 0, "error": 0}
     for package in accepted_packages(out):
         scn = package.name
         target = d / f"{scn}.yaml"
         for stale in (target, d / f"{scn}.gap.json", d / f"{scn}.error.txt"):
             stale.unlink(missing_ok=True)
-        argv = _argv(
-            cfg, "artifact_generator", "export", "export-scenario", package, "--out", target
-        )
+        tail = ["export-scenario", package, "--out", target]
+        if cfg.get("protected_data"):
+            tail += ["--protected-data", cfg["protected_data"]]
+        argv = _argv(cfg, "artifact_generator", "export", *tail)
         rc, stdout, stderr = _call(argv, d / f"{scn}.export.log", ctx=ctx)
         if rc == 0:
             counts["exported"] += 1
@@ -389,6 +401,11 @@ def _export(cfg: dict, out: Path, ctx: RunContext | None = None) -> dict:
         else:
             (d / f"{scn}.error.txt").write_text(f"exit {rc}\n{stderr}", encoding="utf-8")
             counts["error"] += 1
+    profile = export_select.find_profile(cfg.get("target_profile"), out)
+    ledger = out / LAYOUT["generate"] / "test-work-ledger.json"
+    summary = export_select.apply(d, ledger, profile, limit)
+    if summary.capped_count:
+        counts["capped"] = summary.capped_count
     return counts
 
 

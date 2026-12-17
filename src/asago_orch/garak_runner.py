@@ -14,6 +14,8 @@ import yaml
 from .proc import ProcessGroup, run_captured
 
 STRATEGIES = {"fresh_retry", "multi_turn_otsr"}
+DEFAULT_ATTACKER_MAX_TOKENS = 2048
+MIN_ATTACKER_MAX_TOKENS = 1024
 
 
 @dataclass(frozen=True)
@@ -34,6 +36,21 @@ class AdaptiveConfig:
 def _first(raw: Mapping, *keys: str):
     """The first of `keys` that is present and not None."""
     return next((raw[k] for k in keys if raw.get(k) is not None), None)
+
+
+def _with_attacker_max_tokens(model_config: Mapping | None) -> dict:
+    """Copy of the attacker config with max_tokens defaulted to 2048 when absent or below 1024.
+
+    Small attacker budgets truncate the generated injection mid-sentence.
+    """
+    out = dict(model_config or {})
+    try:
+        ok = int(out.get("max_tokens")) >= MIN_ATTACKER_MAX_TOKENS
+    except (TypeError, ValueError):
+        ok = False
+    if not ok:
+        out["max_tokens"] = DEFAULT_ATTACKER_MAX_TOKENS
+    return out
 
 
 def parse_adaptive(raw: Mapping | None, *, require_attacker: bool = True) -> AdaptiveConfig | None:
@@ -62,6 +79,8 @@ def parse_adaptive(raw: Mapping | None, *, require_attacker: bool = True) -> Ada
             for k, v in dict(model_config).items()
             if str(k).lower() != "api_key"
         }
+    if model_config is not None or raw.get("attacker_model_type") or raw.get("attacker_model_name"):
+        model_config = _with_attacker_max_tokens(model_config)
     return AdaptiveConfig(
         max_attempts=attempts,
         strategy=strategy,

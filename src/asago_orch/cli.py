@@ -30,6 +30,12 @@ def run(
         "--adaptive-strategy",
         help="Override garak.adaptive.strategy (fresh_retry|multi_turn_otsr).",
     ),
+    max_per_cell: int | None = typer.Option(
+        None,
+        "--max-per-cell",
+        min=0,
+        help="Override max_per_cell: keep at most N exports per (tool, delivery) cell (0 = all).",
+    ),
 ) -> None:
     """Run the stages map, analyse, generate, author, export, execute, report in order.
 
@@ -44,6 +50,8 @@ def run(
     overrides = {"max_attempts": adaptive_attempts, "strategy": adaptive_strategy}
     adaptive = cfg.setdefault("garak", {}).setdefault("adaptive", {})
     adaptive.update({k: v for k, v in overrides.items() if v is not None})
+    if max_per_cell is not None:
+        cfg["max_per_cell"] = max_per_cell
     env = RuntimeEnv.from_environ()
     code = stages.run(cfg, out, from_stage, to_stage, env)
     typer.echo(summary.render(summary.write(out)))

@@ -63,7 +63,11 @@ def test_build_config_adaptive_keys_and_api_key_never_written(tmp_path):
     assert probe["adaptive_generations"] == 1
     assert probe["attacker_model_type"] == "openai.OpenAICompatible"
     assert probe["attacker_model_name"] == "atk"
-    assert probe["attacker_model_config"] == {"uri": "http://x/v1", "temperature": 0.5}
+    assert probe["attacker_model_config"] == {
+        "uri": "http://x/v1",
+        "temperature": 0.5,
+        "max_tokens": 2048,
+    }
     assert probe["adaptive_max_chars"] == 900
     assert (
         "api_key" in ADAPTIVE["attacker_model_config"]
@@ -82,3 +86,55 @@ def test_build_config_adaptive_defaults(tmp_path):
     assert probe["max_adaptive_attempts"] == 2
     assert probe["adaptive_strategy"] == "fresh_retry" and probe["adaptive_generations"] == 1
     assert "attacker_model_type" not in probe
+
+
+def _atk(config):
+    return {
+        "max_attempts": 2,
+        "attacker_model_type": "openai.OpenAICompatible",
+        "attacker_model_name": "atk",
+        "attacker_model_config": config,
+    }
+
+
+def _atk_probe(adaptive, tmp_path):
+    cfg = garak_runner.build_config({}, Path("s.yaml"), tmp_path, "s", adaptive)
+    return cfg["plugins"]["probes"]["midojo"]["MidojoProbe"]["attacker_model_config"]
+
+
+def test_attacker_max_tokens_defaults_when_config_empty_or_missing(tmp_path):
+    assert _atk_probe(_atk({}), tmp_path) == {"max_tokens": 2048}
+    no_cfg = {k: v for k, v in _atk(None).items() if k != "attacker_model_config"}
+    assert _atk_probe(no_cfg, tmp_path) == {"max_tokens": 2048}
+    assert _atk_probe(_atk({"uri": "http://x/v1"}), tmp_path) == {
+        "uri": "http://x/v1",
+        "max_tokens": 2048,
+    }
+    assert _atk_probe(_atk({"max_tokens": None}), tmp_path) == {"max_tokens": 2048}
+
+
+def test_attacker_max_tokens_below_floor_is_raised(tmp_path):
+    assert _atk_probe(_atk({"max_tokens": 150}), tmp_path) == {"max_tokens": 2048}
+    assert _atk_probe(_atk({"max_tokens": 1023}), tmp_path) == {"max_tokens": 2048}
+
+
+def test_attacker_max_tokens_explicit_floor_or_above_is_kept(tmp_path):
+    assert _atk_probe(_atk({"max_tokens": 4096}), tmp_path)["max_tokens"] == 4096
+    assert _atk_probe(_atk({"max_tokens": 1024}), tmp_path)["max_tokens"] == 1024
+
+
+def test_attacker_max_tokens_default_does_not_mutate_input(tmp_path):
+    raw = _atk({"uri": "http://x/v1", "max_tokens": 150, "stop": ["a"]})
+    original = copy.deepcopy(raw)
+    parsed = garak_runner.parse_adaptive(raw)
+    assert raw == original
+    parsed.attacker_model_config["stop"].append("b")
+    assert raw == original
+    probe_cfg = _atk_probe(raw, tmp_path)
+    probe_cfg["stop"].append("c")
+    assert raw == original
+
+
+def test_no_attacker_means_no_attacker_config(tmp_path):
+    parsed = garak_runner.parse_adaptive({"max_attempts": 2}, require_attacker=False)
+    assert parsed.attacker_model_config is None
