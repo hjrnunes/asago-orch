@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# Tool caches
+.pytest_cache/
+.ruff_cache/
+.hypothesis/
+.mypy_cache/
+.coverage
+coverage.xml
+lcov.info
+
+# Secrets and machine-local configuration
+.env
+.env.*
+!.env.example
+config/*.local.yaml
+
+# Legacy machine-local pin output; `pins` now prints JSON instead.
+config/projects.lock
+
+# Runtime state: harness installations, runs, generated artifacts.
+# The repository owns portable methodology and configuration only.
+.swarmforge/
+.swarmforge-droid/
+.worktrees/
+.runtime/
+runs/
+build/
+tmp/
+output/
+/workspace/
+
+# Brainstorming companion mockups (superpowers).
+.superpowers/
+
+# macOS metadata, IDE state and local tool config
+.DS_Store
+.idea/
+.jbcontextignore
