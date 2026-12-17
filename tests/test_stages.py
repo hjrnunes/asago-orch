@@ -1,9 +1,14 @@
 import json
+import os
+import re
+import shutil
 import sys
+import time
 
+import pytest
 import yaml
 
-from asago_orch import stages
+from asago_orch import proc, stages
 from asago_orch import summary as summary_module
 
 
@@ -22,11 +27,9 @@ def test_full_chain(env):
     assert (out / "06-garak-reports/SCN-002/SCN-002.report.jsonl").exists()
     state = json.loads((out / "run.json").read_text())
     assert state["stopped"] is None and state["stages"]["execute"]["status"] == "ok"
-    assert state["stages"]["report"] == {
-        "status": "ok",
-        "html": "report.html",
-        "markdown": "report.md",
-    }
+    report = state["stages"]["report"]
+    assert report.pop("started_at") <= report.pop("finished_at")
+    assert report == {"status": "ok", "html": "report.html", "markdown": "report.md"}
     assert (out / "07-report/report.log").exists()
     assert [c.split()[0] for c in env.calls()[:4]] == ["mapper", "stpa", "stpa", "generator"]
 
@@ -208,6 +211,52 @@ def test_analytical_only_handoff_is_skipped_without_calling_the_consumer(env):
     assert "authoring skipped | 1" in summary_module.render(summary)
 
 
+def test_duplicate_handoff_is_skipped_without_calling_the_consumer(env):
+    env.behave(deduplication={"SCN-003": {"status": "duplicate", "duplicate_of": " SCN-002 "}})
+    assert run(env, "map", "author") == 0
+    result = json.loads((env.out / "04-packages/SCN-003.result.json").read_text())
+    assert result == {
+        "status": "skipped",
+        "reason": "duplicate",
+        "duplicate_of": "SCN-002",
+        "package": None,
+    }
+    assert sum(c.startswith("artifact") for c in env.calls()) == 2
+    assert not (env.out / "04-packages/SCN-003").exists()
+    summary = summary_module.build(env.out)
+    assert summary["authoring"] == {"accepted": 2, "skipped": 1}
+    assert "authoring skipped | 1" in summary_module.render(summary)
+
+
+def test_canonical_handoff_is_authored(env):
+    env.behave(deduplication={"SCN-003": {"status": "canonical", "duplicate_of": "SCN-002"}})
+    assert run(env, "map", "author") == 0
+    result = json.loads((env.out / "04-packages/SCN-003.result.json").read_text())
+    assert result["status"] == "accepted"
+    assert sum(c.startswith("artifact") for c in env.calls()) == 3
+
+
+def test_duplicate_takes_precedence_over_analytical_only(env):
+    env.behave(
+        disposition={"SCN-001": "analytical_only"},
+        deduplication={"SCN-001": {"status": "duplicate", "duplicate_of": "SCN-002"}},
+    )
+    assert run(env, "map", "author") == 0
+    result = json.loads((env.out / "04-packages/SCN-001.result.json").read_text())
+    assert result["reason"] == "duplicate" and result["duplicate_of"] == "SCN-002"
+
+
+@pytest.mark.parametrize(
+    "dedup",
+    [None, "duplicate", [], {"status": "duplicate"}, {"status": "duplicate", "duplicate_of": "  "},
+     {"status": "duplicate", "duplicate_of": 17}, {"status": "canonical", "duplicate_of": "SCN-1"}],
+)  # fmt: skip
+def test_duplicate_of_ignores_malformed_deduplication(tmp_path, dedup):
+    handoff = tmp_path / "SCN-009.yaml"
+    handoff.write_text(yaml.safe_dump({"deduplication": dedup}))
+    assert stages.duplicate_of(handoff) is None
+
+
 def test_executable_reply_level_handoff_without_a_condition_is_authored(env):
     env.behave(
         disposition={"SCN-002": "executable"},
@@ -301,3 +350,236 @@ def test_blocked_without_evidence_keeps_empty_findings(env):
     assert run(env, "map", "author") == 0
     result = json.loads((env.out / "04-packages/SCN-002.result.json").read_text())
     assert result["findings"] == ""
+
+
+def _upto_export(env):
+    assert run(env, last="export") == 0
+
+
+def test_garak_without_reports_and_no_key_fails_fast(env, monkeypatch):
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    _upto_export(env)
+    env.behave(garak={s: {"lines": None} for s in ("SCN-001", "SCN-002", "SCN-003")})
+    assert run(env, first="execute", last="execute") == 1
+    reason = json.loads((env.out / "run.json").read_text())["stages"]["execute"]["reason"]
+    assert "OPENAI_API_KEY" in reason and "garak.log" in reason
+    assert len(env.argvs("garak")) == 1
+
+
+def test_garak_without_any_report_fails_naming_the_log(env, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    _upto_export(env)
+    env.behave(garak={s: {"lines": None} for s in ("SCN-001", "SCN-002", "SCN-003")})
+    assert run(env, first="execute", last="execute") == 1
+    reason = json.loads((env.out / "run.json").read_text())["stages"]["execute"]["reason"]
+    assert "garak.log" in reason
+    assert len(env.argvs("garak")) == 3
+
+
+def test_mixed_garak_reports_still_complete_execute(env, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    _upto_export(env)
+    env.behave(garak={"SCN-001": {"lines": None}})
+    assert run(env, first="execute", last="execute") == 0
+    stage = json.loads((env.out / "run.json").read_text())["stages"]["execute"]
+    assert stage["status"] == "ok" and set(stage["exit_codes"]) == {"SCN-001", "SCN-002", "SCN-003"}
+
+
+def test_stage_is_running_on_disk_while_it_executes(env, monkeypatch):
+    (env.out).mkdir(parents=True)
+    (env.out / "run.json").write_text(
+        json.dumps({"stages": {"map": {"status": "refused", "reason": "old"}}})
+    )
+    seen = {}
+
+    def fake(cfg, out):
+        seen.update(json.loads((out / "run.json").read_text())["stages"]["map"])
+        return {}
+
+    monkeypatch.setitem(stages.FUNCS, "map", fake)
+    assert run(env, last="map") == 0
+    assert seen["status"] == "running" and seen["started_at"] and "reason" not in seen
+
+
+def test_finished_stages_keep_started_at_and_add_finished_at(env, monkeypatch):
+    for exc, status in (
+        (None, "ok"),
+        (stages.Refused("no"), "refused"),
+        (stages.StageError("x"), "failed"),
+    ):
+
+        def fake(cfg, out, exc=exc):
+            if exc:
+                raise exc
+            return {}
+
+        monkeypatch.setitem(stages.FUNCS, "map", fake)
+        run(env, last="map")
+        stage = json.loads((env.out / "run.json").read_text())["stages"]["map"]
+        assert stage["status"] == status
+        assert stage["started_at"] <= stage["finished_at"]
+
+
+def _artifact_calls(env):
+    return len(env.argvs("artifact"))
+
+
+def _results(env):
+    return {
+        p.name.split(".")[0]: json.loads(p.read_text())["status"]
+        for p in sorted((env.out / "04-packages").glob("*.result.json"))
+    }
+
+
+def test_author_runs_scenarios_concurrently(env, monkeypatch):
+    monkeypatch.setenv("ASAGO_ORCH_AUTHOR_WORKERS", "3")
+    env.behave(author_barrier=3)  # sequential authoring would time out and exit 9
+    assert run(env, "map", "author") == 0
+    assert _results(env) == {"SCN-001": "accepted", "SCN-002": "accepted", "SCN-003": "accepted"}
+    assert len(list((env.out / "04-packages").glob("*.log"))) == 3
+    state = json.loads((env.out / "run.json").read_text())
+    assert state["stages"]["author"]["outcomes"] == {"accepted": 3}
+
+
+def test_author_resume_skips_finished_and_reruns_the_rest(env):
+    env.behave(author={"SCN-001": "failed", "SCN-002": "rejected"})
+    assert run(env, "map", "author") == 0
+    assert _artifact_calls(env) == 3
+    env.behave(author={"SCN-002": "rejected"})
+    assert run(env, "author", "author") == 0
+    assert _artifact_calls(env) == 4  # only the failed SCN-001 again
+    assert _results(env) == {"SCN-001": "accepted", "SCN-002": "rejected", "SCN-003": "accepted"}
+    outcomes = json.loads((env.out / "run.json").read_text())["stages"]["author"]["outcomes"]
+    assert outcomes == {"accepted": 2, "rejected": 1}
+    shutil.rmtree(env.out / "04-packages/SCN-003")  # an accepted package that vanished
+    assert run(env, "author", "author") == 0
+    assert _artifact_calls(env) == 5
+    assert (env.out / "04-packages/SCN-003/manifest.json").exists()
+
+
+def test_author_force_reruns_everything(env, monkeypatch):
+    assert run(env, "map", "author") == 0
+    assert run(env, "author", "author") == 0
+    assert _artifact_calls(env) == 3
+    monkeypatch.setenv("ASAGO_ORCH_AUTHOR_FORCE", "1")
+    shutil.rmtree(env.out / "04-packages/SCN-001")  # stub refuses to overwrite a package
+    shutil.rmtree(env.out / "04-packages/SCN-002")
+    shutil.rmtree(env.out / "04-packages/SCN-003")
+    assert run(env, "author", "author") == 0
+    assert _artifact_calls(env) == 6
+
+
+def test_author_skipped_handoff_is_not_redone_on_resume(env):
+    env.behave(disposition={"SCN-001": "analytical_only"})
+    assert run(env, "map", "author") == 0
+    assert run(env, "author", "author") == 0
+    assert _artifact_calls(env) == 2
+    outcomes = json.loads((env.out / "run.json").read_text())["stages"]["author"]["outcomes"]
+    assert outcomes == {"skipped": 1, "accepted": 2}
+
+
+def test_author_prints_one_aggregate_heartbeat(env, monkeypatch, capsys):
+    monkeypatch.setenv("ASAGO_ORCH_AUTHOR_WORKERS", "3")
+    monkeypatch.setenv("ASAGO_ORCH_HEARTBEAT_SECONDS", "0.1")
+    env.behave(author_sleep=0.8)
+    assert run(env, "map", "author") == 0
+    err = capsys.readouterr().err
+    assert re.search(r"\[orch\] stage=author \d/3 done \(\d running, \dm\d\ds elapsed\)", err)
+    assert "still running" not in "\n".join(
+        line for line in err.splitlines() if "stage=author" in line
+    )
+
+
+def test_author_interrupt_terminates_every_child(env, monkeypatch):
+    monkeypatch.setenv("ASAGO_ORCH_AUTHOR_WORKERS", "3")
+    env.behave(author_sleep=60)
+    marks = env.out.parent / "calls.log.marks"
+
+    def interrupt(pending, timeout=None):
+        deadline = time.time() + 20
+        while len(list(marks.glob("*"))) < 3 or not all(p.read_text() for p in marks.iterdir()):
+            assert time.time() < deadline
+            time.sleep(0.02)
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(stages, "wait", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        run(env, "map", "author")
+    assert not len(proc.DEFAULT_GROUP) and not proc._ACTIVE_CHILDREN
+    for mark in marks.iterdir():
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(mark.read_text()), 0)
+
+
+def test_generate_gets_max_workers_four_by_default(env):
+    assert run(env, "map", "generate") == 0
+    assert _flag(env.argvs("generator")[0], "--max-workers") == "4"
+
+
+def test_generate_workers_from_env_config_and_args(env, monkeypatch):
+    monkeypatch.setenv("ASAGO_ORCH_GENERATE_WORKERS", "7")
+    assert run(env, "map", "generate") == 0
+    assert _flag(env.argvs("generator")[-1], "--max-workers") == "7"
+    env.configure(generate_workers=2)
+    assert run(env, "generate", "generate") == 0
+    assert _flag(env.argvs("generator")[-1], "--max-workers") == "2"
+    env.configure(generate_workers=None, args={"generate": ["--max-workers", "9"]})
+    assert run(env, "generate", "generate") == 0
+    assert env.argvs("generator")[-1].count("--max-workers") == 1
+    assert _flag(env.argvs("generator")[-1], "--max-workers") == "9"
+    env.configure(args={"generate": ["--max-workers=5"]})
+    assert run(env, "generate", "generate") == 0
+    assert not any(a == "--max-workers" for a in env.argvs("generator")[-1])
+
+
+def test_invalid_worker_env_warns_and_uses_four(env, monkeypatch, capsys):
+    monkeypatch.setenv("ASAGO_ORCH_GENERATE_WORKERS", "0")
+    assert run(env, "map", "generate") == 0
+    assert _flag(env.argvs("generator")[0], "--max-workers") == "4"
+    assert "invalid ASAGO_ORCH_GENERATE_WORKERS" in capsys.readouterr().err
+
+
+def _adaptive(env, **over):
+    adaptive = {
+        "max_attempts": 2,
+        "strategy": "fresh_retry",
+        "attacker_model_type": "openai.OpenAICompatible",
+        "attacker_model_name": "atk",
+        **over,
+    }
+    env.configure(garak={"deployment": "deploy.yaml", "adaptive": adaptive})
+
+
+def _failure(env):
+    assert run(env, first="execute", last="execute") == 1
+    return json.loads((env.out / "run.json").read_text())["stages"]["execute"]["reason"]
+
+
+@pytest.mark.parametrize(
+    "over,needle",
+    [
+        ({"strategy": "nope"}, "strategy"),
+        ({"attacker_model_type": None}, "attacker_model_type"),
+        ({"attacker_model_name": None}, "attacker_model_name"),
+        ({}, "OPENAICOMPATIBLE_API_KEY"),
+    ],
+)
+def test_adaptive_config_fails_fast(env, monkeypatch, over, needle):
+    monkeypatch.delenv("OPENAICOMPATIBLE_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    _upto_export(env)
+    _adaptive(env, **over)
+    assert needle in _failure(env)
+    assert env.argvs("garak") == []
+
+
+def test_adaptive_reaches_run_yaml_without_secret(env, monkeypatch):
+    monkeypatch.setenv("OPENAICOMPATIBLE_API_KEY", "sekret")
+    monkeypatch.setenv("OPENAI_API_KEY", "unused")
+    _upto_export(env)
+    _adaptive(env, attacker_model_config={"api_key": "sekret", "uri": "u"})
+    assert run(env, first="execute", last="execute") == 0
+    text = (env.out / "06-garak-reports/SCN-001/run.yaml").read_text()
+    probe = yaml.safe_load(text)["plugins"]["probes"]["midojo"]["MidojoProbe"]
+    assert probe["max_adaptive_attempts"] == 2 and probe["attacker_model_config"] == {"uri": "u"}
+    assert "sekret" not in text

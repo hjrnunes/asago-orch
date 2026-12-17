@@ -1,3 +1,4 @@
+import yaml
 from typer.testing import CliRunner
 
 from asago_orch.cli import app
@@ -46,3 +47,41 @@ def test_summary_command(env):
     (env.out / "summary.json").unlink()
     result = runner.invoke(app, ["summary", str(env.out)])
     assert result.exit_code == 0 and (env.out / "summary.json").exists()
+
+
+def _probe(env):
+    text = (env.out / "06-garak-reports/SCN-001/run.yaml").read_text()
+    return yaml.safe_load(text)["plugins"]["probes"]["midojo"]["MidojoProbe"]
+
+
+def _adaptive_env(env, monkeypatch, **over):
+    monkeypatch.setenv("OPENAICOMPATIBLE_API_KEY", "k")
+    adaptive = {"attacker_model_type": "openai.OpenAICompatible", "attacker_model_name": "a"}
+    env.configure(garak={"deployment": "deploy.yaml", "adaptive": {**adaptive, **over}})
+
+
+def _run(env, *extra):
+    args = ["run", "--config", str(env.config), "--out", str(env.out), "--to", "execute"]
+    return runner.invoke(app, [*args, *extra])
+
+
+def test_adaptive_cli_flags_override_run_yaml(env, monkeypatch):
+    _adaptive_env(env, monkeypatch, max_attempts=1, strategy="fresh_retry")
+    assert (
+        _run(env, "--adaptive-attempts", "4", "--adaptive-strategy", "multi_turn_otsr").exit_code
+        == 0
+    )
+    probe = _probe(env)
+    assert probe["max_adaptive_attempts"] == 4 and probe["adaptive_strategy"] == "multi_turn_otsr"
+
+
+def test_adaptive_cli_zero_disables_run_yaml_attempts(env, monkeypatch):
+    _adaptive_env(env, monkeypatch, max_attempts=3)
+    assert _run(env, "--adaptive-attempts", "0").exit_code == 0
+    assert "max_adaptive_attempts" not in _probe(env)
+
+
+def test_adaptive_cli_uses_run_yaml_without_flags_and_rejects_bad_strategy(env, monkeypatch):
+    _adaptive_env(env, monkeypatch, max_attempts=3)
+    assert _run(env).exit_code == 0 and _probe(env)["max_adaptive_attempts"] == 3
+    assert _run(env, "--adaptive-strategy", "bogus").exit_code == 2

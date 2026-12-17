@@ -3,6 +3,7 @@
 import json
 import os
 import sys
+import time
 from pathlib import Path
 
 import yaml
@@ -57,11 +58,23 @@ elif tool == "generator":
                 "observation": {"assessment": {"disposition": disposition}},
                 "tool_call_condition_status": cfg.get("condition_status", {}).get(scn),
             }
+            if scn in cfg.get("deduplication", {}):
+                handoff["deduplication"] = cfg["deduplication"][scn]
             (out / "scenarios" / f"{scn}.yaml").write_text(yaml.safe_dump(handoff))
     sys.exit(rc)
 elif tool == "artifact" and args[0] == "generate":
     scn = opt("--task-id")
     out = Path(opt("--output-dir"))
+    marks = Path(os.environ["STUB_LOG"] + ".marks")
+    marks.mkdir(exist_ok=True)
+    (marks / scn).write_text(str(os.getpid()))
+    if cfg.get("author_barrier"):  # every authoring call must be running at once
+        deadline = time.time() + 20
+        while len(list(marks.iterdir())) < cfg["author_barrier"]:
+            if time.time() > deadline:
+                sys.exit(9)
+            time.sleep(0.02)
+    time.sleep(cfg.get("author_sleep", 0))
     status = cfg.get("author", {}).get(scn, "accepted")
     pkg = out / scn
     if status == "accepted":
